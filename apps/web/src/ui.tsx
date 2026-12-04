@@ -391,13 +391,29 @@ const ASKED: Record<string, string> = {
 
 type Tool = Extract<Item, { kind: 'tool' }>;
 
+// The steps a subagent took, by the id of the card that started it. A card that has any opens even while running.
+const NestedCtx = createContext<Map<string, Tool[]>>(new Map());
+function nestedOf(items: Item[]) {
+  const nested = new Map<string, Tool[]>();
+  for (const item of items) {
+    if (!item.parent || item.kind !== 'tool') continue;
+    const steps = nested.get(item.parent);
+    if (steps) steps.push(item);
+    else nested.set(item.parent, [item]);
+  }
+  return nested;
+}
+
 function Step({ part }: { part: Tool }) {
+  const nested = useContext(NestedCtx).get(part.id) ?? [];
   const [open, setOpen] = useState(false);
   const Icon = ICON[part.name] ?? Wrench;
+  const openable = Boolean(part.output) || nested.length > 0;
   return (
     <div>
       <button
-        onClick={() => part.output && setOpen(!open)}
+        onClick={() => openable && setOpen(!open)}
+        aria-expanded={openable ? open : undefined}
         className="flex w-full items-center gap-2 py-1 text-left text-sm text-muted-foreground"
       >
         {part.state === 'running' ? (
@@ -407,13 +423,29 @@ function Step({ part }: { part: Tool }) {
         )}
         <span className="shrink-0">{VERB[part.name] ?? part.name}</span>
         <code className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-foreground/80">{part.detail}</code>
+        {nested.length > 0 && (
+          <span className="shrink-0 text-xs">
+            {nested.length} {nested.length === 1 ? 'step' : 'steps'}
+          </span>
+        )}
         {part.ask && part.ask.state !== 'pending' && <span className="shrink-0 text-xs">{ASKED[part.ask.state]}</span>}
-        {part.output && <ChevronRight className={`size-3.5 shrink-0 transition ${open ? 'rotate-90' : ''}`} />}
+        {openable && <ChevronRight className={`size-3.5 shrink-0 transition ${open ? 'rotate-90' : ''}`} />}
       </button>
       {open && (
-        <pre className="mb-1 max-h-72 overflow-auto rounded-lg bg-background/60 p-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all scroll-thin">
-          {part.output}
-        </pre>
+        <>
+          {nested.length > 0 && (
+            <div className="mb-1 border-l border-border pl-2.5">
+              {nested.map((step) => (
+                <Step key={step.id} part={step} />
+              ))}
+            </div>
+          )}
+          {part.output && (
+            <pre className="mb-1 max-h-72 overflow-auto rounded-lg bg-background/60 p-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all scroll-thin">
+              {part.output}
+            </pre>
+          )}
+        </>
       )}
     </div>
   );
@@ -676,6 +708,8 @@ type Block = Item | Tool[];
 function blocksOf(items: Item[]) {
   const blocks: Block[] = [];
   for (const item of items) {
+    // A subagent's steps show inside its card, not in the chat's own flow.
+    if (item.parent) continue;
     const prev = blocks.at(-1);
     // The question tool's own row adds nothing next to its form.
     if (item.kind === 'tool' && item.name === 'question') continue;
@@ -688,15 +722,19 @@ function blocksOf(items: Item[]) {
 
 // What is in a chat, one section per day.
 export function Messages({ chat, items }: { chat: Chat; items: Item[] }) {
-  const last = items.at(-1);
+  // A subagent's steps show inside its card, not in the chat's own flow.
+  const top = items.filter((item) => !item.parent);
+  const last = top.at(-1);
   const typing = chat.status === 'working' && !(last?.kind === 'message' && last.by === 'bot' && last.text);
   return (
     <div className="space-y-2">
-      {byDay(items).map((day) => (
-        <Day key={dayOf(day[0].at)} at={day[0].at}>
-          <Blocks chatId={chat.id} blocks={blocksOf(day)} />
-        </Day>
-      ))}
+      <NestedCtx.Provider value={nestedOf(items)}>
+        {byDay(top).map((day) => (
+          <Day key={dayOf(day[0].at)} at={day[0].at}>
+            <Blocks chatId={chat.id} blocks={blocksOf(day)} />
+          </Day>
+        ))}
+      </NestedCtx.Provider>
       {typing && (
         <div className="flex w-fit gap-1 rounded-2xl bg-bubble px-3.5 py-3" aria-label="Working">
           {[0, 150, 300].map((d) => (
@@ -1377,7 +1415,8 @@ export function useStickToBottom(dep: unknown, key?: string | null) {
 // ---------- Details ----------
 
 export function Details({ chat, items, onClose }: { chat: Chat; items: Item[]; onClose: () => void }) {
-  const steps = items.filter((i): i is Tool => i.kind === 'tool' && i.name !== 'question');
+  // A subagent's steps show inside its card, not in the activity list.
+  const steps = items.filter((i): i is Tool => !i.parent && i.kind === 'tool' && i.name !== 'question');
   const { retitle } = useApp();
   const [titling, setTitling] = useState(false);
   const regenerate = () => {
@@ -1413,11 +1452,13 @@ export function Details({ chat, items, onClose }: { chat: Chat; items: Item[]; o
         <section>
           <h3 className="mb-1.5 text-xs text-muted-foreground">Activity</h3>
           {steps.length ? (
-            <div className="rounded-xl bg-bubble px-3 py-1.5">
-              {steps.map((p) => (
-                <Step key={p.id} part={p} />
-              ))}
-            </div>
+            <NestedCtx.Provider value={nestedOf(items)}>
+              <div className="rounded-xl bg-bubble px-3 py-1.5">
+                {steps.map((p) => (
+                  <Step key={p.id} part={p} />
+                ))}
+              </div>
+            </NestedCtx.Provider>
           ) : (
             <p className="text-sm text-muted-foreground">Nothing yet</p>
           )}

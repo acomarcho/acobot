@@ -155,28 +155,46 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
   }
 
   // One event that cannot be handled is logged and skipped. Letting it throw would drop the stream for every chat.
-  // Subagents run in sessions of their own: subagent session -> chat. Only their questions reach the chat.
-  const subagents = new Map<string, string>();
+  // Subagents run in sessions of their own: subagent session -> its chat and the card that started it. `pending`
+  // is the card a session is running, waiting for the child session that says which one it is.
+  const subagents = new Map<string, { chat: string; card: string }>();
+  const pending = new Map<string, string>();
   const ownChat = (sessionId: string) =>
     db.select({ id: chats.id }).from(chats).where(eq(chats.sessionId, sessionId)).get()?.id;
-  const chatOf = (sessionId: string) => ownChat(sessionId) ?? subagents.get(sessionId);
+  const chatOf = (sessionId: string) => ownChat(sessionId) ?? subagents.get(sessionId)?.chat;
 
   function onEvent(event: Parameters<Parameters<Oc['listen']>[0]>[0]) {
     const sessionId = sessionOf(event);
     if (!sessionId) return;
-    if (event.type === 'session.created' && event.data.parentID) {
+    const d = event.data;
+    // The parent's own progress and result name the child session that card runs in.
+    const chat = chatOf(sessionId);
+    if (
+      (event.type === 'session.tool.progress' || event.type === 'session.tool.success') &&
+      d.metadata?.sessionID &&
+      chat
+    )
+      subagents.set(d.metadata.sessionID, { chat, card: d.id });
+    // The task tool is called before its child session exists, so its card is the one that child belongs to.
+    if (event.type === 'session.tool.input.started' && d.name === 'subagent') pending.set(sessionId, d.id);
+    if (event.type === 'session.created' && d.parentID) {
       // A subagent of a subagent belongs to the same chat.
-      const parent = chatOf(event.data.parentID);
-      if (parent) subagents.set(sessionId, parent);
+      const parent = chatOf(d.parentID);
+      if (parent)
+        subagents.set(sessionId, {
+          chat: parent,
+          card: pending.get(d.parentID) ?? subagents.get(sessionId)?.card ?? '',
+        });
       return;
     }
-    // From a subagent: its questions, and how the tools it asked about went.
-    const asking = /^(permission\.|form\.|session\.tool\.(success|failed))/.test(event.type)
-      ? subagents.get(sessionId)
-      : undefined;
-    const chatId = ownChat(sessionId) ?? asking;
+    const sub = subagents.get(sessionId);
+    const chatId = chatOf(sessionId);
+    if (!chatId) return;
+    // From a subagent: its steps and questions. Its turn's start and end, text and usage stay out of the chat.
+    if (sub && !/^(permission\.|form\.|session\.tool\.(input\.started|called|success|failed))/.test(event.type)) return;
+    if (sub && event.type.startsWith('session.tool.') && !sub.card) return;
     try {
-      if (chatId) apply(chatId, translatorOf(chatId).translate(event));
+      apply(chatId, translatorOf(chatId).translate(event, sub && { parent: sub.card, subagent: true }));
     } catch (err) {
       console.error(`Could not handle OpenCode event ${event.type}:`, err);
     }
