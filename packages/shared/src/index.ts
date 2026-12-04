@@ -101,6 +101,12 @@ export type Model = { id: string; name: string; group: string; levels: string[];
 // The models to pick from, and the model and access new chats start on.
 export type Models = { models: Model[]; default: string; defaultAccess: Access };
 
+// A provider chats can use models of. `models` is how many it has; `hidden` ones stay out of the model picker.
+// `removable` when its key was added through acobot (or OpenCode's login), not written into OpenCode's config.
+export type Provider = { id: string; name: string; models: number; hidden: boolean; removable: boolean };
+// The providers in use, and the ones from OpenCode's catalog a key can be added for.
+export type Providers = { connected: Provider[]; catalog: { id: string; name: string }[] };
+
 // The words for a reasoning level (`xhigh` is "Extra high"), and the model's own default for ''.
 const LEVEL_NAMES: Record<string, string> = {
   none: 'None',

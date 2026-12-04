@@ -197,6 +197,24 @@ export function createApp({ db, home, uploads, bots: botsDir, web }: Deps) {
     return c.json(await runner.models());
   });
 
+  app.get('/api/providers', async (c) => c.json(await runner.providers()));
+
+  // Adds a provider's `key`, or shows or hides its models in the picker (`hidden`). Keys go to OpenCode and are never
+  // sent back.
+  app.post('/api/providers/:id', async (c) => {
+    const { key, hidden } = await c.req.json().catch(() => ({}));
+    const id = c.req.param('id');
+    if (typeof key === 'string' && key.trim()) await runner.connect(id, key.trim());
+    else if (typeof hidden === 'boolean') runner.hide(id, hidden);
+    else return c.json({ error: 'Send a key, or whether to hide it.' }, 400);
+    return c.json(await runner.providers());
+  });
+
+  app.post('/api/providers/:id/delete', async (c) => {
+    await runner.disconnect(c.req.param('id'));
+    return c.json(await runner.providers());
+  });
+
   app.post('/api/chats/:id/asks/:requestId', async (c) => {
     const { decision } = await c.req.json().catch(() => ({}));
     if (!DECISIONS.includes(decision)) return c.json({ error: 'Not an answer.' }, 400);
