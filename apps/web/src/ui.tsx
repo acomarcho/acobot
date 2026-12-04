@@ -324,13 +324,19 @@ export function Picture({ src, alt = '', className }: { src: string; alt?: strin
   }, [open]);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} aria-label="View image" className="block max-w-full">
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label={alt ? `View ${alt}` : 'View image'}
+        className="block max-w-full"
+      >
         <img src={src} alt={alt} className={`cursor-zoom-in ${className}`} />
       </button>
       {open &&
         createPortal(
           <dialog
             ref={popup}
+            aria-label={alt ? `Image: ${alt}` : 'Image preview'}
             onClose={() => setOpen(false)}
             onClick={(e) => e.target === popup.current && popup.current?.close()}
             className="size-full max-h-none max-w-none items-center justify-center bg-black/80 p-4 open:flex"
@@ -598,7 +604,7 @@ function FormCard({ chatId, form }: { chatId: string; form: Extract<Item, { kind
   );
 }
 
-function FileChips({ files, mine }: { files: FileRef[]; mine?: boolean }) {
+export function FileChips({ files, mine }: { files: FileRef[]; mine?: boolean }) {
   return (
     <div className={`flex flex-wrap gap-1.5 ${mine ? 'justify-end' : ''}`}>
       {files.map((f) =>
@@ -1078,6 +1084,13 @@ const subscribeFlight = (listener: () => void) => {
 const tellFlight = () => flightListeners.forEach((listener) => listener());
 const useFlying = (draftId: string) => useSyncExternalStore(subscribeFlight, () => flying.has(draftId));
 
+// Takes one attachment out of the message being written. An image has it in a corner; a file has it after the name.
+const RemoveUpload = ({ name, className, onClick }: { name: string; className: string; onClick: () => void }) => (
+  <button type="button" aria-label={`Remove ${name}`} onClick={onClick} className={className}>
+    <X className="size-3" />
+  </button>
+);
+
 // What is attached to the message being written: an image shows as a thumbnail, the way it will in the message,
 // and other files by name. A file still uploading keeps its name and a spinner.
 export function PendingUploads({ uploads, onRemove }: { uploads: Draft['uploads']; onRemove: (key: string) => void }) {
@@ -1092,14 +1105,11 @@ export function PendingUploads({ uploads, onRemove }: { uploads: Draft['uploads'
               alt={u.name}
               className="size-16 rounded-lg border border-border object-cover"
             />
-            <button
-              type="button"
-              aria-label={`Remove ${u.name}`}
+            <RemoveUpload
+              name={u.name}
               onClick={() => onRemove(u.key)}
               className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full border border-border bg-card text-muted-foreground hover:text-foreground"
-            >
-              <X className="size-3" />
-            </button>
+            />
           </span>
         ) : (
           <span key={u.key} className="flex max-w-52 items-center gap-1.5 rounded-lg bg-muted py-1 pr-1 pl-2 text-xs">
@@ -1109,14 +1119,11 @@ export function PendingUploads({ uploads, onRemove }: { uploads: Draft['uploads'
               <Loader2 className="size-3.5 shrink-0 animate-spin" />
             )}
             <span className="truncate">{u.name}</span>
-            <button
-              type="button"
-              aria-label={`Remove ${u.name}`}
+            <RemoveUpload
+              name={u.name}
               onClick={() => onRemove(u.key)}
               className="grid size-5 place-items-center rounded hover:bg-background/60"
-            >
-              <X className="size-3" />
-            </button>
+            />
           </span>
         ),
       )}
