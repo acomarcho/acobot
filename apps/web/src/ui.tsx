@@ -19,6 +19,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  Copy,
   FileIcon,
   FilePen,
   FileText,
@@ -591,6 +592,61 @@ const Stamp = ({ at }: { at: number }) => (
   </span>
 );
 
+// A message bubble with its time under it, and a button next to the time that copies the text. With a mouse the
+// button shows while the pointer is over the message. A phone has no hover, so holding a finger on the bubble shows
+// it instead; a tap anywhere else hides it again. While hidden it can't be tapped by accident. The phone's own
+// select-and-copy menu is turned off on the bubble, or it would open on the same hold.
+function Copyable({ text, at, mine, children }: { text: string; at: number; mine?: boolean; children: ReactNode }) {
+  const [held, setHeld] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const self = useRef<HTMLDivElement>(null);
+  const timer = useRef(0);
+  const release = () => clearTimeout(timer.current);
+  useEffect(() => {
+    if (!held) return;
+    const away = (e: PointerEvent) => self.current?.contains(e.target as Node) || setHeld(false);
+    document.addEventListener('pointerdown', away);
+    return () => document.removeEventListener('pointerdown', away);
+  }, [held]);
+  useEffect(() => {
+    if (!copied) return;
+    const reset = setTimeout(() => (setCopied(false), setHeld(false)), 2000);
+    return () => clearTimeout(reset);
+  }, [copied]);
+  useEffect(() => release, []);
+  return (
+    // A scroll ends the hold too: the browser cancels the pointer when it takes over the finger.
+    <div
+      ref={self}
+      className={`group/copy flex flex-col gap-1 pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] ${mine ? 'items-end' : 'items-start'}`}
+      onPointerDown={(e) => {
+        if (e.pointerType === 'mouse') return;
+        release();
+        timer.current = window.setTimeout(() => setHeld(true), 500);
+      }}
+      onPointerUp={release}
+      onPointerCancel={release}
+      // Android opens its own menu on a held link or image; that hold is for Copy here.
+      onContextMenu={(e) =>
+        e.nativeEvent instanceof PointerEvent && e.nativeEvent.pointerType !== 'mouse' && e.preventDefault()
+      }
+    >
+      {children}
+      <div className={`flex items-center gap-1 ${mine ? 'flex-row-reverse' : ''}`}>
+        <Stamp at={at} />
+        <button
+          type="button"
+          onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
+          className={`flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground pointer-coarse:-my-1 pointer-coarse:px-2.5 pointer-coarse:py-1 pointer-coarse:text-xs hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover/copy:opacity-100 ${held ? 'bg-muted text-foreground' : 'opacity-0 pointer-coarse:pointer-events-none'}`}
+        >
+          {copied ? <Check className="size-3 text-ok" /> : <Copy className="size-3" />}
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // One day of a chat. Its date pill stays at the top while the day scrolls by, and the next day's section
 // pushes it away, since a sticky thing never leaves its section. Rows under the pill that are off screen are not
 // laid out or painted (content-visibility), so a long chat stays quick while a reply streams in. Each keeps the
@@ -691,20 +747,24 @@ function Blocks({ chatId, blocks }: { chatId: string; blocks: Block[] }) {
           return (
             <div key={b.id} className={`flex flex-col items-end gap-1.5 ${i ? 'pt-2' : ''}`}>
               {b.files && <FileChips files={b.files} mine />}
-              {b.text && (
-                <div className={`${bubble} bg-mine whitespace-pre-wrap break-words text-mine-foreground`}>{b.text}</div>
+              {b.text ? (
+                <Copyable text={b.text} at={b.at} mine>
+                  <div className={`${bubble} bg-mine whitespace-pre-wrap break-words text-mine-foreground`}>
+                    {b.text}
+                  </div>
+                </Copyable>
+              ) : (
+                <Stamp at={b.at} />
               )}
-              <Stamp at={b.at} />
             </div>
           );
         if (b.kind === 'message')
           return b.text ? (
-            <div key={b.id} className="flex flex-col items-start gap-1">
+            <Copyable key={b.id} text={b.text} at={b.at}>
               <div className={`${bubble} w-fit bg-bubble`}>
                 <Markdown text={b.text} />
               </div>
-              <Stamp at={b.at} />
-            </div>
+            </Copyable>
           ) : null;
         if (b.kind === 'tool') return <AskCard key={b.id} chatId={chatId} part={b} />;
         if (b.kind === 'form') return <FormCard key={b.id} chatId={chatId} form={b} />;
