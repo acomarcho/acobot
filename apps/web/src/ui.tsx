@@ -61,8 +61,6 @@ import { components as shownComponents, shownPlugins } from './shown';
 import { fileUrl, isImage, uploadFile } from './upload';
 import { tokens } from './usage';
 
-export { Picture };
-
 const plugins = { code };
 
 export function Markdown({ text }: { text: string }) {

@@ -390,9 +390,11 @@ test('a reply can show images and pages from anywhere, but not uploads or other 
   mkdirSync(join(home, 'out'), { recursive: true });
   writeFileSync(join(home, 'out', 'chart.png'), PNG);
   writeFileSync(join(home, 'out', 'page.html'), '<script>document.cookie</script>');
+  writeFileSync(join(home, 'out', 'legacy.htm'), '<p>old page</p>');
   writeFileSync(join(home, 'out', 'notes.txt'), 'not shown');
-  // A link named like an image, to a file that is not one.
+  // A link named like an image, to a file that is not one, and one with no kind in its name.
   symlinkSync(join(home, 'out', 'notes.txt'), join(home, 'out', 'sneaky.png'));
+  symlinkSync(join(home, 'out', 'page.html'), join(home, 'out', 'latest'));
   // An image someone uploaded from the message box.
   const res = await fetch(base + '/api/files', {
     method: 'POST',
@@ -424,9 +426,21 @@ test('a reply can show images and pages from anywhere, but not uploads or other 
   expect(page.headers.get('content-type')).toMatch(/^text\/html/);
   expect(page.headers.get('content-security-policy')).toMatch(/^sandbox allow-scripts/);
   expect(page.headers.get('content-security-policy')).not.toMatch(/same-origin/);
+  expect(page.headers.get('content-security-policy')).toContain("connect-src 'none'");
+  expect(page.headers.get('content-security-policy')).toContain("form-action 'none'");
   expect(await page.text()).toBe('<script>document.cookie</script>');
+  expect((await shown('out/legacy.htm')).headers.get('content-type')).toMatch(/^text\/html/);
 
-  for (const path of ['out/notes.txt', 'out/sneaky.png', uploadedPath, 'out/huge.png', 'out', 'out/gone.png', ''])
+  for (const path of [
+    'out/notes.txt',
+    'out/sneaky.png',
+    'out/latest',
+    uploadedPath,
+    'out/huge.png',
+    'out',
+    'out/gone.png',
+    '',
+  ])
     expect((await shown(path)).status, path).toBe(404);
 });
 

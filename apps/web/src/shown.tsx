@@ -40,7 +40,15 @@ export function shownPlugins(): RehypePlugins {
       [pointAt, {}],
       ...Object.values({
         ...defaultRehypePlugins,
-        harden: [harden, { ...options, defaultOrigin: location.origin, allowedImagePrefixes: [shownPrefix()] }],
+        harden: [
+          harden,
+          {
+            ...options,
+            defaultOrigin: location.origin,
+            allowedImagePrefixes: [shownPrefix()],
+            allowDataImages: false,
+          },
+        ],
       }),
     ] as RehypePlugins;
   }
@@ -54,7 +62,7 @@ export function ShownFile({ src, alt }: ComponentProps<'img'>) {
   if (typeof src !== 'string') return null;
   const kind = ending(src);
   const frame = 'block w-full max-w-3xl rounded-md border border-border';
-  if (kind === 'html') {
+  if (kind === 'html' || kind === 'htm') {
     return (
       <span className="my-1 block">
         <iframe

@@ -289,12 +289,17 @@ export function createApp({ db, home, uploads, bots: botsDir, web }: Deps) {
   app.get('/api/shown', (c) => {
     const shown = findShown(home, c.req.query('path'), uploads);
     if (!shown) return c.json({ error: 'File not found.' }, 404);
-    return c.body(readFileSync(shown.file), 200, {
-      'content-type': shown.type,
-      'content-security-policy': shown.csp,
-      'x-content-type-options': 'nosniff',
-      'cache-control': 'private, no-cache',
-    });
+    try {
+      return c.body(readFileSync(shown.file), 200, {
+        'content-type': shown.type,
+        'content-security-policy': shown.csp,
+        'x-content-type-options': 'nosniff',
+        'cache-control': 'private, no-cache',
+      });
+    } catch {
+      // It was replaced or removed between the check and the read.
+      return c.json({ error: 'File not found.' }, 404);
+    }
   });
 
   app.get(
