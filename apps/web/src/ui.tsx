@@ -50,6 +50,7 @@ import {
   type ReactNode,
   type WheelEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { Streamdown } from 'streamdown';
 import { CommandMenu, suggest, useCommands } from './commands';
 import { byDay, clock, dayLabel, dayOf, elapsed } from './days';
@@ -313,6 +314,43 @@ export function DeleteDialog({ chat, onClose }: { chat: Chat; onClose: () => voi
   );
 }
 
+// An image, shown small. A click opens it big over the page. Escape, the close button, or a click beside the image
+// closes that. It is drawn over the page, so a bubble or the message box cannot clip it.
+export function Picture({ src, alt = '', className }: { src: string; alt?: string; className: string }) {
+  const popup = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (open && !popup.current?.open) popup.current?.showModal();
+  }, [open]);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} aria-label="View image" className="block max-w-full">
+        <img src={src} alt={alt} className={`cursor-zoom-in ${className}`} />
+      </button>
+      {open &&
+        createPortal(
+          <dialog
+            ref={popup}
+            onClose={() => setOpen(false)}
+            onClick={(e) => e.target === popup.current && popup.current?.close()}
+            className="size-full max-h-none max-w-none items-center justify-center bg-black/80 p-4 open:flex"
+          >
+            <img src={src} alt={alt || 'Image'} className="max-h-full max-w-full rounded-md object-contain" />
+            <button
+              type="button"
+              aria-label="Close"
+              onClick={() => popup.current?.close()}
+              className="absolute top-3 right-3 grid size-9 place-items-center rounded-full bg-black/60 text-white hover:bg-black"
+            >
+              <X size={18} />
+            </button>
+          </dialog>,
+          document.body,
+        )}
+    </>
+  );
+}
+
 export function SearchBox({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
     <label className="flex items-center gap-2 rounded-lg bg-muted px-2.5 py-1.5 text-sm text-muted-foreground">
@@ -565,9 +603,7 @@ function FileChips({ files, mine }: { files: FileRef[]; mine?: boolean }) {
     <div className={`flex flex-wrap gap-1.5 ${mine ? 'justify-end' : ''}`}>
       {files.map((f) =>
         isImage(f.name) ? (
-          <a key={f.id} href={fileUrl(f.id)} target="_blank" rel="noreferrer">
-            <img src={fileUrl(f.id)} alt={f.name} className="h-28 max-w-56 rounded-xl object-cover" />
-          </a>
+          <Picture key={f.id} src={fileUrl(f.id)} alt={f.name} className="h-28 max-w-56 rounded-xl object-cover" />
         ) : (
           <a
             key={f.id}
@@ -1042,6 +1078,52 @@ const subscribeFlight = (listener: () => void) => {
 const tellFlight = () => flightListeners.forEach((listener) => listener());
 const useFlying = (draftId: string) => useSyncExternalStore(subscribeFlight, () => flying.has(draftId));
 
+// What is attached to the message being written: an image shows as a thumbnail, the way it will in the message,
+// and other files by name. A file still uploading keeps its name and a spinner.
+export function PendingUploads({ uploads, onRemove }: { uploads: Draft['uploads']; onRemove: (key: string) => void }) {
+  if (!uploads.length) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 px-1.5 pt-1 pb-1.5">
+      {uploads.map((u) =>
+        u.ref && isImage(u.name) ? (
+          <span key={u.key} className="relative">
+            <Picture
+              src={fileUrl(u.ref.id)}
+              alt={u.name}
+              className="size-16 rounded-lg border border-border object-cover"
+            />
+            <button
+              type="button"
+              aria-label={`Remove ${u.name}`}
+              onClick={() => onRemove(u.key)}
+              className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full border border-border bg-card text-muted-foreground hover:text-foreground"
+            >
+              <X className="size-3" />
+            </button>
+          </span>
+        ) : (
+          <span key={u.key} className="flex max-w-52 items-center gap-1.5 rounded-lg bg-muted py-1 pr-1 pl-2 text-xs">
+            {u.ref ? (
+              <FileIcon className="size-3.5 shrink-0" />
+            ) : (
+              <Loader2 className="size-3.5 shrink-0 animate-spin" />
+            )}
+            <span className="truncate">{u.name}</span>
+            <button
+              type="button"
+              aria-label={`Remove ${u.name}`}
+              onClick={() => onRemove(u.key)}
+              className="grid size-5 place-items-center rounded hover:bg-background/60"
+            >
+              <X className="size-3" />
+            </button>
+          </span>
+        ),
+      )}
+    </div>
+  );
+}
+
 // Grok Bot-style box: attach on the left, access mode, send or stop on the right.
 // Without a chat it starts one; `onCreated` then gets the new chat's id. What is in the box is kept under `draftId`.
 export function Composer({
@@ -1176,28 +1258,7 @@ export function Composer({
       className="relative rounded-[22px] border border-border bg-card p-1.5"
     >
       {menu && <CommandMenu items={menu.items} active={lit} onActive={setLit} onPick={pick} />}
-      {uploads.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 px-1.5 pt-1 pb-1.5">
-          {uploads.map((u) => (
-            <span key={u.key} className="flex max-w-52 items-center gap-1.5 rounded-lg bg-muted py-1 pr-1 pl-2 text-xs">
-              {u.ref ? (
-                <FileIcon className="size-3.5 shrink-0" />
-              ) : (
-                <Loader2 className="size-3.5 shrink-0 animate-spin" />
-              )}
-              <span className="truncate">{u.name}</span>
-              <button
-                type="button"
-                aria-label={`Remove ${u.name}`}
-                onClick={() => edit({ uploads: uploads.filter((y) => y.key !== u.key) })}
-                className="grid size-5 place-items-center rounded hover:bg-background/60"
-              >
-                <X className="size-3" />
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
+      <PendingUploads uploads={uploads} onRemove={(key) => edit({ uploads: uploads.filter((y) => y.key !== key) })} />
       <textarea
         ref={ref}
         rows={1}
