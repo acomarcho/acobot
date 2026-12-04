@@ -35,6 +35,13 @@ test('an image from another site, or an inline data image, is not loaded', () =>
   expect(inline).not.toContain('data:image');
 });
 
+test('a still-streaming image keeps the default placeholder, not a broken image', () => {
+  const html = renderToStaticMarkup(<ShownFile src="streamdown:incomplete-image" alt="Chart" />);
+  expect(html).toContain('data-incomplete="true"');
+  expect(html).not.toContain('src="streamdown');
+  expect(html).not.toContain('View Chart');
+});
+
 test('Markdown uses the shown plugins and components', () => {
   const page = renderToStaticMarkup(<Markdown text="![Report](out/report.html)" />);
   expect(page).toContain('<iframe');

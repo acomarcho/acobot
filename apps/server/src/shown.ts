@@ -23,7 +23,8 @@ export const SHOWN_MAX_BYTES = 25 * 1024 * 1024;
 // The file at `path` (absolute, or from `folder`) if it is a kind a reply may show once links are followed.
 // Otherwise null. The kind comes from the file itself, so a link named `x.png` to notes or a database shows nothing.
 // The name asked for must end in the same kind, so the browser can tell how to draw it from the address alone.
-// Nothing in `hidden` is shown either: those are files uploaded from the message box.
+// Nothing in `hidden` is shown either: those are files uploaded from the message box. That is a convenience, not a
+// security boundary, since the bot can read those files anyway; a copy or hard link outside the folder still shows.
 export function findShown(folder: string, path: unknown, hidden: string) {
   if (typeof path !== 'string' || !path) return null;
   try {

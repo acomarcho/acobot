@@ -2,11 +2,13 @@
 // sandboxed frame, and any other shown kind falls back to an image view. The path is pointed at the app's own
 // route, which reads the file and decides how it may be served.
 import type { ComponentProps } from 'react';
-import { defaultRehypePlugins, type StreamdownProps } from 'streamdown';
+import { defaultComponents, defaultRehypePlugins, type StreamdownProps } from 'streamdown';
 import { Picture } from './picture';
 
 type RehypePlugins = NonNullable<StreamdownProps['rehypePlugins']>;
 type Node = { type: string; tagName?: string; properties?: Record<string, unknown>; children?: Node[] };
+
+const DefaultImage = defaultComponents.img;
 
 export const shownUrl = (path: string) => `/api/shown?path=${encodeURIComponent(path)}`;
 export const shownPrefix = () => `${location.origin}/api/shown?`;
@@ -58,7 +60,10 @@ export function shownPlugins(): RehypePlugins {
 const ending = (src: string) =>
   new URL(src, location.origin).searchParams.get('path')?.split('.').at(-1)?.toLowerCase();
 
-export function ShownFile({ src, alt }: ComponentProps<'img'>) {
+export function ShownFile({ src, alt, ...rest }: ComponentProps<'img'>) {
+  if (typeof src === 'string' && src.startsWith('streamdown:')) {
+    return DefaultImage ? <DefaultImage src={src} alt={alt} {...rest} /> : null;
+  }
   if (typeof src !== 'string') return null;
   const kind = ending(src);
   const frame = 'block w-full max-w-3xl rounded-md border border-border';

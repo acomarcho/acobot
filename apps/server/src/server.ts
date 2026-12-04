@@ -18,7 +18,7 @@ import { serve, upgradeWebSocket } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { readFileSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { WebSocketServer } from 'ws';
 import { CHECK_MS, openAutomations, readSchedule } from './automations.ts';
 import { openBots, type Bots } from './bots.ts';
@@ -26,7 +26,7 @@ import { DEFAULT_BOT, listChats, loadItems, setSetting, type Db } from './db.ts'
 import { openFiles } from './files.ts';
 import { createHub } from './hub.ts';
 import { createRunner, levelOf } from './runner.ts';
-import { findShown } from './shown.ts';
+import { findShown, SHOWN_MAX_BYTES } from './shown.ts';
 
 // `home`: the folder OpenCode sessions start in. `uploads`: where uploaded files are kept. `bots`: where each bot
 // keeps its memory. `web`: the built web app, if there is one.
@@ -289,8 +289,16 @@ export function createApp({ db, home, uploads, bots: botsDir, web }: Deps) {
   app.get('/api/shown', (c) => {
     const shown = findShown(home, c.req.query('path'), uploads);
     if (!shown) return c.json({ error: 'File not found.' }, 404);
+    let fd: number | undefined;
     try {
-      return c.body(readFileSync(shown.file), 200, {
+      // Read from the open file at the size checked now, so a file that grows while the bot writes it is not
+      // read past the cap.
+      fd = openSync(shown.file, 'r');
+      const stat = fstatSync(fd);
+      if (!stat.isFile() || stat.size > SHOWN_MAX_BYTES) return c.json({ error: 'File not found.' }, 404);
+      const bytes = Buffer.alloc(stat.size);
+      const read = readSync(fd, bytes, 0, stat.size, 0);
+      return c.body(bytes.subarray(0, read), 200, {
         'content-type': shown.type,
         'content-security-policy': shown.csp,
         'x-content-type-options': 'nosniff',
@@ -299,6 +307,8 @@ export function createApp({ db, home, uploads, bots: botsDir, web }: Deps) {
     } catch {
       // It was replaced or removed between the check and the read.
       return c.json({ error: 'File not found.' }, 404);
+    } finally {
+      if (fd !== undefined) closeSync(fd);
     }
   });
 
