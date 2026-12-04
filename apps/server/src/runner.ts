@@ -209,9 +209,24 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     return oc.client;
   };
 
-  // Provider names by id. OpenCode's settings come along with them, keys included, so only the names leave here.
-  const providerNames = async () =>
-    new Map((await client().provider.list({})).data.map((p) => [p.id as string, p.name]));
+  // Each provider's name, which providers have a key, and the ids of the keys saved in OpenCode (a key can also be
+  // written into OpenCode's config, as a key or a header, or be in its environment). OpenCode's free models need none.
+  // OpenCode sends the keys themselves along; they never leave here.
+  async function providerState() {
+    const [providers, credentials, integrations] = await Promise.all([
+      client().provider.list({}),
+      client().credential.list(),
+      client().integration.list({}),
+    ]);
+    const saved = new Map<string, string[]>();
+    for (const c of credentials) saved.set(c.integrationID, [...(saved.get(c.integrationID) ?? []), c.id]);
+    const env = new Set(integrations.data.filter((i) => i.connections.some((c) => c.type === 'env')).map((i) => i.id));
+    const keyed = new Set<string>([OPENCODE]);
+    for (const p of providers.data)
+      if (p.settings?.apiKey || p.headers || saved.has(p.id) || env.has(p.id)) keyed.add(p.id);
+    const names = new Map(providers.data.map((p) => [p.id as string, p.name]));
+    return { names, keyed, saved, integrations: integrations.data };
+  }
   const hiddenProviders = (): string[] => JSON.parse(getSetting(db, 'hiddenProviders') || JSON.stringify(HIDDEN));
 
   function filesOf(ids: string[]): (FileRef & { path: string })[] {
@@ -321,10 +336,10 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     // first one; a default that is no longer on the list (gone, or not one the picker shows) is passed over. The
     // access: the saved default, else Ask first.
     async models(): Promise<Models> {
-      const [list, fallback, names] = await Promise.all([
+      const [list, fallback, { names }] = await Promise.all([
         client().model.list({}),
         client().model.default({}),
-        providerNames(),
+        providerState(),
       ]);
       const hidden = hiddenProviders();
       const models = list.data
@@ -348,47 +363,45 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
       return { models, default: first.find(listed) ?? '', defaultAccess };
     },
 
-    // The providers with models (or with a key from OpenCode's login), and the catalog providers a key can be added
-    // for. A catalog provider that asks more than a key (like a cloud account) is left to OpenCode.
+    // The providers with models or a saved key, and the catalog providers a key can be added for. A provider written
+    // into OpenCode's config without a key (one that needs none, or one still missing it) can get one here. A catalog
+    // provider that asks more than a key (like a cloud account) is left to OpenCode.
     async providers(): Promise<Providers> {
-      const [list, names, integrations] = await Promise.all([
+      const [list, { names, keyed, saved, integrations }] = await Promise.all([
         client().model.list({}),
-        providerNames(),
-        client().integration.list({}),
+        providerState(),
       ]);
       const hidden = hiddenProviders();
       const counts = new Map<string, number>();
       for (const m of list.data.filter(usable)) counts.set(m.providerID, (counts.get(m.providerID) ?? 0) + 1);
-      const keyed = new Set(
-        integrations.data.filter((i) => i.connections.some((c) => c.type === 'credential')).map((i) => i.id as string),
-      );
-      const connected = [...new Set([...counts.keys(), ...keyed])]
+      const connected = [...new Set([...counts.keys(), ...saved.keys()])]
         .map((id) => ({
           id,
           name: names.get(id) ?? id,
           models: counts.get(id) ?? 0,
+          key: keyed.has(id),
           hidden: hidden.includes(id),
-          removable: keyed.has(id),
+          removable: saved.has(id),
         }))
         .sort((a, b) => a.name.localeCompare(b.name));
-      const catalog = integrations.data
-        .filter((i) => !counts.has(i.id) && !keyed.has(i.id))
+      const catalog = integrations
+        .filter((i) => !connected.some((p) => p.id === i.id))
         .filter((i) => i.methods.some((m) => m.type === 'key' && !('form' in m)))
         .map((i) => ({ id: i.id as string, name: i.name }))
         .sort((a, b) => a.name.localeCompare(b.name));
       return { connected, catalog };
     },
 
-    // Saves `key` for a provider in OpenCode. Its models are listed from the next request on.
+    // Saves `key` for a provider in OpenCode, from its catalog or written into its config. It is used from the next
+    // request on.
     async connect(id: string, key: string) {
-      await client().integration.connect.key({ integrationID: id, key });
+      await client().credential.create({ integrationID: id, value: { type: 'key', key } });
     },
 
-    // Removes the keys of a provider that were added through acobot or OpenCode's login.
+    // Removes the keys of a provider that were saved in OpenCode, through acobot or OpenCode's login.
     async disconnect(id: string) {
-      const { data } = await client().integration.get({ integrationID: id });
-      for (const c of data.connections)
-        if (c.type === 'credential') await client().credential.remove({ credentialID: c.id });
+      const { saved } = await providerState();
+      for (const credentialID of saved.get(id) ?? []) await client().credential.remove({ credentialID });
     },
 
     // Keeps a provider's models out of the picker, or lets them back in.

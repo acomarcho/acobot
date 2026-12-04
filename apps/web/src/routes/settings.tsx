@@ -116,57 +116,73 @@ function Bots() {
   );
 }
 
-// The catalog provider being added, and the key typed for it.
-function AddProvider({
-  catalog,
+type Named = { id: string; name: string };
+const matches = (p: Named, words: string[]) => words.every((w) => `${p.name} ${p.id}`.toLowerCase().includes(w));
+
+// The key being typed for a provider.
+function KeyForm({
+  provider,
   onConnect,
   onClose,
 }: {
-  catalog: { id: string; name: string }[];
+  provider: Named;
   onConnect: (id: string, key: string) => Promise<unknown>;
   onClose: () => void;
 }) {
-  const [q, setQ] = useState('');
-  const [picked, setPicked] = useState<{ id: string; name: string }>();
   const [key, setKey] = useState('');
   const [saving, setSaving] = useState(false);
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = catalog.filter((p) => words.every((w) => `${p.name} ${p.id}`.toLowerCase().includes(w))).slice(0, 8);
   const connect = () => {
     setSaving(true);
-    onConnect(picked!.id, key)
+    onConnect(provider.id, key)
       .then(onClose, (err) => alert(err.message))
       .finally(() => setSaving(false));
   };
-  if (picked)
-    return (
-      <form
-        onSubmit={(e) => (e.preventDefault(), connect())}
-        className="space-y-3 border-border px-3 py-3 not-first:border-t"
-      >
-        <p className="text-sm">{picked.name}</p>
-        <input
-          aria-label="Key"
-          type="password"
-          autoComplete="off"
-          placeholder="Paste the key"
-          value={key}
-          onChange={(e) => setKey(e.target.value)}
-          className={field}
-        />
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="rounded-lg px-3 py-1.5 text-sm hover:bg-muted">
-            Cancel
-          </button>
-          <button
-            disabled={saving || !key.trim()}
-            className="rounded-lg bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-40"
-          >
-            Connect
-          </button>
-        </div>
-      </form>
-    );
+  return (
+    <form
+      onSubmit={(e) => (e.preventDefault(), connect())}
+      className="space-y-3 border-border px-3 py-3 not-first:border-t"
+    >
+      <p className="text-sm">{provider.name}</p>
+      <input
+        aria-label="Key"
+        type="password"
+        autoComplete="off"
+        placeholder="Paste the key"
+        value={key}
+        onChange={(e) => setKey(e.target.value)}
+        className={field}
+      />
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={onClose} className="rounded-lg px-3 py-1.5 text-sm hover:bg-muted">
+          Cancel
+        </button>
+        <button
+          disabled={saving || !key.trim()}
+          className="rounded-lg bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-40"
+        >
+          Connect
+        </button>
+      </div>
+    </form>
+  );
+}
+
+// Searches OpenCode's catalog for a provider to add. One already in use is pointed to instead of found again.
+function FindProvider({
+  catalog,
+  added,
+  onPick,
+  onClose,
+}: {
+  catalog: Named[];
+  added: Named[];
+  onPick: (provider: Named) => void;
+  onClose: () => void;
+}) {
+  const [q, setQ] = useState('');
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = catalog.filter((p) => matches(p, words)).slice(0, 8);
+  const already = added.find((p) => matches(p, words));
   return (
     <div className="space-y-1 border-border px-3 py-3 not-first:border-t">
       <SearchBox value={q} onChange={setQ} />
@@ -174,12 +190,17 @@ function AddProvider({
         <button
           key={p.id}
           type="button"
-          onClick={() => setPicked(p)}
+          onClick={() => onPick(p)}
           className="block w-full rounded-lg px-2 py-1.5 text-left text-sm hover:bg-muted"
         >
           {p.name}
         </button>
       ))}
+      {words.length > 0 && !found.length && (
+        <p className="px-2 py-1.5 text-sm text-muted-foreground">
+          {already ? `${already.name} is already added, above.` : 'No provider by that name.'}
+        </p>
+      )}
       <div className="flex justify-end">
         <button type="button" onClick={onClose} className="rounded-lg px-3 py-1.5 text-sm hover:bg-muted">
           Cancel
@@ -189,48 +210,65 @@ function AddProvider({
   );
 }
 
-// The providers in use, each shown in the model picker or not, and a way to add one from OpenCode's catalog.
+// The providers in use, each shown in the model picker or not, and a way to add one from OpenCode's catalog. A
+// provider without a key gets one here too.
 function Providers({ onChange }: { onChange: () => void }) {
   const { providers, connect, hide, remove } = useProviders(onChange);
-  const [adding, setAdding] = useState(false);
+  // The search, or the provider a key is being typed for.
+  const [open, setOpen] = useState<'find' | Named>();
+  const close = () => setOpen(undefined);
   const act = (done: Promise<unknown>) => void done.catch((err) => alert(err.message));
   if (!providers) return <div className="h-11 animate-pulse rounded-xl bg-muted" />;
+  const typing = typeof open === 'object' ? open : undefined;
   const row = 'flex w-full items-center gap-2.5 border-border px-3 py-2.5 text-left text-sm not-first:border-t';
+  const small = 'rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted';
   return (
     <div className="overflow-hidden rounded-xl border border-border bg-card">
-      {providers.connected.map((p) => (
-        <div key={p.id} className={row}>
-          <span className="min-w-0 flex-1">
-            {p.name}
-            <span className="block truncate text-xs text-muted-foreground">
-              {p.models} {p.models === 1 ? 'model' : 'models'}
-              {p.hidden && ', not in the model picker'}
+      {providers.connected.map((p) =>
+        typing?.id === p.id ? (
+          <KeyForm key={p.id} provider={p} onConnect={connect} onClose={close} />
+        ) : (
+          <div key={p.id} className={row}>
+            <span className="min-w-0 flex-1">
+              {p.name}
+              <span className="block truncate text-xs text-muted-foreground">
+                {p.models} {p.models === 1 ? 'model' : 'models'}
+                {!p.key && ', no key saved'}
+                {p.hidden && ', not in the model picker'}
+              </span>
             </span>
-          </span>
-          {p.removable && (
+            {!p.key && (
+              <button type="button" onClick={() => setOpen(p)} className={small}>
+                Add key
+              </button>
+            )}
+            {p.removable && (
+              <button
+                type="button"
+                onClick={() => confirm(`Remove the key for ${p.name}?`) && act(remove(p.id))}
+                className={small}
+              >
+                Remove
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => confirm(`Remove the key for ${p.name}?`) && act(remove(p.id))}
-              className="rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted"
+              role="switch"
+              aria-checked={!p.hidden}
+              aria-label={`Show ${p.name} in the model picker`}
+              onClick={() => act(hide(p.id, !p.hidden))}
             >
-              Remove
+              <Toggle on={!p.hidden} />
             </button>
-          )}
-          <button
-            type="button"
-            role="switch"
-            aria-checked={!p.hidden}
-            aria-label={`Show ${p.name} in the model picker`}
-            onClick={() => act(hide(p.id, !p.hidden))}
-          >
-            <Toggle on={!p.hidden} />
-          </button>
-        </div>
-      ))}
-      {adding ? (
-        <AddProvider catalog={providers.catalog} onConnect={connect} onClose={() => setAdding(false)} />
+          </div>
+        ),
+      )}
+      {typing && !providers.connected.some((p) => p.id === typing.id) ? (
+        <KeyForm provider={typing} onConnect={connect} onClose={close} />
+      ) : open === 'find' ? (
+        <FindProvider catalog={providers.catalog} added={providers.connected} onPick={setOpen} onClose={close} />
       ) : (
-        <button type="button" onClick={() => setAdding(true)} className={`${row} hover:bg-muted`}>
+        <button type="button" onClick={() => setOpen('find')} className={`${row} hover:bg-muted`}>
           <Plus className="size-4 shrink-0 text-muted-foreground" />
           <span className="flex-1">Add a provider</span>
         </button>

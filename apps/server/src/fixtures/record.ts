@@ -182,12 +182,15 @@ try {
   writeFileSync(join(OUT, 'models.json'), JSON.stringify(models, null, 2) + '\n');
   console.log(`recorded models: ${models.list.length}`);
   // The providers and OpenCode's catalog of integrations, kept to what acobot reads. Never their keys.
-  const [providerList, integrationList] = await Promise.all([
+  const [providerList, integrationList, credentialList] = await Promise.all([
     oc.client.provider.list({}),
     oc.client.integration.list({}),
+    oc.client.credential.list(),
   ]);
   const providers = {
-    providers: providerList.data.map((p) => ({ id: p.id, name: p.name })),
+    // Whether a key is written into the config, not the key.
+    providers: providerList.data.map((p) => ({ id: p.id, name: p.name, configKey: !!p.settings?.apiKey })),
+    credentials: credentialList.map((c) => ({ id: c.id, integrationID: c.integrationID })),
     integrations: integrationList.data.map((i) => ({
       id: i.id,
       name: i.name,

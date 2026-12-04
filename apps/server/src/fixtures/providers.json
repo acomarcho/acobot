@@ -1,28 +1,61 @@
 {
   "providers": [
     {
-      "id": "openai",
-      "name": "OpenAI"
-    },
-    {
-      "id": "refuseless",
-      "name": "Refuseless"
-    },
-    {
-      "id": "opencode",
-      "name": "OpenCode"
-    },
-    {
       "id": "opencode-go",
-      "name": "OpenCode Go"
+      "name": "OpenCode Go",
+      "configKey": false
     },
     {
       "id": "deepseek",
-      "name": "DeepSeek"
+      "name": "DeepSeek",
+      "configKey": false
+    },
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "configKey": false
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "configKey": true
+    },
+    {
+      "id": "refuseless",
+      "name": "Refuseless",
+      "configKey": false
+    },
+    {
+      "id": "openscale",
+      "name": "OpenScale",
+      "configKey": false
     },
     {
       "id": "explabs",
-      "name": "Experiential Labs"
+      "name": "Experiential Labs",
+      "configKey": true
+    }
+  ],
+  "credentials": [
+    {
+      "id": "cred_16d22dcca002jugOzPJCIEyocQ",
+      "integrationID": "openai"
+    },
+    {
+      "id": "cred_16d22dcca0014pPytLpWgshDyT",
+      "integrationID": "opencode-go"
+    },
+    {
+      "id": "cred_16d685176001Q49TlyNLaplpi7",
+      "integrationID": "opencode-go"
+    },
+    {
+      "id": "cred_18c42f237001P1JnfdM71ATGA6",
+      "integrationID": "deepseek"
+    },
+    {
+      "id": "cred_24119b9f3001DvrIbyoorSKtkk",
+      "integrationID": "refuseless"
     }
   ],
   "integrations": [
@@ -2763,6 +2796,19 @@
       "connections": []
     },
     {
+      "id": "openscale",
+      "name": "OpenScale",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
       "id": "opper",
       "name": "Opper",
       "methods": [
@@ -3114,7 +3160,12 @@
           "type": "env"
         }
       ],
-      "connections": []
+      "connections": [
+        {
+          "type": "credential",
+          "id": "cred_24119b9f3001DvrIbyoorSKtkk"
+        }
+      ]
     },
     {
       "id": "regolo-ai",

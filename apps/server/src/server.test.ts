@@ -111,16 +111,21 @@ function fakeOpencode(name: string) {
         list: async () => ({ data: MODELS.list }),
         default: async () => ({ data: MODELS.default }),
       },
-      // The real server sends each provider's settings too, keys included.
+      // The real server sends the keys themselves too: written into a provider's settings, or saved.
       provider: {
-        list: async () => ({ data: PROVIDERS.providers.map((p) => ({ ...p, settings: { apiKey: 'sk-secret' } })) }),
+        list: async () => ({
+          data: PROVIDERS.providers.map(({ configKey, ...p }) => ({
+            ...p,
+            ...(configKey && { settings: { apiKey: 'sk-secret' } }),
+          })),
+        }),
       },
-      integration: {
-        list: async () => ({ data: PROVIDERS.integrations }),
-        get: async (input: any) => ({ data: PROVIDERS.integrations.find((i) => i.id === input.integrationID) }),
-        connect: { key: async (input: any) => call('connectKey', input) },
+      integration: { list: async () => ({ data: PROVIDERS.integrations }) },
+      credential: {
+        list: async () => PROVIDERS.credentials.map((c) => ({ ...c, value: { type: 'key', key: 'sk-saved' } })),
+        create: async (input: any) => call('createCredential', input),
+        remove: async (input: any) => call('removeCredential', input),
       },
-      credential: { remove: async (input: any) => call('removeCredential', input) },
       skill: { list: async (input: any) => (call('skills', input), { data: SKILLS }) },
       generate: {
         text: async (input: any) => {
@@ -548,6 +553,7 @@ test('the model list has every provider with a key except hidden ones, plus free
     'DeepSeek',
     'Experiential Labs',
     'OpenCode Go',
+    'OpenScale',
     'Refuseless',
     'Free',
   ]);
@@ -559,11 +565,12 @@ test('the model list has every provider with a key except hidden ones, plus free
     levels: ['none', 'low', 'high', 'max'],
     context: 1_048_576,
   });
+  // From OpenCode's catalog, with the levels Refuseless's own API lists.
   expect(models.find((m) => m.id === 'refuseless/glm-5.3-abliterated')).toEqual({
     id: 'refuseless/glm-5.3-abliterated',
-    name: 'glm-5.3-abliterated',
+    name: 'GLM 5.3 Abliterated',
     group: 'Refuseless',
-    levels: ['low', 'medium', 'high'],
+    levels: ['low', 'high', 'max'],
     context: 1_048_576,
   });
   expect(models.find((m) => m.id === 'explabs/glm-5.3-uncensored')).toEqual({
@@ -594,17 +601,21 @@ test('settings list the providers in use and the catalog ones a key can be added
   const res = await fetch(base + '/api/providers');
   const text = await res.text();
   expect(text).not.toContain('sk-secret');
+  expect(text).not.toContain('sk-saved');
   const { connected, catalog } = JSON.parse(text) as Providers;
   // Free OpenCode models count; paid ones need OpenCode credits and do not.
   const free = MODELS.list.filter((m) => m.providerID === 'opencode' && m.cost.every((c) => !c.input && !c.output));
+  const keyed = { key: true, hidden: false };
   expect(connected).toEqual([
-    { id: 'deepseek', name: 'DeepSeek', models: 2, hidden: false, removable: true },
-    // Written into OpenCode's config, so only that config can remove it.
-    { id: 'explabs', name: 'Experiential Labs', models: 5, hidden: false, removable: false },
-    { id: 'openai', name: 'OpenAI', models: 79, hidden: true, removable: true },
-    { id: 'opencode', name: 'OpenCode', models: free.length, hidden: false, removable: false },
-    { id: 'opencode-go', name: 'OpenCode Go', models: 30, hidden: false, removable: true },
-    { id: 'refuseless', name: 'Refuseless', models: 3, hidden: false, removable: false },
+    { id: 'deepseek', name: 'DeepSeek', models: 2, ...keyed, removable: true },
+    // Its key is written into OpenCode's config, so only that config can remove it.
+    { id: 'explabs', name: 'Experiential Labs', models: 5, ...keyed, removable: false },
+    { id: 'openai', name: 'OpenAI', models: 71, key: true, hidden: true, removable: true },
+    { id: 'opencode', name: 'OpenCode', models: free.length, ...keyed, removable: false },
+    { id: 'opencode-go', name: 'OpenCode Go', models: 31, ...keyed, removable: true },
+    // Written into OpenCode's config without a key.
+    { id: 'openscale', name: 'OpenScale', models: 6, key: false, hidden: false, removable: false },
+    { id: 'refuseless', name: 'Refuseless', models: 5, ...keyed, removable: true },
   ]);
   // The catalog leaves out providers in use and ones that ask more than a key.
   expect(catalog.find((p) => p.id === 'openrouter')).toEqual({ id: 'openrouter', name: 'OpenRouter' });
@@ -614,15 +625,20 @@ test('settings list the providers in use and the catalog ones a key can be added
   expect(catalog.some((p) => asksMore.some((i) => i.id === p.id))).toBe(false);
 });
 
-test('a key added in settings goes to OpenCode, and removing a provider removes only the keys acobot can', async () => {
+test('a key added in settings is saved in OpenCode, for a catalog provider or one from its config, and removing a provider removes only the keys acobot can', async () => {
   const fake = fakeOpencode('chat');
   const { post } = await boot(fake.oc);
   expect((await post('/api/providers/openrouter', { key: '  sk-or-new  ' })).status).toBe(200);
-  expect(fake.calls.connectKey).toEqual([{ integrationID: 'openrouter', key: 'sk-or-new' }]);
+  await post('/api/providers/openscale', { key: 'sk-os' });
+  expect(fake.calls.createCredential).toEqual([
+    { integrationID: 'openrouter', value: { type: 'key', key: 'sk-or-new' } },
+    { integrationID: 'openscale', value: { type: 'key', key: 'sk-os' } },
+  ]);
   expect((await post('/api/providers/openrouter', { key: ' ' })).status).toBe(400);
   // OpenCode Go has two keys from its login; both go.
   await post('/api/providers/opencode-go/delete', {});
-  const go = PROVIDERS.integrations.find((i) => i.id === 'opencode-go')!.connections;
+  const go = PROVIDERS.credentials.filter((c) => c.integrationID === 'opencode-go');
+  expect(go).toHaveLength(2);
   expect(fake.calls.removeCredential).toEqual(go.map((c) => ({ credentialID: c.id })));
   // A provider from OpenCode's config has no keys acobot can remove.
   await post('/api/providers/explabs/delete', {});
