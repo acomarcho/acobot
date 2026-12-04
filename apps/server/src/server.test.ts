@@ -12,7 +12,7 @@ import {
 } from '@acobot/shared';
 import Database from 'better-sqlite3';
 import { eq } from 'drizzle-orm';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
@@ -26,6 +26,7 @@ import type { OcEvent } from './opencode.ts';
 import { DECLINED, rulesOf, skillsIn, type Oc } from './runner.ts';
 import { automations, bots as botsTable, chats } from './schema.ts';
 import { startServer } from './server.ts';
+import { SHOWN_MAX_BYTES } from './shown.ts';
 import { recording } from './fixtures/recording.ts';
 import MODELS from './fixtures/models.json' with { type: 'json' };
 import PROVIDERS from './fixtures/providers.json' with { type: 'json' };
@@ -379,6 +380,54 @@ test('an uploaded file is saved on disk and handed to OpenCode by path', async (
   expect((await fetch(`${base}/api/files/..%2F..%2Fetc`)).status).toBe(404);
   // A message naming a file that was never uploaded is refused.
   expect((await post('/api/chats', { text: 'x', files: ['nope'], access: 'full', model: MODEL })).status).toBe(400);
+});
+
+test('a reply can show images and pages from anywhere, but not uploads or other kinds', async () => {
+  const fake = fakeOpencode('chat');
+  const { base, home, uploads } = await boot(fake.oc);
+  const shown = (path: unknown) => fetch(`${base}/api/shown?path=${encodeURIComponent(String(path))}`);
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+  mkdirSync(join(home, 'out'), { recursive: true });
+  writeFileSync(join(home, 'out', 'chart.png'), PNG);
+  writeFileSync(join(home, 'out', 'page.html'), '<script>document.cookie</script>');
+  writeFileSync(join(home, 'out', 'notes.txt'), 'not shown');
+  // A link named like an image, to a file that is not one.
+  symlinkSync(join(home, 'out', 'notes.txt'), join(home, 'out', 'sneaky.png'));
+  // An image someone uploaded from the message box.
+  const res = await fetch(base + '/api/files', {
+    method: 'POST',
+    body: 'private',
+    headers: { 'x-file-name': encodeURIComponent('secret.png') },
+  });
+  const uploaded = (await res.json()) as FileRef;
+  const uploadedPath = join(uploads, uploaded.id, uploaded.name);
+  // A file outside the home folder, and one over the size cap.
+  const outside = mkdtempSync(join(home, '..', 'outside-'));
+  closers.push(() => rmSync(outside, { recursive: true, force: true }));
+  writeFileSync(join(outside, 'elsewhere.png'), PNG);
+  writeFileSync(join(home, 'out', 'huge.png'), Buffer.alloc(SHOWN_MAX_BYTES + 1));
+
+  const png = await shown('out/chart.png');
+  expect(png.status).toBe(200);
+  expect(png.headers.get('content-type')).toBe('image/png');
+  expect(png.headers.get('x-content-type-options')).toBe('nosniff');
+  expect(png.headers.get('content-security-policy')).toMatch(/^default-src 'none'/);
+  expect(Buffer.from(await png.arrayBuffer())).toEqual(PNG);
+  // The same file by its full path, from outside the home folder, and through a link.
+  expect((await shown(join(home, 'out', 'chart.png'))).status).toBe(200);
+  expect((await shown(join(outside, 'elsewhere.png'))).status).toBe(200);
+  symlinkSync(join(outside, 'elsewhere.png'), join(home, 'out', 'link.png'));
+  expect((await shown('out/link.png')).status).toBe(200);
+
+  // A page runs scripts, but in a sandbox with its own origin, so it never gets the app or its data.
+  const page = await shown('out/page.html');
+  expect(page.headers.get('content-type')).toMatch(/^text\/html/);
+  expect(page.headers.get('content-security-policy')).toMatch(/^sandbox allow-scripts/);
+  expect(page.headers.get('content-security-policy')).not.toMatch(/same-origin/);
+  expect(await page.text()).toBe('<script>document.cookie</script>');
+
+  for (const path of ['out/notes.txt', 'out/sneaky.png', uploadedPath, 'out/huge.png', 'out', 'out/gone.png', ''])
+    expect((await shown(path)).status, path).toBe(404);
 });
 
 test('switching to full access changes the session rules', async () => {

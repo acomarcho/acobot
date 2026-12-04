@@ -26,6 +26,7 @@ import { DEFAULT_BOT, listChats, loadItems, setSetting, type Db } from './db.ts'
 import { openFiles } from './files.ts';
 import { createHub } from './hub.ts';
 import { createRunner, levelOf } from './runner.ts';
+import { findShown } from './shown.ts';
 
 // `home`: the folder OpenCode sessions start in. `uploads`: where uploaded files are kept. `bots`: where each bot
 // keeps its memory. `web`: the built web app, if there is one.
@@ -281,6 +282,18 @@ export function createApp({ db, home, uploads, bots: botsDir, web }: Deps) {
       'content-disposition': `${image ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
       'x-content-type-options': 'nosniff',
       'cache-control': 'private, max-age=31536000, immutable',
+    });
+  });
+
+  // A file a bot shows in a reply. It may change while the bot works, so the browser asks again each time.
+  app.get('/api/shown', (c) => {
+    const shown = findShown(home, c.req.query('path'), uploads);
+    if (!shown) return c.json({ error: 'File not found.' }, 404);
+    return c.body(readFileSync(shown.file), 200, {
+      'content-type': shown.type,
+      'content-security-policy': shown.csp,
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'private, no-cache',
     });
   });
 
