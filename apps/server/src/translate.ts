@@ -39,6 +39,12 @@ const textOf = (content: unknown) =>
         .slice(0, MAX_TEXT)
     : '';
 
+// The task tool wraps the subagent's report in a tag naming its session, which the chat has no use for.
+const reportOf = (content: unknown) =>
+  textOf(content)
+    .replace(/^<subagent\b[^>]*>\s*/, '')
+    .replace(/\s*<\/subagent>$/, '');
+
 function fieldOf(raw: Record<string, any>): Field {
   return {
     key: raw.key,
@@ -50,6 +56,10 @@ function fieldOf(raw: Record<string, any>): Field {
   };
 }
 
+// `parent` is set on what a subagent did: the id of the tool card that started it. `subagent` says the event came
+// from a subagent at all, so its ask gets a card of its own instead of landing on a nested step.
+type From = { parent?: string; subagent?: boolean };
+
 // One translator per chat. `known` is what is already stored, so an answer after a restart still finds its card.
 export function createTranslator(known: Item[] = []) {
   const tools = new Map(known.filter((i): i is Tool => i.kind === 'tool').map((i) => [i.id, i]));
@@ -58,7 +68,7 @@ export function createTranslator(known: Item[] = []) {
   const live = new Map<string, Message>();
 
   const save = (item: Item): Out => ({ type: 'item', item, save: true });
-  const tool = (id: string, patch: Partial<Tool>): Out[] => {
+  const tool = (id: string, patch: Partial<Tool>, parent?: string): Out[] => {
     const before = tools.get(id) ?? {
       id,
       at: nextAt(),
@@ -67,6 +77,7 @@ export function createTranslator(known: Item[] = []) {
       detail: '',
       output: '',
       state: 'running',
+      ...(parent ? { parent } : {}),
     };
     const next = { ...before, ...patch } as Tool;
     tools.set(id, next);
@@ -81,7 +92,7 @@ export function createTranslator(known: Item[] = []) {
   };
   const bubble = (data: Record<string, any>) => `${data.assistantMessageID}:${data.ordinal}`;
 
-  function translate(event: OcEvent): Out[] {
+  function translate(event: OcEvent, from?: From): Out[] {
     const d = event.data;
     switch (event.type) {
       case 'session.execution.started':
@@ -148,25 +159,29 @@ export function createTranslator(known: Item[] = []) {
       }
 
       case 'session.tool.input.started':
-        return tool(d.id, { name: d.name });
+        return tool(d.id, { name: d.name }, from?.parent);
       case 'session.tool.called':
-        return tool(d.id, { detail: detailOf(d.input) });
+        return tool(d.id, { detail: detailOf(d.input) }, from?.parent);
       // Only cards the chat already shows are finished. A subagent's other steps stay out of the chat.
-      case 'session.tool.success':
-        return tools.has(d.id) ? tool(d.id, { state: 'done', output: textOf(d.content) }) : [];
+      case 'session.tool.success': {
+        const card = tools.get(d.id);
+        const output = card?.name === 'subagent' ? reportOf(d.content) : textOf(d.content);
+        return card ? tool(d.id, { state: 'done', output }, from?.parent) : [];
+      }
       case 'session.tool.failed':
         return tools.has(d.id)
-          ? tool(d.id, { state: 'failed', output: String(d.error?.message ?? '').slice(0, MAX_TEXT) })
+          ? tool(d.id, { state: 'failed', output: String(d.error?.message ?? '').slice(0, MAX_TEXT) }, from?.parent)
           : [];
 
       // An ask made while running a tool lands on that tool's card. One from a subagent's tool, or from no tool,
       // gets a card of its own made from the ask.
       case 'permission.asked': {
-        const id = d.source?.id ?? d.id;
+        const id = from?.subagent ? d.id : (d.source?.id ?? d.id);
         const ask = { requestId: d.id, sessionId: d.sessionID!, state: 'pending' as const };
-        const card = tools.has(id)
-          ? tool(id, { ask })
-          : tool(id, { name: d.action, detail: d.resources.join('\n'), ask });
+        const card =
+          tools.has(id) && !from?.subagent
+            ? tool(id, { ask })
+            : tool(id, { name: d.action, detail: d.resources.join('\n'), ask });
         return [...card, { type: 'status', status: 'needs' }];
       }
       case 'permission.replied': {

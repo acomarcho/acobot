@@ -552,6 +552,16 @@ test('a subagent asking for approval shows a card in its chat, and the answer go
   // The commands ran, the subagent's too, and only the ones that asked are in the chat.
   const cards = [...b.items.values()].filter((i) => i.kind === 'tool' && i.ask) as Extract<Item, { kind: 'tool' }>[];
   expect(cards.map((c) => c.state)).toEqual(['done', 'done', 'done']);
+  // The subagent's own commands sit under the card that started it, not in the chat's own flow.
+  const subagent = [...b.items.values()].find((i) => i.kind === 'tool' && i.name === 'subagent') as Extract<
+    Item,
+    { kind: 'tool' }
+  >;
+  const nested = [...b.items.values()].filter((i) => i.parent === subagent.id) as Extract<Item, { kind: 'tool' }>[];
+  expect(nested.map((i) => `${i.name}:${i.state}`)).toEqual(['shell:done', 'shell:done']);
+  // The report is the subagent's own words, without the tag that names its session.
+  expect(subagent.output).toContain('Task complete.');
+  expect(subagent.output).not.toContain('<subagent');
   // An answer for something nothing waits for is refused.
   expect((await post(`/api/chats/${chat.id}/asks/per_nope`, { decision: 'once' })).status).toBe(404);
 });

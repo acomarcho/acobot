@@ -52,8 +52,9 @@ export type Field = {
   custom: boolean;
 };
 
-// One thing shown in a chat. `at` is a timestamp in milliseconds.
-export type Item = { id: string; at: number } & (
+// One thing shown in a chat. `at` is a timestamp in milliseconds. `parent` is set on what a subagent did: the id of
+// the tool card that started that subagent.
+export type Item = { id: string; at: number; parent?: string } & (
   | { kind: 'message'; by: 'user' | 'bot'; text: string; files?: FileRef[] }
   | {
       kind: 'tool';

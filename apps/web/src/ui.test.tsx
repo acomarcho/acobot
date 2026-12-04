@@ -1,6 +1,7 @@
+import type { Chat, Item } from '@acobot/shared';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test } from 'vite-plus/test';
-import { FileChips, PendingUploads } from './ui';
+import { FileChips, Messages, PendingUploads } from './ui';
 
 const ref = (name: string) => ({ id: '6f3e1c1e-2a0a-4a5e-9a1e-9b1f4a0e2c3d', name, size: 3 });
 const draw = (uploads: Parameters<typeof PendingUploads>[0]['uploads']) =>
@@ -24,6 +25,44 @@ test('a file that is not an image keeps its name, and one still uploading shows 
   expect(html).toContain('still-going.png');
   expect(html).toContain('animate-spin');
   expect(html).not.toContain('View ');
+});
+
+test('a running subagent shows how many steps it took, and they stay inside its card', () => {
+  const chat: Chat = {
+    id: 'c',
+    botId: 'b',
+    title: 'Delegating',
+    preview: '',
+    access: 'full',
+    model: '',
+    reasoning: '',
+    contextUsed: null,
+    status: 'working',
+    statusAt: 0,
+    unread: false,
+    createdAt: 0,
+    updatedAt: 0,
+    automationId: null,
+  };
+  const items: Item[] = [
+    { id: 'sub', at: 1, kind: 'tool', name: 'subagent', detail: 'general', output: '', state: 'running' },
+    {
+      id: 'shell',
+      at: 2,
+      parent: 'sub',
+      kind: 'tool',
+      name: 'shell',
+      detail: 'echo hi',
+      output: '',
+      state: 'running',
+    },
+  ];
+  const html = renderToStaticMarkup(<Messages chat={chat} items={items} />);
+  expect(html).toContain('subagent');
+  expect(html).toContain('1 step');
+  expect(html).toContain('aria-expanded="false"');
+  // The step is not laid out in the chat: it opens inside the subagent's card.
+  expect(html).not.toContain('echo hi');
 });
 
 test('a sent image uses the same preview, and any other file still opens from its name', () => {
