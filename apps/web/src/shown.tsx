@@ -68,7 +68,7 @@ export function ShownFile({ src, alt }: ComponentProps<'img'>) {
         <iframe
           src={src}
           title={alt || 'Page'}
-          sandbox="allow-scripts allow-forms allow-popups"
+          sandbox="allow-scripts allow-popups"
           className={`${frame} h-[28rem] bg-white`}
         />
         <a href={src} target="_blank" rel="noopener" className="text-xs text-muted-foreground underline">

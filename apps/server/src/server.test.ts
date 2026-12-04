@@ -420,12 +420,18 @@ test('a reply can show images and pages from anywhere, but not uploads or other 
   expect((await shown(join(outside, 'elsewhere.png'))).status).toBe(200);
   symlinkSync(join(outside, 'elsewhere.png'), join(home, 'out', 'link.png'));
   expect((await shown('out/link.png')).status).toBe(200);
+  // The same image kind under its other name.
+  writeFileSync(join(home, 'out', 'photo.jpg'), PNG);
+  symlinkSync(join(home, 'out', 'photo.jpg'), join(home, 'out', 'alias.jpeg'));
+  expect((await shown('out/alias.jpeg')).status).toBe(200);
 
   // A page runs scripts, but in a sandbox with its own origin, so it never gets the app or its data.
   const page = await shown('out/page.html');
   expect(page.headers.get('content-type')).toMatch(/^text\/html/);
-  expect(page.headers.get('content-security-policy')).toMatch(/^sandbox allow-scripts/);
+  expect(page.headers.get('content-security-policy')).toMatch(/^sandbox allow-scripts allow-popups/);
   expect(page.headers.get('content-security-policy')).not.toMatch(/same-origin/);
+  expect(page.headers.get('content-security-policy')).toContain("default-src 'none'");
+  expect(page.headers.get('content-security-policy')).toContain("script-src 'unsafe-inline'");
   expect(page.headers.get('content-security-policy')).toContain("connect-src 'none'");
   expect(page.headers.get('content-security-policy')).toContain("form-action 'none'");
   expect(await page.text()).toBe('<script>document.cookie</script>');

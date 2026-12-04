@@ -4,7 +4,8 @@ import { extname, resolve, sep } from 'node:path';
 
 // The kinds a reply can show, and the CSP each one is served with. `sandbox` gives a page its own origin, with no
 // access to the app, even when someone opens the address in a tab of its own.
-const PAGE = "sandbox allow-scripts allow-forms allow-popups; connect-src 'none'; form-action 'none'; base-uri 'none'";
+const PAGE =
+  "sandbox allow-scripts allow-popups; default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'";
 const STILL = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
 const KINDS: Record<string, { type: string; csp: string }> = {
   png: { type: 'image/png', csp: STILL },
@@ -27,12 +28,11 @@ export function findShown(folder: string, path: unknown, hidden: string) {
   if (typeof path !== 'string' || !path) return null;
   try {
     const file = realpathSync(resolve(folder, path));
-    const asked = extname(path).slice(1).toLowerCase();
-    const real = extname(file).slice(1).toLowerCase();
-    const kind = KINDS[real];
+    const asked = KINDS[extname(path).slice(1).toLowerCase()];
+    const kind = KINDS[extname(file).slice(1).toLowerCase()];
     const stat = statSync(file);
     const isHidden = file.startsWith(realpathSync(hidden) + sep);
-    return kind && asked === real && !isHidden && stat.isFile() && stat.size <= SHOWN_MAX_BYTES
+    return asked && kind && asked.type === kind.type && !isHidden && stat.isFile() && stat.size <= SHOWN_MAX_BYTES
       ? { file, ...kind }
       : null;
   } catch {

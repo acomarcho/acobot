@@ -23,7 +23,7 @@ test('an html path becomes a sandboxed frame with a way to open it in a tab', ()
   for (const path of ['site%2Freport.html', 'site%2Freport.htm']) {
     const html = renderToStaticMarkup(<ShownFile src={`https://acobot.test/api/shown?path=${path}`} alt="Report" />);
     expect(html).toContain('<iframe');
-    expect(html).toContain('sandbox="allow-scripts allow-forms allow-popups"');
+    expect(html).toContain('sandbox="allow-scripts allow-popups"');
     expect(html).toContain('Open in a new tab');
   }
 });
