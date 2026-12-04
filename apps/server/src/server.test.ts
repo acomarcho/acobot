@@ -7,6 +7,7 @@ import {
   type FileRef,
   type Item,
   type Models,
+  type Providers,
   type ServerEvent,
 } from '@acobot/shared';
 import Database from 'better-sqlite3';
@@ -26,6 +27,7 @@ import { automations, bots as botsTable, chats } from './schema.ts';
 import { startServer } from './server.ts';
 import { recording } from './fixtures/recording.ts';
 import MODELS from './fixtures/models.json' with { type: 'json' };
+import PROVIDERS from './fixtures/providers.json' with { type: 'json' };
 import SKILLS from './fixtures/skills.json' with { type: 'json' };
 
 const WORK = join(process.env.HOME!, 'acobot-work', 'test');
@@ -109,6 +111,16 @@ function fakeOpencode(name: string) {
         list: async () => ({ data: MODELS.list }),
         default: async () => ({ data: MODELS.default }),
       },
+      // The real server sends each provider's settings too, keys included.
+      provider: {
+        list: async () => ({ data: PROVIDERS.providers.map((p) => ({ ...p, settings: { apiKey: 'sk-secret' } })) }),
+      },
+      integration: {
+        list: async () => ({ data: PROVIDERS.integrations }),
+        get: async (input: any) => ({ data: PROVIDERS.integrations.find((i) => i.id === input.integrationID) }),
+        connect: { key: async (input: any) => call('connectKey', input) },
+      },
+      credential: { remove: async (input: any) => call('removeCredential', input) },
       skill: { list: async (input: any) => (call('skills', input), { data: SKILLS }) },
       generate: {
         text: async (input: any) => {
@@ -523,20 +535,20 @@ test('a subagent asking for approval shows a card in its chat, and the answer go
   expect((await post(`/api/chats/${chat.id}/asks/per_nope`, { decision: 'once' })).status).toBe(404);
 });
 
-test('the model list has the OpenCode Go, DeepSeek, Refuseless, Experiential Labs and free models only, and new chats start on the default', async () => {
+test('the model list has every provider with a key except hidden ones, plus free OpenCode models, and new chats start on the default', async () => {
   const { base } = await boot(fakeOpencode('chat').oc);
   const { models, default: fallback } = (await (await fetch(base + '/api/models')).json()) as Models;
-  // OpenCode's free ones. Some OpenAI image models also claim a cost of 0, and must not show up.
+  // OpenCode's free ones. Some OpenAI image models also claim a cost of 0, and must not show up: OpenAI starts hidden.
   const free = MODELS.list.filter((m) => m.providerID === 'opencode' && m.cost.every((c) => !c.input && !c.output));
-  const picked = MODELS.list.filter((m) => ['opencode-go', 'deepseek', 'refuseless', 'explabs'].includes(m.providerID));
-  expect(models.length).toBe(new Set([...free, ...picked]).size);
+  const rest = MODELS.list.filter((m) => !['opencode', 'openai'].includes(m.providerID));
+  expect(models.length).toBe(free.length + rest.length);
   expect(models.some((m) => m.id.startsWith('openai/'))).toBe(false);
-  // Go first, then DeepSeek, then Refuseless, then Experiential Labs, then free.
+  // By provider name, free last.
   expect([...new Set(models.map((m) => m.group))]).toEqual([
-    'OpenCode Go',
     'DeepSeek',
-    'Refuseless',
     'Experiential Labs',
+    'OpenCode Go',
+    'Refuseless',
     'Free',
   ]);
   // DeepSeek's own API, with the levels and the 1M window its API reports.
@@ -575,6 +587,64 @@ test('the model list has the OpenCode Go, DeepSeek, Refuseless, Experiential Lab
   expect(models.every((m) => m.context > 0)).toBe(true);
   expect(models.find((m) => m.id === MODEL)?.context).toBe(1_048_576);
   expect(fallback).toBe(DEFAULT_MODEL);
+});
+
+test('settings list the providers in use and the catalog ones a key can be added for, and never a key', async () => {
+  const { base } = await boot(fakeOpencode('chat').oc);
+  const res = await fetch(base + '/api/providers');
+  const text = await res.text();
+  expect(text).not.toContain('sk-secret');
+  const { connected, catalog } = JSON.parse(text) as Providers;
+  // Free OpenCode models count; paid ones need OpenCode credits and do not.
+  const free = MODELS.list.filter((m) => m.providerID === 'opencode' && m.cost.every((c) => !c.input && !c.output));
+  expect(connected).toEqual([
+    { id: 'deepseek', name: 'DeepSeek', models: 2, hidden: false, removable: true },
+    // Written into OpenCode's config, so only that config can remove it.
+    { id: 'explabs', name: 'Experiential Labs', models: 5, hidden: false, removable: false },
+    { id: 'openai', name: 'OpenAI', models: 79, hidden: true, removable: true },
+    { id: 'opencode', name: 'OpenCode', models: free.length, hidden: false, removable: false },
+    { id: 'opencode-go', name: 'OpenCode Go', models: 30, hidden: false, removable: true },
+    { id: 'refuseless', name: 'Refuseless', models: 3, hidden: false, removable: false },
+  ]);
+  // The catalog leaves out providers in use and ones that ask more than a key.
+  expect(catalog.find((p) => p.id === 'openrouter')).toEqual({ id: 'openrouter', name: 'OpenRouter' });
+  expect(catalog.some((p) => connected.some((c) => c.id === p.id))).toBe(false);
+  const asksMore = PROVIDERS.integrations.filter((i) => i.methods.every((m) => m.type !== 'key' || 'form' in m));
+  expect(asksMore.length).toBeGreaterThan(0);
+  expect(catalog.some((p) => asksMore.some((i) => i.id === p.id))).toBe(false);
+});
+
+test('a key added in settings goes to OpenCode, and removing a provider removes only the keys acobot can', async () => {
+  const fake = fakeOpencode('chat');
+  const { post } = await boot(fake.oc);
+  expect((await post('/api/providers/openrouter', { key: '  sk-or-new  ' })).status).toBe(200);
+  expect(fake.calls.connectKey).toEqual([{ integrationID: 'openrouter', key: 'sk-or-new' }]);
+  expect((await post('/api/providers/openrouter', { key: ' ' })).status).toBe(400);
+  // OpenCode Go has two keys from its login; both go.
+  await post('/api/providers/opencode-go/delete', {});
+  const go = PROVIDERS.integrations.find((i) => i.id === 'opencode-go')!.connections;
+  expect(fake.calls.removeCredential).toEqual(go.map((c) => ({ credentialID: c.id })));
+  // A provider from OpenCode's config has no keys acobot can remove.
+  await post('/api/providers/explabs/delete', {});
+  expect(fake.calls.removeCredential).toHaveLength(go.length);
+});
+
+test('a hidden provider leaves the picker and can be shown again; OpenAI starts hidden', async () => {
+  const { base, post } = await boot(fakeOpencode('chat').oc);
+  const groups = async () =>
+    new Set(((await (await fetch(base + '/api/models')).json()) as Models).models.map((m) => m.group));
+  const hide = await post('/api/providers/refuseless', { hidden: true });
+  expect(hide.body.connected.find((p: any) => p.id === 'refuseless').hidden).toBe(true);
+  expect((await groups()).has('Refuseless')).toBe(false);
+  await post('/api/providers/openai', { hidden: false });
+  expect((await groups()).has('OpenAI')).toBe(true);
+  await post('/api/providers/refuseless', { hidden: false });
+  expect((await groups()).has('Refuseless')).toBe(true);
+  // A chat cannot start on a hidden model.
+  await post('/api/providers/openai', { hidden: true });
+  expect((await post('/api/chats', { text: 'hi', files: [], access: 'ask', model: 'openai/gpt-6-sol' })).status).toBe(
+    400,
+  );
 });
 
 test('the default model is saved in settings, and only a model from the list can be picked', async () => {

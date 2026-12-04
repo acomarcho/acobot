@@ -13,6 +13,7 @@ import {
   type NewBot,
   type NewChat,
   type NewMessage,
+  type Providers,
   type ServerEvent,
   type Settings,
 } from '@acobot/shared';
@@ -212,11 +213,29 @@ export const useApp = () => useContext(Ctx);
 // or while OpenCode is not running; the picker is hidden until then.
 export function useModels() {
   const [models, setModels] = useState<Models | null>(null);
-  useEffect(() => {
-    request<Models>('/api/models').then(setModels, () => {});
-  }, []);
+  const reload = () => request<Models>('/api/models').then(setModels, () => {});
+  useEffect(() => void reload(), []);
   const setDefault = async (settings: Partial<Settings>) => setModels(await request<Models>('/api/settings', settings));
-  return { models, setDefault };
+  return { models, setDefault, reload };
+}
+
+// The providers in use and the catalog, fetched when settings open. Null while loading. `onChange` runs after each
+// change, since the models to pick from change with them.
+export function useProviders(onChange: () => void) {
+  const [providers, setProviders] = useState<Providers | null>(null);
+  useEffect(() => {
+    request<Providers>('/api/providers').then(setProviders, () => {});
+  }, []);
+  const change = async (path: string, body: unknown) => {
+    setProviders(await request<Providers>(path, body));
+    onChange();
+  };
+  return {
+    providers,
+    connect: (id: string, key: string) => change(`/api/providers/${id}`, { key }),
+    hide: (id: string, hidden: boolean) => change(`/api/providers/${id}`, { hidden }),
+    remove: (id: string) => change(`/api/providers/${id}/delete`, {}),
+  };
 }
 
 // The bots, fetched each time a screen that needs them opens. Empty while loading.

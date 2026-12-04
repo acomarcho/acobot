@@ -87,9 +87,12 @@ export function loadItems(db: Db, chatId: string): Item[] {
   return [...items.values()];
 }
 
+// The settings saved in the settings table. `hiddenProviders` is a JSON list of provider ids kept out of the picker.
+type SettingKey = keyof Settings | 'hiddenProviders';
+
 // A setting, or '' when it was never set.
-export const getSetting = (db: Db, key: keyof Settings) =>
+export const getSetting = (db: Db, key: SettingKey) =>
   db.select().from(settings).where(eq(settings.key, key)).get()?.value ?? '';
 
-export const setSetting = (db: Db, key: keyof Settings, value: string) =>
+export const setSetting = (db: Db, key: SettingKey, value: string) =>
   db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } }).run();

@@ -2,8 +2,8 @@ import { ACCESS, type Bot, type NewBot, type Settings as Defaults } from '@acobo
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { ArrowLeft, Bot as BotIcon, Check, ChevronRight, Plus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { useBots, useModels } from '../store';
-import { ModelPicker } from '../ui';
+import { useBots, useModels, useProviders } from '../store';
+import { ModelPicker, SearchBox, Toggle } from '../ui';
 
 export const Route = createFileRoute('/settings')({ component: Settings });
 
@@ -116,8 +116,131 @@ function Bots() {
   );
 }
 
+// The catalog provider being added, and the key typed for it.
+function AddProvider({
+  catalog,
+  onConnect,
+  onClose,
+}: {
+  catalog: { id: string; name: string }[];
+  onConnect: (id: string, key: string) => Promise<unknown>;
+  onClose: () => void;
+}) {
+  const [q, setQ] = useState('');
+  const [picked, setPicked] = useState<{ id: string; name: string }>();
+  const [key, setKey] = useState('');
+  const [saving, setSaving] = useState(false);
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = catalog.filter((p) => words.every((w) => `${p.name} ${p.id}`.toLowerCase().includes(w))).slice(0, 8);
+  const connect = () => {
+    setSaving(true);
+    onConnect(picked!.id, key)
+      .then(onClose, (err) => alert(err.message))
+      .finally(() => setSaving(false));
+  };
+  if (picked)
+    return (
+      <form
+        onSubmit={(e) => (e.preventDefault(), connect())}
+        className="space-y-3 border-border px-3 py-3 not-first:border-t"
+      >
+        <p className="text-sm">{picked.name}</p>
+        <input
+          aria-label="Key"
+          type="password"
+          autoComplete="off"
+          placeholder="Paste the key"
+          value={key}
+          onChange={(e) => setKey(e.target.value)}
+          className={field}
+        />
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="rounded-lg px-3 py-1.5 text-sm hover:bg-muted">
+            Cancel
+          </button>
+          <button
+            disabled={saving || !key.trim()}
+            className="rounded-lg bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-40"
+          >
+            Connect
+          </button>
+        </div>
+      </form>
+    );
+  return (
+    <div className="space-y-1 border-border px-3 py-3 not-first:border-t">
+      <SearchBox value={q} onChange={setQ} />
+      {found.map((p) => (
+        <button
+          key={p.id}
+          type="button"
+          onClick={() => setPicked(p)}
+          className="block w-full rounded-lg px-2 py-1.5 text-left text-sm hover:bg-muted"
+        >
+          {p.name}
+        </button>
+      ))}
+      <div className="flex justify-end">
+        <button type="button" onClick={onClose} className="rounded-lg px-3 py-1.5 text-sm hover:bg-muted">
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// The providers in use, each shown in the model picker or not, and a way to add one from OpenCode's catalog.
+function Providers({ onChange }: { onChange: () => void }) {
+  const { providers, connect, hide, remove } = useProviders(onChange);
+  const [adding, setAdding] = useState(false);
+  const act = (done: Promise<unknown>) => void done.catch((err) => alert(err.message));
+  if (!providers) return <div className="h-11 animate-pulse rounded-xl bg-muted" />;
+  const row = 'flex w-full items-center gap-2.5 border-border px-3 py-2.5 text-left text-sm not-first:border-t';
+  return (
+    <div className="overflow-hidden rounded-xl border border-border bg-card">
+      {providers.connected.map((p) => (
+        <div key={p.id} className={row}>
+          <span className="min-w-0 flex-1">
+            {p.name}
+            <span className="block truncate text-xs text-muted-foreground">
+              {p.models} {p.models === 1 ? 'model' : 'models'}
+              {p.hidden && ', not in the model picker'}
+            </span>
+          </span>
+          {p.removable && (
+            <button
+              type="button"
+              onClick={() => confirm(`Remove the key for ${p.name}?`) && act(remove(p.id))}
+              className="rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted"
+            >
+              Remove
+            </button>
+          )}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!p.hidden}
+            aria-label={`Show ${p.name} in the model picker`}
+            onClick={() => act(hide(p.id, !p.hidden))}
+          >
+            <Toggle on={!p.hidden} />
+          </button>
+        </div>
+      ))}
+      {adding ? (
+        <AddProvider catalog={providers.catalog} onConnect={connect} onClose={() => setAdding(false)} />
+      ) : (
+        <button type="button" onClick={() => setAdding(true)} className={`${row} hover:bg-muted`}>
+          <Plus className="size-4 shrink-0 text-muted-foreground" />
+          <span className="flex-1">Add a provider</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
 function Settings() {
-  const { models, setDefault } = useModels();
+  const { models, setDefault, reload } = useModels();
   const save = (settings: Partial<Defaults>) => void setDefault(settings).catch((err) => alert(err.message));
   const loading = <div className="h-11 animate-pulse rounded-xl bg-muted" />;
   return (
@@ -130,6 +253,12 @@ function Settings() {
       </header>
       <Section title="Bots" hint="Each bot has its own prompt and its own memory. Pick one when you start a chat.">
         <Bots />
+      </Section>
+      <Section
+        title="Providers"
+        hint="Where models come from. Add a key to use a provider's models; it stays on this machine and is never shown again."
+      >
+        <Providers onChange={reload} />
       </Section>
       <Section title="Default model" hint="New chats start on this model.">
         {models ? (

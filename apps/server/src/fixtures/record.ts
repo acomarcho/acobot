@@ -181,6 +181,22 @@ try {
   const models = { list: list.data.map(trim), default: trim(fallback.data) };
   writeFileSync(join(OUT, 'models.json'), JSON.stringify(models, null, 2) + '\n');
   console.log(`recorded models: ${models.list.length}`);
+  // The providers and OpenCode's catalog of integrations, kept to what acobot reads. Never their keys.
+  const [providerList, integrationList] = await Promise.all([
+    oc.client.provider.list({}),
+    oc.client.integration.list({}),
+  ]);
+  const providers = {
+    providers: providerList.data.map((p) => ({ id: p.id, name: p.name })),
+    integrations: integrationList.data.map((i) => ({
+      id: i.id,
+      name: i.name,
+      methods: i.methods.map((m) => ({ type: m.type, ...('form' in m && { form: true }) })),
+      connections: i.connections.map((c) => ({ type: c.type, ...(c.type === 'credential' && { id: c.id }) })),
+    })),
+  };
+  writeFileSync(join(OUT, 'providers.json'), JSON.stringify(providers, null, 2) + '\n');
+  console.log(`recorded providers: ${providers.providers.length}, integrations: ${providers.integrations.length}`);
   // OpenCode starts looking for skills when first asked, and lists them a moment later. Kept to what acobot reads.
   const listSkills = () => oc.client.skill.list({ location: { directory: homedir() } });
   await listSkills();

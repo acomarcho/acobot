@@ -1,0 +1,4416 @@
+{
+  "providers": [
+    {
+      "id": "openai",
+      "name": "OpenAI"
+    },
+    {
+      "id": "refuseless",
+      "name": "Refuseless"
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode"
+    },
+    {
+      "id": "opencode-go",
+      "name": "OpenCode Go"
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek"
+    },
+    {
+      "id": "explabs",
+      "name": "Experiential Labs"
+    }
+  ],
+  "integrations": [
+    {
+      "id": "302ai",
+      "name": "302.AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "fiftyx",
+      "name": "50X",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "abacus",
+      "name": "Abacus",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "abliteratedllm",
+      "name": "AbliteratedLLM",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "abliteration-ai",
+      "name": "abliteration.ai",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "above",
+      "name": "above.dev",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "adaption",
+      "name": "Adaption",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "adzuki",
+      "name": "Adzuki AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "agentrouter",
+      "name": "AgentRouter",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "agnes",
+      "name": "Agnes AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "aipg",
+      "name": "AI Power Grid",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "aistupidlevel",
+      "name": "AI Stupid Level",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "ai-router",
+      "name": "AI-ROUTER",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "aimlapi",
+      "name": "AI/ML API",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "aiand",
+      "name": "ai&",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "aigrow",
+      "name": "AIGROW",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "aihubmix",
+      "name": "AIHubMix",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "ainetcafe",
+      "name": "ainetcafe",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "aixy",
+      "name": "Aixy",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "aki-io",
+      "name": "AKI.IO",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "alibaba",
+      "name": "Alibaba",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "alibaba-cn",
+      "name": "Alibaba (China)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "alibaba-coding-plan",
+      "name": "Alibaba Coding Plan",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "alibaba-coding-plan-cn",
+      "name": "Alibaba Coding Plan (China)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "alibaba-token-plan",
+      "name": "Alibaba Token Plan",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "alibaba-token-plan-cn",
+      "name": "Alibaba Token Plan (China)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "amazon-bedrock",
+      "name": "Amazon Bedrock",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        },
+        {
+          "type": "external",
+          "form": true
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "ambient",
+      "name": "Ambient",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "amd",
+      "name": "AMD",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "amd-tokenlab",
+      "name": "AMD Token Lab",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "anonrouter",
+      "name": "AnonRouter",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "anthropic",
+      "name": "Anthropic",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "anyapi",
+      "name": "AnyAPI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "apiko",
+      "name": "APIKO",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "arcee",
+      "name": "Arcee",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "atomic-chat",
+      "name": "Atomic Chat",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "augure",
+      "name": "Augure",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "auriko",
+      "name": "Auriko",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "autarcho",
+      "name": "Autarcho",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "azure",
+      "name": "Azure",
+      "methods": [
+        {
+          "type": "key",
+          "form": true
+        },
+        {
+          "type": "env"
+        },
+        {
+          "type": "external",
+          "form": true
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "bailing",
+      "name": "Bailing",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "baseten",
+      "name": "Baseten",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "bee",
+      "name": "Bee by HEOSSI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "berget",
+      "name": "Berget.AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "blueclaw",
+      "name": "Blue Claw",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "bothub",
+      "name": "Bothub",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "boundless",
+      "name": "Boundless",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "bumo",
+      "name": "Bumo Router",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "byteplus",
+      "name": "BytePlus ModelArk",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "cedarllm",
+      "name": "CedarLLM",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "cerebras",
+      "name": "Cerebras",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "hyper",
+      "name": "Charm Hyper",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "cheapaimodel",
+      "name": "cheapaimodel",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "cheapest-token",
+      "name": "CheapestToken",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "cheapllm",
+      "name": "cheapllm.shop",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "chutes",
+      "name": "Chutes",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "claudinio",
+      "name": "Claudinio",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "cline-pass",
+      "name": "ClinePass",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "cloudcode",
+      "name": "CloudCode.ONE",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "cloudferro-sherlock",
+      "name": "CloudFerro Sherlock",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "cloudflare-ai-gateway",
+      "name": "Cloudflare AI Gateway",
+      "methods": [
+        {
+          "type": "key",
+          "form": true
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "cloudflare-workers-ai",
+      "name": "Cloudflare Workers AI",
+      "methods": [
+        {
+          "type": "key",
+          "form": true
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "cohere",
+      "name": "Cohere",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "commandcode",
+      "name": "CommandCode",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "concentrate",
+      "name": "Concentrate",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "confidential-ai",
+      "name": "Confidential AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "coralbricks",
+      "name": "CoralBricks",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "wandb",
+      "name": "CoreWeave",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "cortecs",
+      "name": "Cortecs",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "crossmodel",
+      "name": "CrossModel",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "crusoe",
+      "name": "Crusoe",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "drun",
+      "name": "D.Run (China)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "daoxe",
+      "name": "DaoXE",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "databricks",
+      "name": "Databricks",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "deepinfra",
+      "name": "Deep Infra",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": [
+        {
+          "type": "credential",
+          "id": "cred_18c42f237001P1JnfdM71ATGA6"
+        }
+      ]
+    },
+    {
+      "id": "llmgateway",
+      "name": "DevPass (LLM Gateway)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "digitalocean",
+      "name": "DigitalOcean",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        },
+        {
+          "type": "oauth"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "dinference",
+      "name": "DInference",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "dothoosh",
+      "name": "DotHoosh",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "doubleword",
+      "name": "Doubleword",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "ebcloud",
+      "name": "EBCloud",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "echo",
+      "name": "Echo",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "edenai",
+      "name": "Eden AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "empiriolabs",
+      "name": "EmpirioLabs AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "engy",
+      "name": "engy",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "entrim",
+      "name": "Entrim",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "evroc",
+      "name": "evroc",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "exa",
+      "name": "Exa",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "explabs",
+      "name": "Experiential Labs",
+      "methods": [
+        {
+          "type": "key"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "ezkielyna",
+      "name": "Ezkielyna",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "fastrouter",
+      "name": "FastRouter",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "firecrawl",
+      "name": "Firecrawl",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "fireworks-ai",
+      "name": "Fireworks AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "fortytwo",
+      "name": "Fortytwo",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "freemodel",
+      "name": "FreeModel",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "frequency",
+      "name": "Frequency",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "friendli",
+      "name": "Friendli",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "frogbot",
+      "name": "FrogBot",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "gisoo",
+      "name": "Gisoo",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "github-copilot",
+      "name": "GitHub Copilot",
+      "methods": [
+        {
+          "type": "env"
+        },
+        {
+          "type": "oauth",
+          "form": true
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "gitlab",
+      "name": "GitLab Duo",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        },
+        {
+          "type": "oauth",
+          "form": true
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "gmicloud",
+      "name": "GMI Cloud",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "google",
+      "name": "Google",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "graphn",
+      "name": "GraphN",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "greenpt",
+      "name": "GreenPT",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "groq",
+      "name": "Groq",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "helicone",
+      "name": "Helicone",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "hetzner",
+      "name": "Hetzner",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "hopper",
+      "name": "Hopper",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "hostinger-router",
+      "name": "Hostinger Router",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "hpc-ai",
+      "name": "HPC-AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "huawei-maas",
+      "name": "Huawei Cloud MAAS",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "hubris",
+      "name": "Hubris",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "huggingface",
+      "name": "Hugging Face",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "humain",
+      "name": "HUMAIN",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "impossibl",
+      "name": "Impossibl",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "inception",
+      "name": "Inception",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "inceptron",
+      "name": "Inceptron",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "inco",
+      "name": "Inco",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "infer",
+      "name": "Infer by Flow7",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "inferall",
+      "name": "InferAll",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "inference",
+      "name": "Inference",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "inferenceapis",
+      "name": "Inference APIs",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "inference-coop",
+      "name": "Inference Cooperative",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "inferris",
+      "name": "Inferris",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "infersia",
+      "name": "Infersia",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "inferx",
+      "name": "InferX",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "infomaniak",
+      "name": "Infomaniak",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "io-net",
+      "name": "IO.NET",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "isoquant",
+      "name": "Isoquant",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "iteracompute",
+      "name": "IteraCompute",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "jalapeno",
+      "name": "Jalapeno Cloud",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "jiekou",
+      "name": "Jiekou.AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "joingonka",
+      "name": "JoinGonka",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "jzstoken",
+      "name": "JZSTOKEN",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "keln",
+      "name": "Keln",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "kenari",
+      "name": "Kenari",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "kilo",
+      "name": "Kilo Gateway",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "kimchi",
+      "name": "Kimchi Inference",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "kimi-code-plan-global",
+      "name": "Kimi For Coding (kimi.ai)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "kimi-code-plan-cn",
+      "name": "Kimi For Coding (kimi.com)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "kitani",
+      "name": "Kitani",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "klavo",
+      "name": "Klavo AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "klokintegration",
+      "name": "klokintegration.se",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "korouter",
+      "name": "KoRouter",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "kosmik",
+      "name": "Kosmik Compute",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "kuae-cloud-coding-plan",
+      "name": "KUAE Cloud Coding Plan",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "kunavo",
+      "name": "Kunavo",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "liquid",
+      "name": "Liquid Inference",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "lithosai",
+      "name": "LithosAI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "llmgateway-providers",
+      "name": "LLM Gateway",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "llmtr",
+      "name": "LLMTR",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "lmstudio",
+      "name": "LMStudio",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "logits",
+      "name": "Logits",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "longcat",
+      "name": "LongCat",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "lowrouter",
+      "name": "LowRouter",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "lucidquery",
+      "name": "LucidQuery",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "lyceum",
+      "name": "Lyceum",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "lynkr",
+      "name": "Lynkr",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "mallard",
+      "name": "Mallard AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "meganova",
+      "name": "Meganova",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "melious",
+      "name": "Melious",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "meragpt",
+      "name": "meraGPT",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "merge-gateway",
+      "name": "Merge Gateway",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "meta",
+      "name": "Meta",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "minimax-cn",
+      "name": "MiniMax (minimax.cn)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "minimax",
+      "name": "MiniMax (minimax.io)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "minimax-cn-coding-plan",
+      "name": "MiniMax Token Plan (minimax.cn)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "minimax-coding-plan",
+      "name": "MiniMax Token Plan (minimax.io)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "mistral",
+      "name": "Mistral",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "mixlayer",
+      "name": "Mixlayer",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "moark",
+      "name": "Moark",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "modal",
+      "name": "Modal",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "model-oracle-ai",
+      "name": "Model Oracle AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "modelis",
+      "name": "Modelis",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "modelscope",
+      "name": "ModelScope",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "modular",
+      "name": "Modular",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "moneo",
+      "name": "Moneo",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "moonshotai",
+      "name": "Moonshot AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "moonshotai-cn",
+      "name": "Moonshot AI (China)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "morph",
+      "name": "Morph",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "munito",
+      "name": "Munito AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "munito-eu",
+      "name": "Munito AI (EU)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "nan",
+      "name": "NaN",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "nano-gpt",
+      "name": "NanoGPT",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "nearai",
+      "name": "NEAR AI Cloud",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "nebius",
+      "name": "Nebius Token Factory",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "neon",
+      "name": "Neon",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "neosmith",
+      "name": "NeoSmith",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "neuralwatt",
+      "name": "Neuralwatt",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "nodecode",
+      "name": "Nodecode",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "nokeep",
+      "name": "nokeep",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "mcp_0582fcfd783eb508",
+      "name": "notion",
+      "methods": [
+        {
+          "type": "oauth"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "nova",
+      "name": "Nova",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "novita-ai",
+      "name": "Novita AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "nvidia",
+      "name": "Nvidia",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "oathbreaker",
+      "name": "Oathbreaker AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "obscurify",
+      "name": "Obscurify.ai",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "oci",
+      "name": "OCI Generative AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "ofox",
+      "name": "Ofox",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "ollama-cloud",
+      "name": "Ollama Cloud",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        },
+        {
+          "type": "oauth"
+        },
+        {
+          "type": "oauth"
+        },
+        {
+          "type": "oauth"
+        }
+      ],
+      "connections": [
+        {
+          "type": "credential",
+          "id": "cred_16d22dcca002jugOzPJCIEyocQ"
+        }
+      ]
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode Console",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        },
+        {
+          "type": "oauth",
+          "form": true
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "opencode-go",
+      "name": "OpenCode Go",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": [
+        {
+          "type": "credential",
+          "id": "cred_16d685176001Q49TlyNLaplpi7"
+        },
+        {
+          "type": "credential",
+          "id": "cred_16d22dcca0014pPytLpWgshDyT"
+        }
+      ]
+    },
+    {
+      "id": "openreason",
+      "name": "OpenReason",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "opper",
+      "name": "Opper",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "orcarouter",
+      "name": "OrcaRouter",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "outerlabs",
+      "name": "Outer Labs",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "ovhcloud",
+      "name": "OVHcloud AI Endpoints",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "parallel",
+      "name": "Parallel",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "paraloncloud",
+      "name": "ParalonCloud",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "unbiased",
+      "name": "Pareto by Unbiased",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "pareto",
+      "name": "Pareto Inference",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "pendra",
+      "name": "Pendra",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "perplexity",
+      "name": "Perplexity",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "perplexity-agent",
+      "name": "Perplexity Agent",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "phala",
+      "name": "Phala",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "phase",
+      "name": "Phase Router",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "pioneer",
+      "name": "Pioneer",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "poe",
+      "name": "Poe",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        },
+        {
+          "type": "oauth"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "poolside",
+      "name": "Poolside",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "powerspring",
+      "name": "Powerspring",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "primalabs",
+      "name": "PrimaLabs",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "prime",
+      "name": "Prime Inference",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "privatemode-ai",
+      "name": "Privatemode",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "proxystacks",
+      "name": "ProxyStacks Relay",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "qihang-ai",
+      "name": "QiHang",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "qiniu-ai",
+      "name": "Qiniu",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "qvac",
+      "name": "QVAC",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "rayline",
+      "name": "Rayline",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "reflection",
+      "name": "Reflection",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "refuseless",
+      "name": "Refuseless",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "regolo-ai",
+      "name": "Regolo AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "requesty",
+      "name": "Requesty",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "routing-run",
+      "name": "routing.run",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "ruapi",
+      "name": "RuAPI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "runcrate",
+      "name": "Runcrate",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "runinfra",
+      "name": "RunInfra",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "sagg",
+      "name": "SAGG",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "sakana",
+      "name": "Sakana AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "salad-cloud",
+      "name": "SaladCloud AI Gateway",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "sambanova",
+      "name": "SambaNova",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "sandbase",
+      "name": "SandBase",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "sap-ai-core",
+      "name": "SAP AI Core",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "sarvam",
+      "name": "Sarvam AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "scaleway",
+      "name": "Scaleway",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "scnet-token-plan",
+      "name": "SCNet Token Plan",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "scx-ai",
+      "name": "SCX.ai",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "sensenova",
+      "name": "SenseNova (China)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "siliconflow",
+      "name": "SiliconFlow",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "siliconflow-cn",
+      "name": "SiliconFlow (China)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "snowflake-cortex",
+      "name": "Snowflake Cortex",
+      "methods": [
+        {
+          "type": "key",
+          "form": true
+        },
+        {
+          "type": "env"
+        },
+        {
+          "type": "oauth",
+          "form": true
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "sokkan",
+      "name": "SOKKAN Router",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "sparrowcodes",
+      "name": "SparrowCodes",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "stackit",
+      "name": "STACKIT",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "standardcompute",
+      "name": "Standard Compute",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "steadyrouter",
+      "name": "SteadyRouter",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "stepfun",
+      "name": "StepFun (China)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "stepfun-ai",
+      "name": "StepFun (Global)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "stepfun-step-plan",
+      "name": "StepFun Step Plan (China)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "stepfun-ai-step-plan",
+      "name": "StepFun Step Plan (Global)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "stepping-stone",
+      "name": "stepping stone AG",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "subconscious",
+      "name": "Subconscious",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "submodel",
+      "name": "submodel",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "subq",
+      "name": "SubQ",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "superbot-gg",
+      "name": "superbot",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "synthetic",
+      "name": "Synthetic",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "synthorai",
+      "name": "Synthorai",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "tavily",
+      "name": "Tavily",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "teamorouter",
+      "name": "TeamoRouter",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "teapot-router",
+      "name": "Teapot Router",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "tencent-coding-plan",
+      "name": "Tencent Coding Plan (China)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "tencent-token-plan",
+      "name": "Tencent Token Plan",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "tencent-token-plan-intl",
+      "name": "Tencent Token Plan (International)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "tencent-tokenhub",
+      "name": "Tencent TokenHub",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "tensorx",
+      "name": "TensorX",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "tenstorrent",
+      "name": "Tenstorrent",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "the-grid-ai",
+      "name": "The Grid AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "therouter",
+      "name": "TheRouter",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "thinkingmachines",
+      "name": "Thinking Machines",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "tinfoil",
+      "name": "Tinfoil",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "tinyfish",
+      "name": "TinyFish",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "toapis",
+      "name": "ToAPIs",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "togetherai",
+      "name": "Together AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "tokenharbor",
+      "name": "Token Harbor",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "tokengo",
+      "name": "TokenGo",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "tokenify",
+      "name": "Tokenify",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "tokenlab",
+      "name": "TokenLab",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "tokenrouter",
+      "name": "TokenRouter",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "tokenwatt",
+      "name": "TokenWatt",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "mcp_9e19898ac1a2f6b9",
+      "name": "treg",
+      "methods": [
+        {
+          "type": "oauth"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "trustedrouter",
+      "name": "TrustedRouter",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "trustedtokens",
+      "name": "TrustedTokens",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "umans-ai",
+      "name": "Umans AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "umans-ai-coding-plan",
+      "name": "Umans AI Coding Plan",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "uncensuredai",
+      "name": "UncensuredAI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "unorouter",
+      "name": "UnoRouter",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "unrestricted",
+      "name": "Unrestricted",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "uplinkswitch",
+      "name": "UplinkSwitch",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "upstage",
+      "name": "Upstage",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "vancine",
+      "name": "Vancine",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "venice",
+      "name": "Venice AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "vercel",
+      "name": "Vercel AI Gateway",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "verda",
+      "name": "Verda",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "google-vertex",
+      "name": "Vertex",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        },
+        {
+          "type": "external",
+          "form": true
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "vispark",
+      "name": "Vispark",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "vivgrid",
+      "name": "Vivgrid",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "volcengine",
+      "name": "Volcengine Ark",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "volcengine-coding-plan",
+      "name": "Volcengine Ark Coding Plan",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "vultr",
+      "name": "Vultr",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "wafer.ai",
+      "name": "Wafer",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "wallaby",
+      "name": "Wallaby",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "wally",
+      "name": "Wally",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "watsonx",
+      "name": "watsonx.ai",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "watt",
+      "name": "Watt Cloud",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "xai",
+      "name": "xAI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        },
+        {
+          "type": "oauth"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "xiaomi",
+      "name": "Xiaomi",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "xiaomi-token-plan-cn",
+      "name": "Xiaomi Token Plan (China)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "xiaomi-token-plan-ams",
+      "name": "Xiaomi Token Plan (Europe)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "xiaomi-token-plan-sgp",
+      "name": "Xiaomi Token Plan (Singapore)",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "xpersona",
+      "name": "Xpersona",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "xxapi",
+      "name": "xxapi",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "zai",
+      "name": "Z.AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "zai-coding-plan",
+      "name": "Z.AI Coding Plan",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "zeldoc",
+      "name": "Zeldoc",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "zenifra",
+      "name": "Zenifra",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "zenmux",
+      "name": "ZenMux",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "zerogpu",
+      "name": "ZeroGPU",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "zhipuai",
+      "name": "Zhipu AI",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "zhipuai-coding-plan",
+      "name": "Zhipu AI Coding Plan",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    },
+    {
+      "id": "zro",
+      "name": "Zro",
+      "methods": [
+        {
+          "type": "key"
+        },
+        {
+          "type": "env"
+        }
+      ],
+      "connections": []
+    }
+  ]
+}

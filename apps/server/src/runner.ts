@@ -9,6 +9,7 @@ import {
   type Item,
   type Model,
   type Models,
+  type Providers,
   type NewChat,
   type NewMessage,
   type Status,
@@ -17,7 +18,7 @@ import { eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { relative } from 'node:path';
 import type { Bots } from './bots.ts';
-import { chatCols, getSetting, loadItems, saveItem, type Db } from './db.ts';
+import { chatCols, getSetting, loadItems, saveItem, setSetting, type Db } from './db.ts';
 import type { Files } from './files.ts';
 import type { Hub } from './hub.ts';
 import { sessionOf, type Opencode } from './opencode.ts';
@@ -56,18 +57,15 @@ const RETRY_MS = 1000;
 
 type ModelInfo = Awaited<ReturnType<Oc['client']['model']['list']>>['data'][number];
 
-// The picker shows every model of these providers, under these headings, plus OpenCode's free ones.
-// Others (like models from an OpenAI login) stay out; some of those claim a cost of 0 only because their price is unknown.
-const PROVIDERS: Record<string, string> = {
-  'opencode-go': 'OpenCode Go',
-  deepseek: 'DeepSeek',
-  refuseless: 'Refuseless',
-  explabs: 'Experiential Labs',
-};
-const GROUPS = [...Object.values(PROVIDERS), 'Free'];
-const free = (m: ModelInfo) => m.providerID === 'opencode' && m.cost.every((c) => !c.input && !c.output);
-const groupOf = (m: ModelInfo) => PROVIDERS[m.providerID] ?? (free(m) ? 'Free' : undefined);
-const shown = (m: ModelInfo) => m.enabled && m.status !== 'deprecated' && !!groupOf(m);
+// OpenCode lists the models of every provider that has a key, plus its own. Of its own, only the free ones can be used
+// without OpenCode credits; they show under FREE, last.
+const FREE = 'Free';
+const OPENCODE = 'opencode';
+const free = (m: ModelInfo) => m.cost.every((c) => !c.input && !c.output);
+const usable = (m: ModelInfo) => m.enabled && m.status !== 'deprecated' && (m.providerID !== OPENCODE || free(m));
+// Providers kept out of the picker until shown in settings. An OpenAI login's models claim a cost of 0 only because
+// their price is unknown, so they start hidden.
+const HIDDEN = ['openai'];
 const idOf = (m: Pick<ModelInfo, 'providerID' | 'modelID'>) => `${m.providerID}/${m.modelID}`;
 // `provider/model` as OpenCode wants it. Only the first slash splits: model names may have slashes of their own.
 // `reasoning` is a level of that model, or '' to leave the model on its own default.
@@ -211,6 +209,11 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     return oc.client;
   };
 
+  // Provider names by id. OpenCode's settings come along with them, keys included, so only the names leave here.
+  const providerNames = async () =>
+    new Map((await client().provider.list({})).data.map((p) => [p.id as string, p.name]));
+  const hiddenProviders = (): string[] => JSON.parse(getSetting(db, 'hiddenProviders') || JSON.stringify(HIDDEN));
+
   function filesOf(ids: string[]): (FileRef & { path: string })[] {
     return ids.map((id) => files.find(id)).filter((f) => f !== null);
   }
@@ -318,23 +321,80 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     // first one; a default that is no longer on the list (gone, or not one the picker shows) is passed over. The
     // access: the saved default, else Ask first.
     async models(): Promise<Models> {
-      const [list, fallback] = await Promise.all([client().model.list({}), client().model.default({})]);
+      const [list, fallback, names] = await Promise.all([
+        client().model.list({}),
+        client().model.default({}),
+        providerNames(),
+      ]);
+      const hidden = hiddenProviders();
       const models = list.data
-        .filter(shown)
+        .filter((m) => usable(m) && !hidden.includes(m.providerID))
         .map((m) => ({
           id: idOf(m),
           name: m.name,
-          group: groupOf(m)!,
+          group: m.providerID === OPENCODE ? FREE : (names.get(m.providerID) ?? m.providerID),
           levels: m.variants.map((v) => v.id),
           // What the model keeps in view, which the bar under the last message fills.
           context: m.limit.context,
         }))
-        // In GROUPS order; by name inside each.
-        .sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group) || a.name.localeCompare(b.name));
+        // By provider, free last; by name inside each.
+        .sort(
+          (a, b) =>
+            +(a.group === FREE) - +(b.group === FREE) || a.group.localeCompare(b.group) || a.name.localeCompare(b.name),
+        );
       const listed = (id?: string | null) => !!id && models.some((m) => m.id === id);
       const first = [getSetting(db, 'defaultModel'), fallback.data && idOf(fallback.data), models[0]?.id];
       const defaultAccess = (getSetting(db, 'defaultAccess') || 'ask') as Access;
       return { models, default: first.find(listed) ?? '', defaultAccess };
+    },
+
+    // The providers with models (or with a key from OpenCode's login), and the catalog providers a key can be added
+    // for. A catalog provider that asks more than a key (like a cloud account) is left to OpenCode.
+    async providers(): Promise<Providers> {
+      const [list, names, integrations] = await Promise.all([
+        client().model.list({}),
+        providerNames(),
+        client().integration.list({}),
+      ]);
+      const hidden = hiddenProviders();
+      const counts = new Map<string, number>();
+      for (const m of list.data.filter(usable)) counts.set(m.providerID, (counts.get(m.providerID) ?? 0) + 1);
+      const keyed = new Set(
+        integrations.data.filter((i) => i.connections.some((c) => c.type === 'credential')).map((i) => i.id as string),
+      );
+      const connected = [...new Set([...counts.keys(), ...keyed])]
+        .map((id) => ({
+          id,
+          name: names.get(id) ?? id,
+          models: counts.get(id) ?? 0,
+          hidden: hidden.includes(id),
+          removable: keyed.has(id),
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      const catalog = integrations.data
+        .filter((i) => !counts.has(i.id) && !keyed.has(i.id))
+        .filter((i) => i.methods.some((m) => m.type === 'key' && !('form' in m)))
+        .map((i) => ({ id: i.id as string, name: i.name }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      return { connected, catalog };
+    },
+
+    // Saves `key` for a provider in OpenCode. Its models are listed from the next request on.
+    async connect(id: string, key: string) {
+      await client().integration.connect.key({ integrationID: id, key });
+    },
+
+    // Removes the keys of a provider that were added through acobot or OpenCode's login.
+    async disconnect(id: string) {
+      const { data } = await client().integration.get({ integrationID: id });
+      for (const c of data.connections)
+        if (c.type === 'credential') await client().credential.remove({ credentialID: c.id });
+    },
+
+    // Keeps a provider's models out of the picker, or lets them back in.
+    hide(id: string, hidden: boolean) {
+      const rest = hiddenProviders().filter((p) => p !== id);
+      setSetting(db, 'hiddenProviders', JSON.stringify(hidden ? [...rest, id] : rest));
     },
 
     // `body.model` must be one from models(), `body.reasoning` a level of it (or ''), and `body.botId` a bot.
