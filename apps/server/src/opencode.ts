@@ -1,5 +1,6 @@
 // Starts one OpenCode 2 server and talks to it. Everything else in acobot goes through this file to reach OpenCode.
 import { OpenCode, type OpenCodeClient } from '@opencode/client';
+import { connectClientMcp, type ClientMcpConnection, type ClientMcpTool } from '@opencode/client/mcp';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createInterface } from 'node:readline';
@@ -14,6 +15,8 @@ export type Opencode = {
   client: OpenCodeClient;
   // Calls `on` for every event until `signal` aborts or the stream ends. Resolves when it ends.
   listen: (on: (event: OcEvent) => void, signal: AbortSignal) => Promise<void>;
+  // Gives the model tools that run here in acobot, under the name acobot, in sessions started in `home`.
+  offer: (tools: ClientMcpTool[]) => ClientMcpConnection;
   // Resolves when the server process exits.
   exited: Promise<number | null>;
   stop: () => void;
@@ -24,7 +27,7 @@ const READY_TIMEOUT = 30_000;
 // OpenCode 2 only takes HTTP Basic auth, always with this user name.
 const auth = (password: string) => `Basic ${Buffer.from(`opencode:${password}`, 'utf8').toString('base64')}`;
 
-function connect(url: string, password: string): Omit<Opencode, 'exited' | 'stop'> {
+function connect(url: string, password: string, home: string): Omit<Opencode, 'exited' | 'stop'> {
   const headers = { authorization: auth(password) };
   const client = OpenCode.make({ baseUrl: url, headers });
 
@@ -54,7 +57,9 @@ function connect(url: string, password: string): Omit<Opencode, 'exited' | 'stop
     }
   }
 
-  return { client, listen };
+  const offer = (tools: ClientMcpTool[]) => connectClientMcp({ url, name: 'acobot', directory: home, headers, tools });
+
+  return { client, listen, offer };
 }
 
 // Spawns `opencode serve` on a free localhost port with a fresh password and waits until it answers.
@@ -80,7 +85,7 @@ export async function startOpencode(bin: string, cwd: string): Promise<Opencode>
       resolve(found[1]);
     });
   });
-  const api = connect(url, password);
+  const api = connect(url, password, cwd);
   await api.client.server.info();
   return { ...api, exited, stop: () => child.kill() };
 }

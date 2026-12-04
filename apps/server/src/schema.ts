@@ -58,6 +58,8 @@ export const chats = sqliteTable('chats', {
 });
 
 // Append-only log. A step card shows up several times (started, asked, finished); the newest row per item id wins.
+// drizzle/0007_history.sql adds what schema.ts cannot say: an index on the item id, and the `history` search table
+// that triggers keep in step with this one.
 export const events = sqliteTable(
   'events',
   {

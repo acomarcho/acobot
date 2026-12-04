@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { join } from 'node:path';
+import type { ClientMcpTool } from '@opencode/client/mcp';
 import { afterEach, expect, test } from 'vite-plus/test';
 import { WebSocket } from 'ws';
 import { nextRun } from './automations.ts';
@@ -62,6 +63,9 @@ function fakeOpencode(name: string) {
   let titleReply: string | Error = '"Saying Hi"\n';
   // What removing a session fails with, if anything.
   let removeError: Error | null = null;
+  // The tools acobot gave this server, and whether it took them back.
+  let tools: ClientMcpTool[] = [];
+  let toolsClosed = false;
   const call = (kind: string, input: any) => {
     (calls[kind] ??= []).push(input);
     const part = parts[0]?.trigger === kind ? parts.shift() : undefined;
@@ -75,6 +79,7 @@ function fakeOpencode(name: string) {
       });
   };
   const oc: Oc = {
+    offer: (offered) => ((tools = offered), { close: async () => void (toolsClosed = true) }),
     listen: (on, signal) =>
       new Promise<void>((resolve) => {
         listeners.add(on);
@@ -142,6 +147,14 @@ function fakeOpencode(name: string) {
     sessionId: () => sessionId,
     titleReply: (reply: string | Error) => (titleReply = reply),
     removeFails: (err: Error) => (removeError = err),
+    tools: () => tools.map((t) => t.name),
+    toolsClosed: () => toolsClosed,
+    // Calls one of acobot's tools the way OpenCode does: the arguments the model gave, and the session that called.
+    // Answers with what the model would read, parsed.
+    useTool: async (name: string, args: Record<string, unknown>, sessionID?: string) => {
+      const result = await tools.find((t) => t.name === name)!.handler(args, { sessionID });
+      return JSON.parse((result.content[0] as { text: string }).text);
+    },
   };
 }
 
@@ -530,6 +543,9 @@ test('a subagent asking for approval shows a card in its chat, and the answer go
   }
   expect(askedBy[0]).not.toBe(fake.sessionId());
   expect(askedBy[2]).toBe(fake.sessionId());
+  // A subagent searching past chats does not find the chat it works for.
+  expect(await fake.useTool('search_chats', { query: 'delegate' }, askedBy[0])).toEqual([]);
+  expect((await fake.useTool('search_chats', { query: 'delegate' }))[0].chat).toBe(chat.id);
   await until(() => b.chats.get(chat.id)?.status === 'idle');
   // The subagent ran calls of its own, but the bar follows the chat's own session: its last call took 15256.
   expect(b.chats.get(chat.id)?.contextUsed).toBe(15256);
@@ -1025,6 +1041,8 @@ test('a chat starts with its bot: the soul, where its memory lives, then that me
   const brief: string = fake.calls.instructions[0].value;
   expect(brief.startsWith('You write code.')).toBe(true);
   expect(brief).toContain(memory);
+  // And how to look further back than its memory.
+  expect(brief).toContain("acobot's search_chats tool");
   // The memory comes last, so the part before it stays the same from chat to chat.
   expect(brief.trimEnd().endsWith('- The user likes tabs.\n</memory>')).toBe(true);
   // Ask first, but the bot may write its own memory, and only its own.
@@ -1195,4 +1213,129 @@ test('deleting an automation keeps the chats it started, which stop saying so', 
   await until(() => !b.automations.has(auto.id) && b.chats.get(chat.id)?.automationId === null);
   expect(db.select().from(chats).where(eq(chats.id, chat.id)).get()?.automationId).toBeNull();
   expect((await post(`${AUTOMATIONS_PATH}/${auto.id}/delete`, {})).status).toBe(404);
+});
+
+test('a bot can search its other chats, commands and their output too, and read around what it found', async () => {
+  const fake = fakeOpencode('tool-full');
+  const { base, post, db, server } = await boot(fake.oc);
+  expect(fake.tools()).toEqual(['search_chats', 'read_chat']);
+  const b = await browser(base);
+  const { body: chat } = await post('/api/chats', { text: 'list files', files: [], access: 'full', model: MODEL });
+  await until(() => b.chats.get(chat.id)?.status === 'idle');
+  // The chat that asks, as OpenCode would have made it. Its own words match too, but it is left out.
+  db.insert(chats)
+    .values({
+      id: 'asking',
+      botId: DEFAULT_BOT.id,
+      sessionId: 'ses_asking',
+      title: 'Asking',
+      access: 'full',
+      status: 'working',
+      createdAt: 0,
+      updatedAt: 0,
+    })
+    .run();
+  saveItem(db, 'asking', {
+    id: 'q',
+    at: Date.now(),
+    kind: 'message',
+    by: 'user',
+    text: 'what did ls print, the total?',
+  });
+
+  // The answer is only in a command's output.
+  const hits = await fake.useTool('search_chats', { query: 'ls total' }, 'ses_asking');
+  expect(hits).toHaveLength(1);
+  expect(hits[0]).toMatchObject({ chat: chat.id, title: b.chats.get(chat.id)!.title, by: 'tool' });
+  expect(hits[0].snippet).toContain('total 8');
+  // The card was saved as it started, ran and finished, and only its newest copy is searched.
+  const copies = (sql: string) => (db.$client.prepare(sql).get(hits[0].item) as { n: number }).n;
+  expect(copies(`SELECT count(*) AS n FROM events WHERE json_extract(item, '$.id') = ?`)).toBeGreaterThan(1);
+  expect(
+    copies(`SELECT count(*) AS n FROM history JOIN events ON seq = history.rowid WHERE json_extract(item, '$.id') = ?`),
+  ).toBe(1);
+  // Words are only words: quotes and colons do not break the search.
+  expect(await fake.useTool('search_chats', { query: 'cli-proxy "api" 127.0.0.1:8317' })).toEqual([]);
+  await expect(fake.useTool('search_chats', { query: '  ' })).rejects.toThrow('Give some words');
+
+  // Reading around the hit: the chat in order, from the user's message to the output.
+  const read = await fake.useTool('read_chat', { chat: chat.id, around: hits[0].item });
+  expect(read.title).toBe(b.chats.get(chat.id)!.title);
+  expect(read.items[0]).toMatchObject({ by: 'user', text: 'list files' });
+  expect(read.items.find((i: { item: string }) => i.item === hits[0].item).text).toContain('drwxrwxr-x');
+  await expect(fake.useTool('read_chat', { chat: 'nope' })).rejects.toThrow('No chat');
+  await expect(fake.useTool('read_chat', { chat: chat.id, around: 'nope' })).rejects.toThrow('No item');
+
+  // Long texts are cut, except the one asked about.
+  const long = 'port 8317 '.repeat(200);
+  saveItem(db, chat.id, { id: 'long', at: Date.now(), kind: 'message', by: 'bot', text: long });
+  const end = await fake.useTool('read_chat', { chat: chat.id, limit: 2 });
+  expect(end.items).toHaveLength(2);
+  expect(end.items[1]).toMatchObject({ item: 'long', text: `${long.slice(0, 1000)}…` });
+  expect((await fake.useTool('read_chat', { chat: chat.id, around: 'long' })).items.at(-1).text).toBe(long);
+
+  // A deleted chat is gone from the search too.
+  await post(`/api/chats/${chat.id}/delete`, {});
+  expect(await fake.useTool('search_chats', { query: 'ls total' }, 'ses_asking')).toEqual([]);
+  // When OpenCode goes, its tools are taken back.
+  server.runner.detach();
+  expect(fake.toolsClosed()).toBe(true);
+});
+
+test('chats from before search came in are searchable, by the newest copy of each item', async () => {
+  const dir = mkdtempSync(join(WORK + '-'));
+  closers.push(() => rmSync(dir, { recursive: true, force: true }));
+  const before = join(dir, 'drizzle');
+  cpSync(fileURLToPath(new URL('../drizzle', import.meta.url)), before, { recursive: true });
+  const journal = join(before, 'meta', '_journal.json');
+  const all = JSON.parse(readFileSync(journal, 'utf8'));
+  writeFileSync(
+    journal,
+    JSON.stringify({ ...all, entries: all.entries.filter((e: { tag: string }) => e.tag < '0007') }),
+  );
+  const file = join(dir, 'old.db');
+  const old = drizzle(new Database(file));
+  migrate(old, { migrationsFolder: before });
+  old
+    .insert(botsTable)
+    .values({ ...DEFAULT_BOT, createdAt: 0 })
+    .run();
+  old
+    .insert(chats)
+    .values({
+      id: 'c1',
+      botId: DEFAULT_BOT.id,
+      sessionId: 'ses_old',
+      title: 'Restart CLIProxyAPI',
+      access: 'full',
+      status: 'idle',
+      createdAt: 0,
+      updatedAt: 0,
+    })
+    .run();
+  // A command card saved as it started and as it finished, like the runner saves them.
+  const card = { id: 'call_1', at: 1, kind: 'tool', name: 'shell', state: 'running', detail: '', output: '' } as const;
+  saveItem(old as unknown as Db, 'c1', {
+    id: 'm1',
+    at: 0,
+    kind: 'message',
+    by: 'user',
+    text: 'can u restart cliproxyapi',
+  });
+  saveItem(old as unknown as Db, 'c1', { ...card, detail: 'ss -ltnp | grep cli-proxy-api', output: 'pending check' });
+  saveItem(old as unknown as Db, 'c1', {
+    ...card,
+    state: 'done',
+    detail: 'ss -ltnp | grep cli-proxy-api',
+    output: 'LISTEN 0 4096 127.0.0.1:8317',
+  });
+  old.$client.close();
+
+  const fake = fakeOpencode('chat');
+  await boot(fake.oc, openDb(file));
+  const [hit] = await fake.useTool('search_chats', { query: 'cli-proxy-api port 8317' });
+  expect(hit).toMatchObject({ chat: 'c1', title: 'Restart CLIProxyAPI', item: 'call_1', by: 'tool' });
+  expect(hit.snippet).toContain('127.0.0.1:8317');
+  // What the card said before it finished is not found any more.
+  expect(await fake.useTool('search_chats', { query: 'pending' })).toEqual([]);
 });
