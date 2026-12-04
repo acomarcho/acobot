@@ -21,12 +21,14 @@ import type { Bots } from './bots.ts';
 import { chatCols, getSetting, loadItems, saveItem, setSetting, type Db } from './db.ts';
 import type { Files } from './files.ts';
 import type { Hub } from './hub.ts';
+import type { ClientMcpConnection } from '@opencode/client/mcp';
 import { sessionOf, type Opencode } from './opencode.ts';
 import { chats, events } from './schema.ts';
+import { historyTools } from './history.ts';
 import { createTranslator, nextAt, type Out } from './translate.ts';
 
 // The part of a running OpenCode server the runner needs. Tests pass a stand-in.
-export type Oc = Pick<Opencode, 'client' | 'listen'>;
+export type Oc = Pick<Opencode, 'client' | 'listen' | 'offer'>;
 
 // Who decides what. OpenCode uses the last rule that matches.
 // Ask first: everything is allowed, except running commands and changing files, which wait for a yes.
@@ -106,6 +108,8 @@ export function skillsIn(text: string, ids: Set<string>) {
 // `home` is the folder sessions start in.
 export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: { home: string }) {
   let oc: Oc | null = null;
+  // acobot's own tools, given to `oc`.
+  let offered: ClientMcpConnection | undefined;
   const translators = new Map<string, ReturnType<typeof createTranslator>>();
 
   const row = (chatId: string) => db.select().from(chats).where(eq(chats.id, chatId)).get();
@@ -155,13 +159,14 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
   const subagents = new Map<string, string>();
   const ownChat = (sessionId: string) =>
     db.select({ id: chats.id }).from(chats).where(eq(chats.sessionId, sessionId)).get()?.id;
+  const chatOf = (sessionId: string) => ownChat(sessionId) ?? subagents.get(sessionId);
 
   function onEvent(event: Parameters<Parameters<Oc['listen']>[0]>[0]) {
     const sessionId = sessionOf(event);
     if (!sessionId) return;
     if (event.type === 'session.created' && event.data.parentID) {
       // A subagent of a subagent belongs to the same chat.
-      const parent = ownChat(event.data.parentID) ?? subagents.get(event.data.parentID);
+      const parent = chatOf(event.data.parentID);
       if (parent) subagents.set(sessionId, parent);
       return;
     }
@@ -323,13 +328,17 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
   return {
     // Starts following a (new) OpenCode server. The old one, if any, is let go.
     attach(server: Oc) {
+      void offered?.close();
       oc = server;
+      offered = server.offer(historyTools(db, chatOf));
       void follow(server);
       // OpenCode looks for skills only once asked, so they are ready by the time someone types a `/`.
       skills().catch(() => {});
     },
     detach() {
       oc = null;
+      void offered?.close();
+      offered = undefined;
     },
 
     // What can be picked, and what new chats start on. The model: the saved default, else OpenCode's own, else the

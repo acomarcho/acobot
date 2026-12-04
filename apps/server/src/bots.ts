@@ -11,7 +11,8 @@ import { bots } from './schema.ts';
 const memoryNote = (
   file: string,
 ) => `Your memory is the file ${file}. It is shown below as it was when this chat started.
-When you learn something worth keeping for later chats (about the user, what they like, ongoing work, decisions), add it to that file with your edit tool. Keep it short and tidy: one fact per line, and remove what is no longer true. You may change it without asking. Changes show up from your next chat on.`;
+When you learn something worth keeping for later chats (about the user, what they like, ongoing work, decisions), add it to that file with your edit tool. Keep it short and tidy: one fact per line, and remove what is no longer true. You may change it without asking. Changes show up from your next chat on.
+Your past chats with the user are kept too. When the user mentions something that is neither in this chat nor in your memory, look it up before answering: search them with acobot's search_chats tool, then read the best match with its read_chat tool.`;
 
 // The bots, kept in the database, and their memory: one file per bot, `<dir>/<id>/MEMORY.md`.
 export function openBots(db: Db, dir: string) {
