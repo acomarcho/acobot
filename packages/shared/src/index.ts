@@ -122,7 +122,7 @@ const LEVEL_NAMES: Record<string, string> = {
 };
 export const reasoningName = (id: string) => LEVEL_NAMES[id] ?? (id ? id[0].toUpperCase() + id.slice(1) : 'Default');
 
-export type Settings = { defaultModel: string; defaultAccess: Access };
+export type Settings = { defaultModel: string; defaultAccess: Access; voiceModel: string };
 
 // When an automation runs: at `time` ('HH:MM', 24 hours) on `days` of the week (0 is Monday, 6 is Sunday), on the
 // server machine's own clock. The first WebSocket message says which clock that is (`utcOffset`).
@@ -177,3 +177,29 @@ export const SERVER_PORT = 5374;
 export const WS_PATH = '/ws';
 export const FILES_PATH = '/api/files';
 export const AUTOMATIONS_PATH = '/api/automations';
+export const VOICE_PATH = '/api/voice';
+
+// The most speech one take holds, in milliseconds. Longer takes stop on their own.
+export const VOICE_MAX_MS = 5 * 60 * 1000;
+
+// One speech model acobot can download and dictate with, like Hex's list. `bytes` is the size of all its files, shown
+// before a download starts.
+export type SpeechModel = {
+  id: string;
+  name: string;
+  bytes: number;
+  // The languages it hears, in a few words.
+  languages: string;
+};
+
+// `installed`: models whose files were all downloaded, complete. `downloading`: the share downloaded so far, from 0 to
+// 1, for each download that is running. `picked`: the model dictation uses, or '' before one is picked.
+export type VoiceModels = {
+  models: SpeechModel[];
+  installed: string[];
+  downloading: Record<string, number>;
+  picked: string;
+};
+
+// A take that is being recorded and transcribed. `text` is what is worked out so far.
+export type VoiceTake = { id: string; text: string };

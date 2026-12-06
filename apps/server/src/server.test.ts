@@ -9,6 +9,7 @@ import {
   type Models,
   type Providers,
   type ServerEvent,
+  type VoiceModels,
 } from '@acobot/shared';
 import Database from 'better-sqlite3';
 import { eq } from 'drizzle-orm';
@@ -26,6 +27,7 @@ import type { OcEvent } from './opencode.ts';
 import { DECLINED, rulesOf, skillsIn, type Oc } from './runner.ts';
 import { automations, bots as botsTable, chats } from './schema.ts';
 import { startServer } from './server.ts';
+import { openVoice, type Engine, type Model, type Voice } from './voice.ts';
 import { SHOWN_MAX_BYTES } from './shown.ts';
 import { recording } from './fixtures/recording.ts';
 import MODELS from './fixtures/models.json' with { type: 'json' };
@@ -162,13 +164,14 @@ function fakeOpencode(name: string) {
 const closers: (() => void)[] = [];
 afterEach(() => closers.splice(0).forEach((close) => close()));
 
-async function boot(oc: Oc, db: Db = openDb(':memory:')) {
+async function boot(oc: Oc, db: Db = openDb(':memory:'), voice?: Voice) {
   // The home folder, with acobot's data in it like on a real machine.
   const home = mkdtempSync(join(WORK + '-'));
   closers.push(() => rmSync(home, { recursive: true, force: true }));
   const uploads = join(home, '.acobot', 'uploads');
   const bots = join(home, '.acobot', 'bots');
-  const server = await startServer(0, { db, home, uploads, bots });
+  const models = join(home, '.acobot', 'models');
+  const server = await startServer(0, { db, home, uploads, bots, models, voice });
   closers.push(server.close);
   server.runner.attach(oc);
   const base = `http://127.0.0.1:${server.port}`;
@@ -217,6 +220,39 @@ async function browser(base: string) {
   // Says no chat is on screen (the list, or the new chat screen).
   const close = () => ws.send(JSON.stringify({ type: 'open', chatId: null }));
   return { ...state, open, close };
+}
+
+// A voice with a tiny model and a fake engine, so a test downloads and hears nothing real.
+function voiceWith(dir: string) {
+  const tiny: Model = {
+    id: 'tiny',
+    name: 'Tiny',
+    bytes: 8,
+    languages: 'none',
+    kind: 'parakeet',
+    folder: 'tiny',
+    files: [{ name: 'a.onnx', bytes: 4, url: 'https://example.com/a' }],
+  };
+  const engine: Engine = {
+    detector: () => {
+      const waiting: Float32Array[] = [];
+      return {
+        accept: (samples) => waiting.push(samples),
+        ready: () => waiting.length > 0,
+        take: () => waiting.shift()!,
+        flush: () => {},
+      };
+    },
+    transcribe: async () => 'hello',
+  };
+  return openVoice({
+    dir,
+    picked: () => '',
+    pick: () => {},
+    engine,
+    download: async () => new Response(new Uint8Array(4)),
+    catalog: [tiny],
+  });
 }
 
 const until = async (check: () => unknown) => {
@@ -1024,7 +1060,7 @@ test('the built app is checked with the server on each open, except build-named 
   writeFileSync(join(web, 'index.html'), '<!doctype html>');
   writeFileSync(join(web, 'manifest.webmanifest'), '{}');
   writeFileSync(join(web, 'assets', 'index-abc123.js'), '');
-  const server = await startServer(0, { db: openDb(':memory:'), home: web, uploads: web, bots: web, web });
+  const server = await startServer(0, { db: openDb(':memory:'), home: web, uploads: web, bots: web, models: web, web });
   closers.push(server.close);
   const cache = async (path: string) => {
     const res = await fetch(`http://127.0.0.1:${server.port}${path}`);
@@ -1417,4 +1453,49 @@ test('chats from before search came in are searchable, by the newest copy of eac
   expect(hit.snippet).toContain('127.0.0.1:8317');
   // What the card said before it finished is not found any more.
   expect(await fake.useTool('search_chats', { query: 'pending' })).toEqual([]);
+});
+
+test('dictation offers its models with their sizes, and a take waits for one to be downloaded', async () => {
+  const { base, post } = await boot(fakeOpencode('chat').oc);
+  const res = await fetch(`${base}/api/voice/models`);
+  const models = (await res.json()) as VoiceModels;
+  expect(models.models.map((m) => m.id)).toEqual(['parakeet-v3', 'sense-voice', 'whisper-base-en']);
+  expect(models).toMatchObject({ installed: [], downloading: {}, picked: '' });
+  // The size is there before anything is downloaded, so a big one is a choice and not a surprise.
+  expect(models.models[0].bytes).toBeGreaterThan(600 * 1024 * 1024);
+
+  const take = await post('/api/voice', {});
+  expect(take.status).toBe(409);
+  expect(take.body.error).toBe('Download a speech model in Settings first.');
+
+  const pick = await post('/api/voice/model', { id: 'parakeet-v3' });
+  expect(pick.status).toBe(409);
+
+  const nowhere = await post('/api/voice/models/nowhere', {});
+  expect(nowhere.status).toBe(404);
+});
+
+test('a model downloaded from Settings is used for dictation, and can be removed again', async () => {
+  const dir = mkdtempSync(join(WORK + '-voice-'));
+  closers.push(() => rmSync(dir, { recursive: true, force: true }));
+  const { base, post } = await boot(fakeOpencode('chat').oc, undefined, voiceWith(dir));
+  const started = await post('/api/voice/models/tiny', {});
+  expect(started.status).toBe(200);
+  await until(async () => ((await (await fetch(`${base}/api/voice/models`)).json()) as VoiceModels).installed.length);
+  const listed = (await (await fetch(`${base}/api/voice/models`)).json()) as VoiceModels;
+  expect(listed).toMatchObject({ installed: ['tiny'], picked: 'tiny' });
+
+  // A take starts with the model that is on disk, and only that model's words come back.
+  const take = await post('/api/voice', {});
+  expect(take.status).toBe(200);
+  const fed = await fetch(`${base}/api/voice/${take.body.id}`, { method: 'POST', body: new Int16Array(800) });
+  expect(fed.status).toBe(200);
+  expect(((await fed.json()) as { text: string }).text).toBe('hello');
+  // Half a sample is not 16 bit audio.
+  const odd = await fetch(`${base}/api/voice/${take.body.id}`, { method: 'POST', body: new Uint8Array(3) });
+  expect(odd.status).toBe(400);
+
+  const removed = await post('/api/voice/models/tiny/delete', {});
+  expect(removed.body).toMatchObject({ installed: [], picked: '' });
+  expect((await post('/api/voice', {})).status).toBe(409);
 });
