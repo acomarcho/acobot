@@ -1,6 +1,6 @@
 import type { Command } from '@acobot/shared';
 import { expect, test } from 'vite-plus/test';
-import { suggest } from './commands';
+import { createCommands, naming, suggest } from './commands';
 // The skills a real OpenCode found from the home folder.
 import SKILLS from '../../server/src/fixtures/skills.json' with { type: 'json' };
 
@@ -59,4 +59,73 @@ test('nothing is suggested for a path, a link, a fraction or a name nobody has',
     '',
   ])
     expect(typed(text), text).toBeNull();
+});
+
+// A list of one command, as the server sends it.
+const ADDED: Command = { name: 'just-added', description: 'Written a moment ago.', skill: true };
+
+test('a list that was found stays when the next ask fails, and is replaced when one lands', async () => {
+  let fail = true;
+  const commands = createCommands(async () => {
+    if (fail) throw new Error('Failed to fetch');
+    return LIST;
+  });
+  // The first ask, in a thread whose one request is lost: nothing to show.
+  expect(await commands.refresh()).toBe(false);
+  expect(commands.list()).toEqual([]);
+  // A new thread asks again and gets it.
+  fail = false;
+  expect(await commands.refresh()).toBe(true);
+  expect(commands.list()).toEqual(LIST);
+  // A later ask fails, and the list that was already found is kept.
+  fail = true;
+  expect(await commands.refresh()).toBe(false);
+  expect(commands.list()).toEqual(LIST);
+});
+
+test('a skill added or removed shows up on the next ask, not a list from before', async () => {
+  let found = LIST;
+  const commands = createCommands(async () => found);
+  await commands.refresh();
+  expect(commands.list().map((c) => c.name)).not.toContain('just-added');
+  found = [...LIST, ADDED].sort((a, b) => a.name.localeCompare(b.name));
+  await commands.refresh();
+  expect(commands.list().map((c) => c.name)).toContain('just-added');
+  found = LIST.filter((c) => c.name !== 'concise-mode');
+  await commands.refresh();
+  expect(commands.list().map((c) => c.name)).not.toContain('concise-mode');
+});
+
+test('a menu opening while a request is still out asks once, not once per opening', async () => {
+  let asked = 0;
+  let answer!: (list: Command[]) => void;
+  const commands = createCommands(() => (asked++, new Promise<Command[]>((resolve) => (answer = resolve))));
+  const first = commands.refresh();
+  const second = commands.refresh();
+  expect(asked).toBe(1);
+  answer(LIST);
+  expect(await first).toBe(true);
+  expect(await second).toBe(true);
+  expect(commands.list()).toEqual(LIST);
+});
+
+test('the menu is told when a list arrives, and not once it has stopped listening', async () => {
+  const commands = createCommands(async () => LIST);
+  const seen: number[] = [];
+  const stop = commands.subscribe(() => seen.push(commands.list().length));
+  await commands.refresh();
+  stop();
+  await commands.refresh();
+  // Told once, while it was listening.
+  expect(seen).toEqual([LIST.length]);
+});
+
+test('a name being typed counts before anything fits it, so the menu can ask for a list it does not have yet', () => {
+  for (const text of ['/', '/c', '/nothing-like-it', 'make it short /conc', 'first line\n/cave'])
+    expect(naming(text, text.length), text).toBe(true);
+  // The caret has left the name, or there was never one.
+  expect(naming('/caveman ', 9)).toBe(false);
+  expect(naming('/cav|eman', 4)).toBe(true);
+  for (const text of ['look at src/', 'see https://example.com/c', 'half is 1/2', '', 'no slash'])
+    expect(naming(text, text.length), text).toBe(false);
 });

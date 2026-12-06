@@ -1,26 +1,67 @@
 // Suggestions for acobot's commands and the skills OpenCode can load, shown while a `/name` is being typed in the
 // message box.
 import type { Command } from '@acobot/shared';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { request } from './store';
 
-// Empty until the server answers. If it cannot, there are just no suggestions.
-export function useCommands() {
-  const [list, setList] = useState<Command[]>([]);
-  useEffect(() => {
-    request<Command[]>('/api/commands').then(setList, () => {});
-  }, []);
-  return list;
+// The list, kept for the whole app instead of for one thread. A thread that lost its one request used to show no
+// suggestions for as long as it stayed open; with this it shows the list that was already found, and asks again.
+export function createCommands(ask: () => Promise<Command[]>) {
+  let list: Command[] = [];
+  let asking: Promise<boolean> | null = null;
+  const told = new Set<() => void>();
+  return {
+    list: () => list,
+    // Called when a new list arrives, so the menu redraws. Returns how to stop being told.
+    subscribe(fn: () => void) {
+      told.add(fn);
+      return () => void told.delete(fn);
+    },
+    // Asks for a new list: true when one arrived. A failure keeps the last one that did, and asking twice at once
+    // asks once.
+    refresh(): Promise<boolean> {
+      asking ??= ask()
+        .then(
+          (next) => {
+            list = next;
+            for (const fn of told) fn();
+            return true;
+          },
+          () => false,
+        )
+        .finally(() => (asking = null));
+      return asking;
+    },
+  };
 }
+
+const commands = createCommands(() => request<Command[]>('/api/commands'));
+
+// Asks again. The menu does this every time it opens, so a skill written a moment ago is in it.
+export const refreshCommands = commands.refresh;
+
+// The last list that was found, for every thread. Empty until one is.
+export function useCommands() {
+  return useSyncExternalStore(commands.subscribe, commands.list);
+}
+
+// The `/name` that ends at the caret: where its slash is and what was typed after it, or null.
+// A slash only starts a name at the start of a word, so a path or a link in the message counts for nothing.
+function nameAt(text: string, caret: number) {
+  const typed = /(^|\s)\/(\S*)$/.exec(text.slice(0, caret));
+  return typed ? { start: typed.index + typed[1].length, word: typed[2].toLowerCase() } : null;
+}
+
+// True while a `/name` is being typed, whether or not anything fits it yet. The list of names may still be on its way,
+// and the menu has to ask for it in that case too.
+export const naming = (text: string, caret: number) => nameAt(text, caret) !== null;
 
 // What to suggest for the `/name` that ends at the caret: where its slash is, and what fits, in the order shown.
 // Null when no `/name` is being typed or nothing fits.
 export function suggest(list: Command[], text: string, caret: number) {
-  // A slash only starts a name at the start of a word, so a path or a link in the message suggests nothing.
-  const typed = /(^|\s)\/(\S*)$/.exec(text.slice(0, caret));
-  if (!typed) return null;
-  const start = typed.index + typed[1].length;
-  const word = typed[2].toLowerCase();
+  const at = nameAt(text, caret);
+  if (!at) return null;
+  const { start, word } = at;
   // A command only runs when it is the whole message. A skill is picked up from anywhere in it.
   const first = !text.slice(0, start).trim();
   const starts = (command: Command) => command.name.toLowerCase().startsWith(word);
