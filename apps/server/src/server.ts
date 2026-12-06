@@ -4,6 +4,7 @@ import {
   DECISIONS,
   FILE_MAX_BYTES,
   FILES_PATH,
+  VOICE_PATH,
   imageType,
   WS_PATH,
   type Access,
@@ -22,15 +23,25 @@ import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { WebSocketServer } from 'ws';
 import { CHECK_MS, openAutomations, readSchedule } from './automations.ts';
 import { openBots, type Bots } from './bots.ts';
-import { DEFAULT_BOT, listChats, loadItems, setSetting, type Db } from './db.ts';
+import { DEFAULT_BOT, getSetting, listChats, loadItems, setSetting, type Db } from './db.ts';
 import { openFiles } from './files.ts';
 import { createHub } from './hub.ts';
 import { createRunner, levelOf } from './runner.ts';
 import { findShown, SHOWN_MAX_BYTES } from './shown.ts';
+import { openVoice, type Voice } from './voice.ts';
 
 // `home`: the folder OpenCode sessions start in. `uploads`: where uploaded files are kept. `bots`: where each bot
-// keeps its memory. `web`: the built web app, if there is one.
-export type Deps = { db: Db; home: string; uploads: string; bots: string; web?: string };
+// keeps its memory. `models`: where speech models are downloaded. `web`: the built web app, if there is one.
+export type Deps = {
+  db: Db;
+  home: string;
+  uploads: string;
+  bots: string;
+  models: string;
+  web?: string;
+  // Tests pass their own voice with a fake engine, so no model is downloaded.
+  voice?: Voice;
+};
 
 const isAccess = (value: unknown): value is Access => ACCESS.some((a) => a.id === value);
 
@@ -80,12 +91,19 @@ async function readAutomation(
 const NOT_AN_AUTOMATION =
   'Needs a message, a time, at least one day, a bot, a model you can pick, a reasoning level it has, an access and on or off.';
 
-export function createApp({ db, home, uploads, bots: botsDir, web }: Deps) {
+export function createApp({ db, home, uploads, bots: botsDir, models, web, voice: own }: Deps) {
   const hub = createHub();
   const files = openFiles(uploads);
   const bots = openBots(db, botsDir);
   const runner = createRunner(db, hub, files, bots, { home });
   const automations = openAutomations(db, hub, runner);
+  const voice =
+    own ??
+    openVoice({
+      dir: models,
+      picked: () => getSetting(db, 'voiceModel'),
+      pick: (id) => setSetting(db, 'voiceModel', id),
+    });
   const known = (id: unknown) => files.find(id) !== null;
   // A model that can be picked right now, or undefined.
   const pickable = async (id: unknown) => (await runner.models()).models.find((m) => m.id === id);
@@ -196,6 +214,60 @@ export function createApp({ db, home, uploads, bots: botsDir, web }: Deps) {
     if (defaultModel) setSetting(db, 'defaultModel', defaultModel);
     if (defaultAccess) setSetting(db, 'defaultAccess', defaultAccess);
     return c.json(await runner.models());
+  });
+
+  // The speech models, which are on disk, downloading, or offered. The words of a take go through the same voice.
+  app.get(`${VOICE_PATH}/models`, (c) => c.json(voice.models()));
+
+  app.post(`${VOICE_PATH}/models/:id`, (c) => {
+    try {
+      return c.json(voice.download(c.req.param('id')));
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 404);
+    }
+  });
+
+  app.post(`${VOICE_PATH}/models/:id/delete`, (c) => c.json(voice.remove(c.req.param('id'))));
+
+  // The model dictation uses, once it is downloaded.
+  app.post(`${VOICE_PATH}/model`, async (c) => {
+    const { id } = await c.req.json().catch(() => ({}));
+    if (typeof id !== 'string') return c.json({ error: 'Send a model id.' }, 400);
+    const models = voice.pick(id);
+    return models.picked === id ? c.json(models) : c.json({ error: 'Download that model first.' }, 409);
+  });
+
+  // A take starts empty; each piece is 16 kHz Int16 audio, and its answer is what was said so far. A take that
+  // reached its limit says `over`, and the page stops recording.
+  app.post(VOICE_PATH, (c) => {
+    try {
+      return c.json(voice.start());
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 409);
+    }
+  });
+
+  app.post(`${VOICE_PATH}/:id`, async (c) => {
+    const bytes = await c.req.arrayBuffer();
+    if (bytes.byteLength % 2) return c.json({ error: 'Not 16 bit audio.' }, 400);
+    try {
+      return c.json(await voice.feed(c.req.param('id'), new Int16Array(bytes)));
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 404);
+    }
+  });
+
+  app.post(`${VOICE_PATH}/:id/stop`, async (c) => {
+    try {
+      return c.json({ text: await voice.stop(c.req.param('id')) });
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 404);
+    }
+  });
+
+  app.post(`${VOICE_PATH}/:id/cancel`, (c) => {
+    voice.cancel(c.req.param('id'));
+    return c.json({ ok: true });
   });
 
   app.get('/api/providers', async (c) => c.json(await runner.providers()));

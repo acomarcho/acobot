@@ -1,0 +1,187 @@
+// Voice input in the page: it captures speech at 16 kHz, sends it to the server in small pieces, and gets back what
+// has been said so far. Nothing is sent to any other place.
+import { VOICE_PATH, type VoiceTake } from '@acobot/shared';
+import { useEffect, useRef, useState } from 'react';
+import { request } from './store';
+
+// off: not recording. asking: waiting for the microphone. recording: sending speech. finishing: waiting for the last
+// words after a stop.
+export type VoiceState = 'off' | 'asking' | 'recording' | 'finishing';
+
+export const RATE = 16000;
+// How much sound goes with one request. Small enough to arrive while the person talks, big enough to send cheaply.
+const PIECE = 4000;
+
+// Sound between -1 and 1 as 16 bit samples, the shape the server takes, cut off where it goes past the top.
+export function toInt16(samples: Float32Array): Int16Array {
+  const out = new Int16Array(samples.length);
+  for (let i = 0; i < samples.length; i++) out[i] = Math.max(-1, Math.min(1, samples[i])) * 32767;
+  return out;
+}
+
+// The same sound at another rate, each sample a little on from the one before it. A browser can hand out 48 kHz even
+// when 16 kHz is asked for, and the server only takes 16 kHz.
+export function resample(samples: Float32Array, from: number, to: number): Float32Array {
+  if (from === to) return samples;
+  const out = new Float32Array(Math.floor((samples.length * to) / from));
+  const step = from / to;
+  for (let i = 0; i < out.length; i++) {
+    const at = i * step;
+    const left = Math.floor(at);
+    const right = Math.min(left + 1, samples.length - 1);
+    out[i] = samples[left] + (samples[right] - samples[left]) * (at - left);
+  }
+  return out;
+}
+
+// The page's own microphone has no worklet in it, so this small one sends every block of sound as it is heard.
+const CAPTURE = `
+class Capture extends AudioWorkletProcessor {
+  process(inputs) {
+    const channel = inputs[0] && inputs[0][0];
+    if (channel) this.port.postMessage(channel.slice(0));
+    return true;
+  }
+}
+registerProcessor('capture', Capture);
+`;
+
+const microphone = async (): Promise<string> => {
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia)
+    return 'The microphone needs a secure page. Open acobot through Tailscale or on this computer.';
+  return '';
+};
+
+// Why the microphone failed, in words the person can act on.
+const why = (err: unknown) => {
+  if ((err as Error).name === 'NotAllowedError') return 'The microphone is blocked. Allow it for acobot and try again.';
+  if ((err as Error).name === 'NotFoundError') return 'No microphone was found.';
+  return (err as Error).message || 'The microphone could not start.';
+};
+
+export function useVoice() {
+  const [state, setState] = useState<VoiceState>('off');
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  const [seconds, setSeconds] = useState(0);
+  const take = useRef<string | null>(null);
+  const context = useRef<AudioContext | null>(null);
+  const media = useRef<MediaStream | null>(null);
+  const node = useRef<AudioWorkletNode | null>(null);
+  const held = useRef<Float32Array>(new Float32Array());
+  // Pieces go one after another; each answer has the words said so far.
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const clock = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const release = () => {
+    node.current?.port.close();
+    node.current?.disconnect();
+    media.current?.getTracks().forEach((track) => track.stop());
+    void context.current?.close();
+    node.current = null;
+    media.current = null;
+    context.current = null;
+    held.current = new Float32Array();
+    if (clock.current) clearInterval(clock.current);
+    clock.current = null;
+  };
+
+  useEffect(() => release, []);
+
+  const fail = (message: string) => {
+    release();
+    take.current = null;
+    setError(message);
+    setState('off');
+  };
+
+  const stop = async (): Promise<string> => {
+    const id = take.current;
+    if (!id) return '';
+    // What is left over is less than one piece, so it would never be sent on its own.
+    if (held.current.length) send(toInt16(held.current));
+    take.current = null;
+    setState('finishing');
+    release();
+    await queue.current;
+    try {
+      return (await request<{ text: string }>(`${VOICE_PATH}/${id}/stop`, {})).text;
+    } catch (err) {
+      fail((err as Error).message);
+      return '';
+    } finally {
+      setState('off');
+    }
+  };
+
+  const send = (samples: Int16Array) => {
+    const id = take.current;
+    if (!id) return;
+    queue.current = queue.current
+      .then(async () => {
+        const res = await fetch(`${VOICE_PATH}/${id}`, { method: 'POST', body: samples.buffer as ArrayBuffer });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        // A take that was cancelled or stopped meanwhile does not show what came back for it.
+        if (take.current !== id) return;
+        setText(data.text);
+        // A take that reached its limit is finished here, as if the person had stopped it.
+        if (data.over && take.current === id) void stop();
+      })
+      .catch((err: Error) => {
+        if (take.current === id) fail(err.message);
+      });
+  };
+
+  const cancel = () => {
+    const id = take.current;
+    if (!id) return;
+    take.current = null;
+    release();
+    setState('off');
+    void request(`${VOICE_PATH}/${id}/cancel`, {}).catch(() => {});
+  };
+
+  const start = async () => {
+    if (state !== 'off' && state !== 'finishing') return;
+    setError('');
+    setText('');
+    setSeconds(0);
+    const blocked = await microphone();
+    if (blocked) return fail(blocked);
+    setState('asking');
+    try {
+      media.current = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const ctx = new AudioContext({ sampleRate: RATE });
+      context.current = ctx;
+      const url = URL.createObjectURL(new Blob([CAPTURE], { type: 'text/javascript' }));
+      await ctx.audioWorklet.addModule(url);
+      URL.revokeObjectURL(url);
+      const source = ctx.createMediaStreamSource(media.current);
+      const worklet = new AudioWorkletNode(ctx, 'capture');
+      node.current = worklet;
+      source.connect(worklet);
+      worklet.port.onmessage = (event: MessageEvent<Float32Array>) => {
+        if (!take.current) return;
+        const piece = resample(event.data, ctx.sampleRate, RATE);
+        const both = new Float32Array(held.current.length + piece.length);
+        both.set(held.current);
+        both.set(piece, held.current.length);
+        let at = 0;
+        while (both.length - at >= PIECE) {
+          send(toInt16(both.subarray(at, at + PIECE)));
+          at += PIECE;
+        }
+        held.current = both.slice(at);
+      };
+      take.current = (await request<VoiceTake>(VOICE_PATH, {})).id;
+      const began = Date.now();
+      clock.current = setInterval(() => setSeconds(Math.round((Date.now() - began) / 1000)), 200);
+      setState('recording');
+    } catch (err) {
+      fail(why(err));
+    }
+  };
+
+  return { state, text, error, seconds, start, stop, cancel };
+}

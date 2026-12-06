@@ -12,6 +12,7 @@ const home = realpathSync(homedir());
 const dbFile = process.env.ACOBOT_DB ?? join(home, '.acobot', 'acobot.db');
 const uploads = join(dirname(dbFile), 'uploads');
 const bots = join(dirname(dbFile), 'bots');
+const models = join(dirname(dbFile), 'models');
 const bin = process.env.OPENCODE_BIN ?? join(home, '.opencode', 'bin', 'opencode');
 // After `pnpm build` the web app is here, and this one process serves everything.
 const built = fileURLToPath(new URL('../../web/dist', import.meta.url));
@@ -22,6 +23,7 @@ const { port, runner } = await startServer(Number(process.env.ACOBOT_PORT) || SE
   home,
   uploads,
   bots,
+  models,
   web,
 });
 console.log(`acobot listening on http://127.0.0.1:${port}${web ? ' (with the built web app)' : ''}`);

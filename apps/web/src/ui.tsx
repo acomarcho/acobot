@@ -25,6 +25,7 @@ import {
   FileText,
   Globe,
   Loader2,
+  Mic,
   Moon,
   Paperclip,
   RefreshCw,
@@ -59,6 +60,7 @@ import { useApp, useBots, useModels } from './store';
 import { follows } from './scroll';
 import { components as shownComponents, shownPlugins } from './shown';
 import { fileUrl, isImage, uploadFile } from './upload';
+import { useVoice } from './voice';
 import { tokens } from './usage';
 
 const plugins = { code };
@@ -1174,6 +1176,33 @@ export function Composer({
   const uploading = uploads.some((u) => !u.ref);
   const ready = (text.trim() || uploads.length) && !uploading && !sending;
   const commands = useCommands();
+  // The take being recorded, if any, and where in the draft its words go when it stops.
+  const voice = useVoice();
+  const into = useRef(0);
+  const begin = () => {
+    into.current = ref.current?.selectionStart ?? text.length;
+    void voice.start();
+  };
+  // The words land where the caret was, with a space before them when a word comes before them, and one after when a
+  // word comes after.
+  const finish = async () => {
+    const words = await voice.stop();
+    if (!words) return;
+    const whole = draftOf(draftId).text;
+    const cut = Math.min(into.current, whole.length);
+    const before = whole.slice(0, cut);
+    const after = whole.slice(cut);
+    const space = before && !/\s$/.test(before) ? ' ' : '';
+    const gap = after && !/^\s/.test(after) ? ' ' : '';
+    edit({ text: `${before}${space}${words}${gap}${after}` });
+    requestAnimationFrame(() => {
+      const el = ref.current;
+      if (!el) return;
+      el.focus();
+      const end = cut + space.length + words.length;
+      el.setSelectionRange(end, end);
+    });
+  };
   // Where the caret was after the last change to the text, which suggestion is lit, and whether the suggestions were
   // closed since that change (with Escape, by moving the caret or by leaving the box).
   const [caret, setCaret] = useState(0);
@@ -1218,8 +1247,10 @@ export function Composer({
     ref.current!.dispatchEvent(new Event('input', { bubbles: true }));
   };
 
+  // A take takes the text away, so there is no box to size while it records.
   useEffect(() => {
-    const el = ref.current!;
+    const el = ref.current;
+    if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [text]);
@@ -1286,6 +1317,7 @@ export function Composer({
     if (chat) return void setReasoning(chat.id, level).catch((err) => alert(err.message));
     edit({ reasoning: level });
   };
+  const dictating = voice.state === 'recording' || voice.state === 'finishing';
 
   return (
     <form
@@ -1293,104 +1325,184 @@ export function Composer({
         e.preventDefault();
         void submit();
       }}
-      className="relative rounded-[22px] border border-border bg-card p-1.5"
+      className="@container relative rounded-[22px] border border-border bg-card p-1.5"
     >
       {menu && <CommandMenu items={menu.items} active={active} onActive={setLit} onPick={pick} />}
-      <PendingUploads uploads={uploads} onRemove={(key) => edit({ uploads: uploads.filter((y) => y.key !== key) })} />
-      <textarea
-        ref={ref}
-        rows={1}
-        value={text}
-        placeholder={chat ? 'Reply' : `Message ${bots.find((b) => b.id === botId)?.name ?? 'acobot'}`}
-        onChange={edited}
-        onSelect={(e) => e.currentTarget.selectionStart !== caret && setClosed(true)}
-        onBlur={() => setClosed(true)}
-        onPaste={(e) => e.clipboardData.files.length && (e.preventDefault(), attach(e.clipboardData.files))}
-        onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return;
-          // While suggestions are open, the keys that would move the caret or send the message work the list.
-          const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
-          const picks = (e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey;
-          if (menu && (step || picks || e.key === 'Escape')) {
-            e.preventDefault();
-            if (step) setLit((active + step + menu.items.length) % menu.items.length);
-            else if (picks) pick(menu.items[active]);
-            else setClosed(true);
-            return;
-          }
-          if (e.key !== 'Enter' || e.shiftKey || matchMedia('(pointer: coarse)').matches) return;
-          e.preventDefault();
-          void submit();
-        }}
-        className="block w-full resize-none bg-transparent px-2.5 py-1.5 text-base outline-none placeholder:text-muted-foreground"
-      />
-      <div className="flex items-end gap-1">
-        <input
-          ref={picker}
-          type="file"
-          multiple
-          hidden
-          onChange={(e) => (attach(e.target.files), (e.target.value = ''))}
-        />
-        {/* The controls wrap on phones, where four pills do not fit on one line. The send button stays at the end. */}
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-          <button
-            type="button"
-            aria-label="Attach files"
-            onClick={() => picker.current?.click()}
-            className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted"
-          >
-            <Paperclip className="size-4.5" />
-          </button>
-          {bots.length > 0 && (
-            <BotPill bots={bots} value={botId} onChange={chat ? undefined : (id) => edit({ botId: id })} />
-          )}
-          <AccessPill
-            access={access}
-            onChange={(a) =>
-              chat ? void setAccess(chat.id, a).catch((err) => alert(err.message)) : edit({ access: a })
-            }
+      {voice.error && (
+        <p role="alert" className="px-2.5 py-1.5 text-xs text-bad">
+          {voice.error}
+        </p>
+      )}
+      {dictating ? (
+        <Recording seconds={voice.seconds} text={voice.text} onCancel={voice.cancel} onStop={() => void finish()} />
+      ) : (
+        <>
+          <PendingUploads
+            uploads={uploads}
+            onRemove={(key) => edit({ uploads: uploads.filter((y) => y.key !== key) })}
           />
-          {/* The model and its level stay together on one line, which is their own line on phones. */}
-          {models && (
-            <div className="flex min-w-0 items-center gap-1 max-md:basis-full">
-              <ModelPicker
-                up
-                models={models.models}
-                value={model}
-                onChange={chooseModel}
-                className="flex max-w-full items-center gap-1 rounded-full px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted"
+          <textarea
+            ref={ref}
+            rows={1}
+            value={text}
+            placeholder={chat ? 'Reply' : `Message ${bots.find((b) => b.id === botId)?.name ?? 'acobot'}`}
+            onChange={edited}
+            onSelect={(e) => e.currentTarget.selectionStart !== caret && setClosed(true)}
+            onBlur={() => setClosed(true)}
+            onPaste={(e) => e.clipboardData.files.length && (e.preventDefault(), attach(e.clipboardData.files))}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              // While suggestions are open, the keys that would move the caret or send the message work the list.
+              const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+              const picks = (e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey;
+              if (menu && (step || picks || e.key === 'Escape')) {
+                e.preventDefault();
+                if (step) setLit((active + step + menu.items.length) % menu.items.length);
+                else if (picks) pick(menu.items[active]);
+                else setClosed(true);
+                return;
+              }
+              if (e.key !== 'Enter' || e.shiftKey || matchMedia('(pointer: coarse)').matches) return;
+              e.preventDefault();
+              void submit();
+            }}
+            className="block w-full resize-none bg-transparent px-2.5 py-1.5 text-base outline-none placeholder:text-muted-foreground"
+          />
+          <div className="flex items-end gap-1">
+            <input
+              ref={picker}
+              type="file"
+              multiple
+              hidden
+              onChange={(e) => (attach(e.target.files), (e.target.value = ''))}
+            />
+            {/* The controls wrap on phones, where four pills do not fit on one line. The send button stays at the end. */}
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+              <button
+                type="button"
+                aria-label="Attach files"
+                onClick={() => picker.current?.click()}
+                className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted"
+              >
+                <Paperclip className="size-4.5" />
+              </button>
+              {bots.length > 0 && (
+                <BotPill bots={bots} value={botId} onChange={chat ? undefined : (id) => edit({ botId: id })} />
+              )}
+              <AccessPill
+                access={access}
+                onChange={(a) =>
+                  chat ? void setAccess(chat.id, a).catch((err) => alert(err.message)) : edit({ access: a })
+                }
               />
-              <ReasoningPicker
-                up
-                levels={levels}
-                value={reasoning}
-                onChange={chooseReasoning}
-                className="flex max-w-full items-center gap-1 rounded-full px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted"
-              />
+              {/* The model and its level stay together on one line, which is their own line on phones. */}
+              {models && (
+                <div className="flex min-w-0 items-center gap-1 max-md:basis-full">
+                  <ModelPicker
+                    up
+                    models={models.models}
+                    value={model}
+                    onChange={chooseModel}
+                    className="flex max-w-full items-center gap-1 rounded-full px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted"
+                  />
+                  <ReasoningPicker
+                    up
+                    levels={levels}
+                    value={reasoning}
+                    onChange={chooseReasoning}
+                    className="flex max-w-full items-center gap-1 rounded-full px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted"
+                  />
+                </div>
+              )}
             </div>
-          )}
-        </div>
-        {busy && !ready ? (
-          <button
-            type="button"
-            aria-label="Stop"
-            onClick={() => void stop(chat!.id)}
-            className="grid size-8 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"
-          >
-            <Square className="size-3 fill-current" />
-          </button>
-        ) : (
-          <button
-            aria-label="Send"
-            disabled={!ready}
-            className="grid size-8 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground disabled:opacity-30"
-          >
-            <ArrowUp className="size-4.5" />
-          </button>
-        )}
-      </div>
+            {/* The mic sits above the send where a narrow box has no room beside it, and beside it from 390 px of
+            composer width. Its words go to the server, which hears them on this computer. */}
+            <div className="flex shrink-0 flex-col items-center gap-1 @min-[390px]:flex-row">
+              <button
+                type="button"
+                aria-label="Dictate"
+                disabled={voice.state !== 'off'}
+                onClick={begin}
+                className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted disabled:opacity-40"
+              >
+                {voice.state === 'asking' ? (
+                  <Loader2 className="size-4.5 animate-spin" />
+                ) : (
+                  <Mic className="size-4.5" />
+                )}
+              </button>
+              {busy && !ready ? (
+                <button
+                  type="button"
+                  aria-label="Stop"
+                  onClick={() => void stop(chat!.id)}
+                  className="grid size-8 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"
+                >
+                  <Square className="size-3 fill-current" />
+                </button>
+              ) : (
+                <button
+                  aria-label="Send"
+                  disabled={!ready}
+                  className="grid size-8 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground disabled:opacity-30"
+                >
+                  <ArrowUp className="size-4.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        </>
+      )}
     </form>
+  );
+}
+
+// The box while it records: cancel, the words so far over the waves, how long it has been, and stop. It takes the
+// text and the pills away, so the whole box is the take.
+export function Recording({
+  seconds,
+  text,
+  onCancel,
+  onStop,
+}: {
+  seconds: number;
+  text: string;
+  onCancel: () => void;
+  onStop: () => void;
+}) {
+  const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  return (
+    <div className="flex min-h-9 items-center gap-2 px-1">
+      <button
+        type="button"
+        aria-label="Cancel dictation"
+        onClick={onCancel}
+        className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted"
+      >
+        <X className="size-4.5" />
+      </button>
+      <div className="min-w-0 flex-1">
+        {text && <p className="truncate text-xs text-muted-foreground">{text}</p>}
+        <div aria-hidden className="flex h-4 items-center gap-[2px] overflow-hidden">
+          {Array.from({ length: 48 }, (_, i) => (
+            <i
+              key={i}
+              className="w-[2px] shrink-0 rounded-full bg-foreground/70"
+              style={{ height: `${3 + ((i * 7) % 14)}px` }}
+            />
+          ))}
+        </div>
+      </div>
+      <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">{time}</span>
+      <button
+        type="button"
+        aria-label="Stop dictation"
+        onClick={onStop}
+        className="grid size-8 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"
+      >
+        <Square className="size-3 fill-current" />
+      </button>
+    </div>
   );
 }
 

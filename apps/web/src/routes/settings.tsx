@@ -1,8 +1,8 @@
-import { ACCESS, type Bot, type NewBot, type Settings as Defaults } from '@acobot/shared';
+import { ACCESS, VOICE_PATH, type Bot, type NewBot, type Settings as Defaults, type VoiceModels } from '@acobot/shared';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { ArrowLeft, Bot as BotIcon, Check, ChevronRight, Plus } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
-import { useBots, useModels, useProviders } from '../store';
+import { useEffect, useState, type ReactNode } from 'react';
+import { request, useBots, useModels, useProviders } from '../store';
 import { ModelPicker, SearchBox, Toggle } from '../ui';
 
 export const Route = createFileRoute('/settings')({ component: Settings });
@@ -277,6 +277,100 @@ function Providers({ onChange }: { onChange: () => void }) {
   );
 }
 
+// The speech models: one is downloaded here, and every dictation runs on it, on the computer that runs the server.
+// Sizes are shown before a download starts, so a big one is a choice, never a surprise.
+function Dictation() {
+  const [models, setModels] = useState<VoiceModels | null>(null);
+  const [error, setError] = useState('');
+  const load = () => request<VoiceModels>(`${VOICE_PATH}/models`).then(setModels, (err) => setError(err.message));
+  useEffect(() => {
+    void load();
+  }, []);
+  // While a download runs, its share fills in.
+  const downloading = !!models && Object.keys(models.downloading).length > 0;
+  useEffect(() => {
+    if (!downloading) return;
+    const timer = setInterval(load, 800);
+    return () => clearInterval(timer);
+  }, [downloading]);
+  const act = (done: Promise<VoiceModels>) => void done.then(setModels, (err) => setError(err.message));
+  // Sizes are shown as megabytes, the way the file lists give them.
+  const mb = (bytes: number) => `${Math.round(bytes / 1e6)} MB`;
+  const row = 'flex items-center gap-2.5 border-border px-3 py-3 not-first:border-t';
+  const small = 'rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted';
+  if (!models)
+    return error ? (
+      <p className="text-sm text-bad">{error}</p>
+    ) : (
+      <div className="h-11 animate-pulse rounded-xl bg-muted" />
+    );
+  return (
+    <>
+      <div className="overflow-hidden rounded-xl border border-border bg-card">
+        {models.models.map((m) => {
+          const share = models.downloading[m.id];
+          const there = models.installed.includes(m.id);
+          const picked = models.picked === m.id;
+          return (
+            <div key={m.id} className={row}>
+              <span className="min-w-0 flex-1">
+                <span className="font-medium">{m.name}</span>
+                <span className="block truncate text-xs text-muted-foreground">{m.languages}</span>
+                {share !== undefined && share < 1 && (
+                  <span
+                    role="progressbar"
+                    aria-valuenow={Math.round(share * 100)}
+                    className="mt-1.5 block h-1 overflow-hidden rounded-full bg-muted"
+                  >
+                    <i className="block h-full rounded-full bg-ok" style={{ width: `${Math.round(share * 100)}%` }} />
+                  </span>
+                )}
+              </span>
+              <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{mb(m.bytes)}</span>
+              {picked ? (
+                <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-ok">
+                  <Check className="size-3.5" /> Used
+                </span>
+              ) : share !== undefined ? (
+                <span className="shrink-0 text-xs text-muted-foreground">Downloading</span>
+              ) : there ? (
+                <button
+                  type="button"
+                  onClick={() => act(request(`${VOICE_PATH}/model`, { id: m.id }))}
+                  className={small}
+                >
+                  Use
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => act(request(`${VOICE_PATH}/models/${m.id}`, {}))}
+                  className={small}
+                >
+                  Download
+                </button>
+              )}
+              {there && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    confirm(`Remove ${m.name}? Freeing ${mb(m.bytes)}.`) &&
+                    act(request(`${VOICE_PATH}/models/${m.id}/delete`, {}))
+                  }
+                  className={small}
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {error && <p className="mt-2 text-sm text-bad">{error}</p>}
+    </>
+  );
+}
+
 function Settings() {
   const { models, setDefault, reload } = useModels();
   const save = (settings: Partial<Defaults>) => void setDefault(settings).catch((err) => alert(err.message));
@@ -309,6 +403,12 @@ function Settings() {
         ) : (
           loading
         )}
+      </Section>
+      <Section
+        title="Dictation"
+        hint="Where the mic in the message box gets its words. It runs here, on the machine with the server, so nothing said leaves this computer."
+      >
+        <Dictation />
       </Section>
       <Section title="Default access" hint="New chats start with this access. Each chat can still switch.">
         {models ? (
