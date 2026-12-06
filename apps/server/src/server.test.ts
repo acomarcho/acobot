@@ -64,6 +64,8 @@ function fakeOpencode(name: string) {
   let titleReply: string | Error = '"Saying Hi"\n';
   // What removing a session fails with, if anything.
   let removeError: Error | null = null;
+  // The skills this server finds, so a test can add one or take one away while acobot runs.
+  let skillsFound = SKILLS;
   // The tools acobot gave this server, and whether it took them back.
   let tools: ClientMcpTool[] = [];
   let toolsClosed = false;
@@ -132,7 +134,7 @@ function fakeOpencode(name: string) {
         create: async (input: any) => call('createCredential', input),
         remove: async (input: any) => call('removeCredential', input),
       },
-      skill: { list: async (input: any) => (call('skills', input), { data: SKILLS }) },
+      skill: { list: async (input: any) => (call('skills', input), { data: skillsFound }) },
       generate: {
         text: async (input: any) => {
           call('generate', input);
@@ -147,6 +149,7 @@ function fakeOpencode(name: string) {
     calls,
     sessionId: () => sessionId,
     titleReply: (reply: string | Error) => (titleReply = reply),
+    skills: (list: typeof SKILLS) => (skillsFound = list),
     removeFails: (err: Error) => (removeError = err),
     tools: () => tools.map((t) => t.name),
     toolsClosed: () => toolsClosed,
@@ -162,7 +165,8 @@ function fakeOpencode(name: string) {
 const closers: (() => void)[] = [];
 afterEach(() => closers.splice(0).forEach((close) => close()));
 
-async function boot(oc: Oc, db: Db = openDb(':memory:')) {
+// `attach: false` leaves OpenCode away, the way it is while it is still starting.
+async function boot(oc: Oc, db: Db = openDb(':memory:'), attach = true) {
   // The home folder, with acobot's data in it like on a real machine.
   const home = mkdtempSync(join(WORK + '-'));
   closers.push(() => rmSync(home, { recursive: true, force: true }));
@@ -170,7 +174,7 @@ async function boot(oc: Oc, db: Db = openDb(':memory:')) {
   const bots = join(home, '.acobot', 'bots');
   const server = await startServer(0, { db, home, uploads, bots });
   closers.push(server.close);
-  server.runner.attach(oc);
+  if (attach) server.runner.attach(oc);
   const base = `http://127.0.0.1:${server.port}`;
   const post = async (path: string, body: unknown) => {
     const res = await fetch(base + path, { method: 'POST', body: JSON.stringify(body) });
@@ -972,6 +976,42 @@ test("what / suggests is acobot's commands, then the skills OpenCode finds from 
   });
   // Asked once right away, so OpenCode has them ready, then for the request.
   expect(fake.calls.skills).toEqual([{ location: { directory: home } }, { location: { directory: home } }]);
+});
+
+test('while OpenCode is away, / still suggests the list it last found', async () => {
+  const fake = fakeOpencode('chat');
+  const { base, server } = await boot(fake.oc);
+  const found = (await (await fetch(base + '/api/commands')).json()) as Command[];
+  expect(found.map((c) => c.name)).toContain('concise-mode');
+  // OpenCode goes away, as it does when it restarts: the runner has nothing to ask.
+  server.runner.detach();
+  const res = await fetch(base + '/api/commands');
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual(found);
+});
+
+test('before the skills were ever found, / suggests the command acobot runs itself', async () => {
+  // OpenCode is still starting, so nothing has been found yet.
+  const { base } = await boot(fakeOpencode('chat').oc, openDb(':memory:'), false);
+  const res = await fetch(base + '/api/commands');
+  expect(res.status).toBe(200);
+  expect((await res.json()) as Command[]).toEqual([{ name: 'compact', description: expect.any(String), skill: false }]);
+});
+
+test('a skill added or removed is in the next answer, not a list from before', async () => {
+  const fake = fakeOpencode('chat');
+  const { base } = await boot(fake.oc);
+  await fetch(base + '/api/commands');
+  fake.skills([...SKILLS, { id: 'just-added', description: 'Written a moment ago.' }]);
+  const added = (await (await fetch(base + '/api/commands')).json()) as Command[];
+  expect(added.find((c) => c.name === 'just-added')).toEqual({
+    name: 'just-added',
+    description: 'Written a moment ago.',
+    skill: true,
+  });
+  fake.skills(SKILLS.filter((s) => s.id !== 'concise-mode'));
+  const removed = (await (await fetch(base + '/api/commands')).json()) as Command[];
+  expect(removed.map((c) => c.name)).not.toContain('concise-mode');
 });
 
 test('a skill picked with /name is loaded by OpenCode for that turn', async () => {
