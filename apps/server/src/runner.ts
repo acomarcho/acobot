@@ -316,6 +316,18 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
+  // The list last found. OpenCode comes and goes on its own, and a `/` in a thread opened while it is restarting used
+  // to get an error instead. Now it gets the list found a moment ago, or acobot's own command when there is none yet:
+  // that one needs no OpenCode.
+  let foundCommands: Command[] = [COMPACT];
+  async function commands(): Promise<Command[]> {
+    try {
+      return (foundCommands = [COMPACT, ...(await skills())]);
+    } catch {
+      return foundCommands;
+    }
+  }
+
   // Asks the chat's own model for a title from the first messages, and saves it, so titles work on any provider the
   // chat itself works on. Chats from before models could be picked have none, and get OpenCode's default.
   // A blank answer keeps the old title.
@@ -351,7 +363,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
       offered = server.offer(historyTools(db, chatOf));
       void follow(server);
       // OpenCode looks for skills only once asked, so they are ready by the time someone types a `/`.
-      skills().catch(() => {});
+      commands().catch(() => {});
     },
     detach() {
       oc = null;
@@ -478,7 +490,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     send,
     retitle,
     // What can be picked with `/`: acobot's commands, then the skills.
-    commands: async () => [COMPACT, ...(await skills())],
+    commands,
 
     async setAccess(chatId: string, access: Access) {
       const chat = row(chatId);

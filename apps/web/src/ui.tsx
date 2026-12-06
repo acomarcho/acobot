@@ -52,7 +52,7 @@ import {
   type WheelEvent,
 } from 'react';
 import { Streamdown } from 'streamdown';
-import { CommandMenu, suggest, useCommands } from './commands';
+import { CommandMenu, naming, refreshCommands, suggest, useCommands } from './commands';
 import { byDay, clock, dayLabel, dayOf, elapsed } from './days';
 import { clearSentDraft, type Draft, draftOf, dropDraft, editDraft, hasContent, useDraft } from './drafts';
 import { Picture } from './picture';
@@ -1135,6 +1135,11 @@ export function PendingUploads({ uploads, onRemove }: { uploads: Draft['uploads'
   );
 }
 
+// How long to wait before asking again for the list of skills, while a `/` is being typed and the ask failed. It
+// doubles up to the second number, so a server that is away for a while is asked now and then, not once a second.
+const MENU_RETRY_MS = 1000;
+const MENU_RETRY_MAX_MS = 15000;
+
 // Grok Bot-style box: attach on the left, access mode, send or stop on the right.
 // Without a chat it starts one; `onCreated` then gets the new chat's id. What is in the box is kept under `draftId`.
 export function Composer({
@@ -1178,7 +1183,8 @@ export function Composer({
     into.current = ref.current?.selectionStart ?? text.length;
     void voice.start();
   };
-  // The words land where the caret was, with a space before them when they follow a word.
+  // The words land where the caret was, with a space before them when a word comes before them, and one after when a
+  // word comes after.
   const finish = async () => {
     const words = await voice.stop();
     if (!words) return;
@@ -1202,7 +1208,31 @@ export function Composer({
   const [caret, setCaret] = useState(0);
   const [lit, setLit] = useState(0);
   const [closed, setClosed] = useState(false);
-  const menu = closed ? null : suggest(commands, text, caret);
+  // A `/name` is being typed, so the list is needed, even before it arrives and even when nothing fits it yet.
+  const picking = !closed && naming(text, caret);
+  const menu = picking ? suggest(commands, text, caret) : null;
+  // The list can get shorter while the menu is open (a skill removed, or the first one landing), so the lit one is
+  // kept inside it rather than pointing at nothing.
+  const active = menu ? Math.min(lit, menu.items.length - 1) : 0;
+  // One list for the whole app, asked for once, so the first `/` has it.
+  useEffect(() => void refreshCommands(), []);
+  // Every time a `/` is typed it asks again, so a skill written a moment ago is in it. While the ask keeps failing it
+  // keeps asking, so a thread that lost its one request fills in on its own instead of staying empty.
+  useEffect(() => {
+    if (!picking) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const ask = (wait: number) => {
+      void refreshCommands().then((landed) => {
+        if (!landed && !stopped) timer = setTimeout(() => ask(Math.min(wait * 2, MENU_RETRY_MAX_MS)), wait);
+      });
+    };
+    ask(MENU_RETRY_MS);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [picking]);
   const edited = () => {
     edit({ text: ref.current!.value });
     setCaret(ref.current!.selectionStart);
@@ -1217,6 +1247,7 @@ export function Composer({
     ref.current!.dispatchEvent(new Event('input', { bubbles: true }));
   };
 
+  // A take takes the text away, so there is no box to size while it records.
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -1286,7 +1317,6 @@ export function Composer({
     if (chat) return void setReasoning(chat.id, level).catch((err) => alert(err.message));
     edit({ reasoning: level });
   };
-
   const dictating = voice.state === 'recording' || voice.state === 'finishing';
 
   return (
@@ -1297,7 +1327,7 @@ export function Composer({
       }}
       className="@container relative rounded-[22px] border border-border bg-card p-1.5"
     >
-      {menu && <CommandMenu items={menu.items} active={lit} onActive={setLit} onPick={pick} />}
+      {menu && <CommandMenu items={menu.items} active={active} onActive={setLit} onPick={pick} />}
       {voice.error && (
         <p role="alert" className="px-2.5 py-1.5 text-xs text-bad">
           {voice.error}
@@ -1327,8 +1357,8 @@ export function Composer({
               const picks = (e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey;
               if (menu && (step || picks || e.key === 'Escape')) {
                 e.preventDefault();
-                if (step) setLit((lit + step + menu.items.length) % menu.items.length);
-                else if (picks) pick(menu.items[lit]);
+                if (step) setLit((active + step + menu.items.length) % menu.items.length);
+                else if (picks) pick(menu.items[active]);
                 else setClosed(true);
                 return;
               }
@@ -1385,8 +1415,8 @@ export function Composer({
                 </div>
               )}
             </div>
-            {/* The mic sits above the send, where a narrow box has no room beside it. Its words go to the server,
-                which hears them on this computer. */}
+            {/* The mic sits above the send where a narrow box has no room beside it, and beside it from 390 px of
+            composer width. Its words go to the server, which hears them on this computer. */}
             <div className="flex shrink-0 flex-col items-center gap-1 @min-[390px]:flex-row">
               <button
                 type="button"
