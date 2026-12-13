@@ -38,7 +38,7 @@ const WORK = join(process.env.HOME!, 'acobot-work', 'test');
 // A model the recorded list has, with reasoning levels. OpenCode's recorded default is separate: it changes with the
 // account, so tests that need it take it from the recording.
 const MODEL = 'opencode-go/kimi-k3.1-pro';
-const DEFAULT_MODEL = `${MODELS.default.providerID}/${MODELS.default.modelID}`;
+const DEFAULT_MODEL = `${MODELS.default.providerID}/${MODELS.default.id}`;
 
 // The call that lets each part of a recording play: what we did right before it, mapped to the client call.
 const TRIGGER: Record<string, string> = {
@@ -51,7 +51,7 @@ const TRIGGER: Record<string, string> = {
 
 // A stand-in for OpenCode that plays a real recording back. Each client call releases the events that followed
 // the same call in the recording, under the session id the stand-in handed out.
-function fakeOpencode(name: string) {
+function fakeOpencode(name: string, defaultModel = MODELS.default) {
   const parts: { trigger: string; events: OcEvent[] }[] = [];
   let recordedSession = '';
   for (const line of recording(name)) {
@@ -119,7 +119,7 @@ function fakeOpencode(name: string) {
       permission: { reply: async (input: any) => call('reply', input) },
       model: {
         list: async () => ({ data: MODELS.list }),
-        default: async () => ({ data: MODELS.default }),
+        default: async () => ({ data: defaultModel }),
       },
       // The real server sends the keys themselves too: written into a provider's settings, or saved.
       provider: {
@@ -758,6 +758,36 @@ test('settings list the providers in use and the catalog ones a key can be added
   const asksMore = PROVIDERS.integrations.filter((i) => i.methods.every((m) => m.type !== 'key' || 'form' in m));
   expect(asksMore.length).toBeGreaterThan(0);
   expect(catalog.some((p) => asksMore.some((i) => i.id === p.id))).toBe(false);
+});
+
+test('models sharing an upstream modelID keep distinct picker ids and Fast can be selected', async () => {
+  const fake = fakeOpencode('chat');
+  const { base, post } = await boot(fake.oc);
+  await post('/api/providers/openai', { hidden: false });
+  const { models } = (await (await fetch(base + '/api/models')).json()) as Models;
+  // The recorded OpenAI catalog has Fast, Pro and Flex entries sharing the base modelID.
+  expect(new Set(models.map((m) => m.id)).size).toBe(models.length);
+  for (const m of MODELS.list.filter((m) => m.providerID === 'openai')) {
+    expect(models.find((listed) => listed.id === `openai/${m.id}`)?.name).toBe(m.name);
+  }
+  const fast = 'openai/gpt-6-astra-fast';
+  expect((await post('/api/settings', { defaultModel: fast })).body.default).toBe(fast);
+  const { body: chat, status } = await post('/api/chats', { text: 'hi', files: [], access: 'ask' });
+  expect(status).toBe(200);
+  expect(chat.model).toBe(fast);
+  expect(fake.calls.create[0].model).toEqual({ providerID: 'openai', id: 'gpt-6-astra-fast' });
+  await post(`/api/chats/${chat.id}/model`, { model: 'openai/gpt-6-astra' });
+  await post(`/api/chats/${chat.id}/model`, { model: fast });
+  expect(fake.calls.switchModel.at(-1).model).toEqual({ providerID: 'openai', id: 'gpt-6-astra-fast' });
+});
+
+test('OpenCode default uses the catalog entry id, not the upstream modelID', async () => {
+  const fast = MODELS.list.find((m) => m.id === 'gpt-6-astra-fast')!;
+  const fake = fakeOpencode('chat', fast);
+  const { base, post } = await boot(fake.oc);
+  await post('/api/providers/openai', { hidden: false });
+  const models = (await (await fetch(base + '/api/models')).json()) as Models;
+  expect(models.default).toBe('openai/gpt-6-astra-fast');
 });
 
 test('a key added in settings is saved in OpenCode, for a catalog provider or one from its config, and removing a provider removes only the keys acobot can', async () => {
