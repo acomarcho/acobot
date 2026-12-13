@@ -68,7 +68,8 @@ const usable = (m: ModelInfo) => m.enabled && m.status !== 'deprecated' && (m.pr
 // Providers kept out of the picker until shown in settings. An OpenAI login's models claim a cost of 0 only because
 // their price is unknown, so they start hidden.
 const HIDDEN = ['openai'];
-const idOf = (m: Pick<ModelInfo, 'providerID' | 'modelID'>) => `${m.providerID}/${m.modelID}`;
+// `id` selects the catalog entry (including Fast/Pro aliases); `modelID` is its upstream API model.
+const idOf = (m: Pick<ModelInfo, 'providerID' | 'id'>) => `${m.providerID}/${m.id}`;
 // `provider/model` as OpenCode wants it. Only the first slash splits: model names may have slashes of their own.
 // `reasoning` is a level of that model, or '' to leave the model on its own default.
 const refOf = (id: string, reasoning = '') => ({
