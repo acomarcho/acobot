@@ -5,9 +5,7 @@ import {
   type Automation,
   type Bot,
   type Chat,
-  type ClientEvent,
   type Decision,
-  type Item,
   type Models,
   type NewAutomation,
   type NewBot,
@@ -17,7 +15,8 @@ import {
   type ServerEvent,
   type Settings,
 } from '@acobot/shared';
-import { createContext, useCallback, useContext, useEffect, useReducer, useRef, useState } from 'react';
+import { createFeed } from './feed';
+import { useSyncExternalStore, createContext, useContext, useEffect, useReducer, useState } from 'react';
 
 type State = {
   // False until the server has sent the chats.
@@ -28,12 +27,9 @@ type State = {
   automations: Automation[];
   // How many minutes the server's clock is ahead of UTC. Automations run on that clock.
   utcOffset: number;
-  // The chat on screen. `items` is null until the server has sent what is in it.
-  openId: string | null;
-  items: Item[] | null;
 };
 
-type Action = ServerEvent | { type: 'open'; chatId: string | null } | { type: 'offline' };
+type Action = Exclude<ServerEvent, { chatId: string }> | { type: 'offline' };
 
 const START: State = {
   ready: false,
@@ -41,16 +37,12 @@ const START: State = {
   chats: [],
   automations: [],
   utcOffset: 0,
-  openId: null,
-  items: null,
 };
 
 const upsert = <T extends { id: string }>(list: T[], next: T) =>
   list.some((x) => x.id === next.id) ? list.map((x) => (x.id === next.id ? next : x)) : [next, ...list];
 
 function reduce(state: State, action: Action): State {
-  // Chat content only matters for the chat on screen.
-  if ('chatId' in action && action.type !== 'open' && action.chatId !== state.openId) return state;
   switch (action.type) {
     case 'hello':
       return {
@@ -76,50 +68,43 @@ function reduce(state: State, action: Action): State {
       return { ...state, automations: state.automations.filter((a) => a.id !== action.id) };
     case 'deleted':
       return { ...state, chats: state.chats.filter((c) => c.id !== action.id) };
-    case 'open':
-      return { ...state, openId: action.chatId, items: null };
-    case 'items':
-      return { ...state, items: action.items };
-    case 'item':
-      return { ...state, items: upsert(state.items ?? [], action.item).sort((a, b) => a.at - b.at) };
-    case 'delta':
-      return {
-        ...state,
-        items: (state.items ?? []).map((item) =>
-          item.id === action.itemId && item.kind === 'message' ? { ...item, text: item.text + action.text } : item,
-        ),
-      };
   }
 }
 
-export async function request<T>(path: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, body ? { method: 'POST', body: JSON.stringify(body) } : undefined);
+export async function request<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(path, { ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}), signal });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error);
   return data;
 }
 
-// Everything the screens know comes down the WebSocket. Changes go up as plain requests.
+// The socket carries live changes. Older pages and card details load on demand.
 export function useAppState() {
   const [state, dispatch] = useReducer(reduce, START);
-  const socket = useRef<WebSocket | null>(null);
-  const openId = useRef<string | null>(null);
-
-  const tell = (event: ClientEvent) => {
-    if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(event));
-  };
-
+  const [feed] = useState(createFeed);
   useEffect(() => {
+    let socket: WebSocket;
     let retry: ReturnType<typeof setTimeout>;
     let stopped = false;
     const connect = () => {
       const ws = new WebSocket(location.origin.replace(/^http/, 'ws') + WS_PATH);
-      socket.current = ws;
+      socket = ws;
       // After a reconnect, ask again for the chat on screen so nothing is missed.
-      ws.onopen = () => openId.current && tell({ type: 'open', chatId: openId.current });
-      ws.onmessage = (message) => dispatch(JSON.parse(message.data));
+      ws.onopen = () => {
+        if (stopped) return;
+        feed.connect((event) => {
+          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(event));
+        });
+      };
+      ws.onmessage = (message) => {
+        if (stopped) return;
+        const event: ServerEvent = JSON.parse(message.data);
+        feed.receive(event, message.data.length);
+        if (!('chatId' in event)) dispatch(event);
+      };
       ws.onclose = () => {
         if (stopped) return;
+        feed.reset();
         dispatch({ type: 'offline' });
         retry = setTimeout(connect, 1000);
       };
@@ -127,16 +112,11 @@ export function useAppState() {
     connect();
     return () => {
       stopped = true;
+      feed.reset();
       clearTimeout(retry);
-      socket.current?.close();
+      socket.close();
     };
-  }, []);
-
-  const openChat = useCallback((chatId: string | null) => {
-    openId.current = chatId;
-    dispatch({ type: 'open', chatId });
-    tell({ type: 'open', chatId });
-  }, []);
+  }, [feed]);
 
   const createChat = async (body: NewChat) => {
     const chat = await request<Chat>('/api/chats', body);
@@ -188,7 +168,7 @@ export function useAppState() {
 
   return {
     ...state,
-    openChat,
+    feed,
     createChat,
     sendMessage,
     setAccess,
@@ -209,14 +189,55 @@ export type App = ReturnType<typeof useAppState>;
 export const Ctx = createContext<App>(null!);
 export const useApp = () => useContext(Ctx);
 
-// The models to pick from and the default, fetched each time a screen that needs them opens. Null while loading,
-// or while OpenCode is not running; the picker is hidden until then.
+// The context bar, message box and settings all use the same catalog. Share in-flight requests,
+// update immediately on edits and recheck on the next mount after a short lifetime.
+export function catalog<T>(initial: T, load: () => Promise<T>) {
+  let value = initial,
+    expires = 0;
+  let loading: Promise<void> | undefined;
+  const listeners = new Set<() => void>();
+  function set(next: T) {
+    loading = undefined;
+    value = next;
+    expires = Date.now() + 30000;
+    for (const fn of listeners) fn();
+  }
+  function refresh(force = false) {
+    if (!force && (loading || expires > Date.now())) return loading;
+    const pending = load().then(
+      (next) => {
+        if (loading === pending) set(next);
+      },
+      () => {
+        if (loading === pending) loading = undefined;
+      },
+    );
+    return (loading = pending);
+  }
+  return {
+    set,
+    refresh,
+    get: () => value,
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      return () => void listeners.delete(fn);
+    },
+  };
+}
+const modelsList = catalog<Models | null>(null, () => request('/api/models'));
+const botsList = catalog<Bot[]>([], () => request('/api/bots'));
+function useCatalog<T>(list: ReturnType<typeof catalog<T>>) {
+  const value = useSyncExternalStore(list.subscribe, list.get, list.get);
+  useEffect(() => {
+    void list.refresh();
+  }, [list]);
+  return value;
+}
 export function useModels() {
-  const [models, setModels] = useState<Models | null>(null);
-  const reload = () => request<Models>('/api/models').then(setModels, () => {});
-  useEffect(() => void reload(), []);
-  const setDefault = async (settings: Partial<Settings>) => setModels(await request<Models>('/api/settings', settings));
-  return { models, setDefault, reload };
+  const models = useCatalog(modelsList);
+  const setDefault = async (settings: Partial<Settings>) =>
+    modelsList.set(await request<Models>('/api/settings', settings));
+  return { models, setDefault, reload: () => void modelsList.refresh(true) };
 }
 
 // The providers in use and the catalog, fetched when settings open. Null while loading. `onChange` runs after each
@@ -238,16 +259,12 @@ export function useProviders(onChange: () => void) {
   };
 }
 
-// The bots, fetched each time a screen that needs them opens. Empty while loading.
 export function useBots() {
-  const [bots, setBots] = useState<Bot[]>([]);
-  useEffect(() => {
-    request<Bot[]>('/api/bots').then(setBots, () => {});
-  }, []);
-  // Adds a bot, or changes the one with `id`.
+  const bots = useCatalog(botsList);
   const save = async (bot: NewBot, id?: string) => {
     const saved = await request<Bot>(id ? `/api/bots/${id}` : '/api/bots', bot);
-    setBots((list) => (id ? list.map((b) => (b.id === id ? saved : b)) : [...list, saved]));
+    const list = botsList.get();
+    botsList.set(id ? list.map((b) => (b.id === id ? saved : b)) : [...list, saved]);
     return saved;
   };
   return { bots, save };

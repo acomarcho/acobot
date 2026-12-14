@@ -23,7 +23,9 @@ import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { WebSocketServer } from 'ws';
 import { CHECK_MS, openAutomations, readSchedule } from './automations.ts';
 import { openBots, type Bots } from './bots.ts';
-import { DEFAULT_BOT, getSetting, listChats, loadItems, setSetting, type Db } from './db.ts';
+import { DEFAULT_BOT, getSetting, listChats, setSetting, type Db } from './db.ts';
+import { sql } from 'drizzle-orm';
+import { activity, opening, page, searchMessages, toolDetails } from './pages.ts';
 import { openFiles } from './files.ts';
 import { createHub } from './hub.ts';
 import { createRunner, levelOf } from './runner.ts';
@@ -200,6 +202,25 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
   app.post('/api/chats/:id/title', async (c) => {
     if (!runner.has(c.req.param('id'))) return c.json({ error: 'Chat not found.' }, 404);
     return c.json(await runner.retitle(c.req.param('id')));
+  });
+
+  app.get('/api/search', (c) => {
+    c.header('Cache-Control', 'no-store');
+    return c.json(searchMessages(db, c.req.query('q') ?? '', c.req.query('bot')));
+  });
+  app.get('/api/chats/:id/items', (c) => {
+    const id = c.req.param('id');
+    if (!runner.has(id)) return c.json({ error: 'Chat not found.' }, 404);
+    for (const direction of ['before', 'after', 'around'] as const) {
+      const value = Number(c.req.query(direction));
+      if (Number.isSafeInteger(value) && value >= 0) return c.json(page(db, id, { [direction]: value }));
+    }
+    return c.json({ error: 'Expected a message time.' }, 400);
+  });
+  app.get('/api/chats/:id/activity', (c) => c.json(activity(db, c.req.param('id'))));
+  app.get('/api/chats/:id/tools/:item', (c) => {
+    const details = toolDetails(db, c.req.param('id'), c.req.param('item'));
+    return details ? c.json(details) : c.json({ error: 'Tool not found.' }, 404);
   });
 
   app.get('/api/models', async (c) => c.json(await runner.models()));
@@ -396,15 +417,24 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
           utcOffset: -new Date().getTimezoneOffset(),
         });
       },
-      // The browser says which chat it looks at. It is signed up for that chat's events and gets everything so far
-      // in the same step, so nothing can slip in between.
+      // A real open subscribes and checks the last event in the same turn. A preview neither
+      // changes the subscription nor clears the unread badge.
       onMessage(message, ws) {
-        const { chatId } = JSON.parse(String(message.data)) as ClientEvent;
-        hub.open(ws, chatId);
+        const { chatId, preview, known, from } = JSON.parse(String(message.data)) as ClientEvent;
+        if (!preview) hub.open(ws, chatId);
         if (!chatId) return;
-        const items = [...loadItems(db, chatId), ...runner.live(chatId)].sort((a, b) => a.at - b.at);
-        hub.send(ws, { type: 'items', chatId, items });
-        runner.read(chatId);
+        const live = runner.live(chatId);
+        const chat = db.get<{ status: string; unread: number; version: number }>(sql`
+          select status, unread, coalesce((select max(seq) from events where chat_id=${chatId}),0) as version from chats where id=${chatId}`);
+        if (!chat) return;
+        const idle = chat.status === 'idle' && !live.length;
+        if (preview && !idle) return;
+        const version = idle && from === undefined ? chat.version : undefined;
+        if (version === undefined || known !== version) {
+          const range = Number.isSafeInteger(from) ? from : undefined;
+          hub.send(ws, { type: 'items', chatId, preview, version, ...opening(db, chatId, live, range) });
+        }
+        if (!preview && chat.unread) runner.read(chatId);
       },
       onClose: (_, ws) => void hub.remove(ws),
     })),

@@ -1,6 +1,7 @@
 // Database tables. After changing this file, run `pnpm db:generate` to create a migration.
 import type { Access, Item, Status } from '@acobot/shared';
-import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { sql } from 'drizzle-orm';
+import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 // A bot is a name and a prompt that is added to every chat it is in.
 export const bots = sqliteTable('bots', {
@@ -77,3 +78,30 @@ export const settings = sqliteTable('settings', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),
 });
+
+// The latest version of each item, in its original position. The triggers in 0008 also maintain
+// the full-text index of messages, separate from the bot's search over large command outputs.
+export const chatItems = sqliteTable(
+  'chat_items',
+  {
+    firstSeq: integer('first_seq').primaryKey(),
+    chatId: text('chat_id')
+      .notNull()
+      .references(() => chats.id, { onDelete: 'cascade' }),
+    id: text('id').notNull(),
+    seq: integer('seq').notNull(),
+    at: integer('at').notNull(),
+    kind: text('kind').notNull(),
+    parent: text('parent'),
+    pending: integer('pending', { mode: 'boolean' }).notNull(),
+    brief: text('brief', { mode: 'json' }).$type<Item>().notNull(),
+  },
+  (t) => [
+    uniqueIndex('chat_items_id').on(t.chatId, t.id),
+    index('chat_items_page').on(t.chatId, t.parent, t.at),
+    index('chat_items_pending')
+      .on(t.chatId)
+      .where(sql`pending = 1`),
+    index('chat_items_kind').on(t.chatId, t.kind, t.parent, t.at),
+  ],
+);

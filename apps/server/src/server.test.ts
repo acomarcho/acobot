@@ -150,6 +150,9 @@ function fakeOpencode(name: string, defaultModel = MODELS.default) {
     oc,
     calls,
     sessionId: () => sessionId,
+    emit(event: OcEvent) {
+      for (const on of listeners) on(event);
+    },
     titleReply: (reply: string | Error) => (titleReply = reply),
     skills: (list: typeof SKILLS) => (skillsFound = list),
     removeFails: (err: Error) => (removeError = err),
@@ -285,6 +288,69 @@ test('a new chat starts a session with the bot prompt and streams the answer to 
   expect(kinds(b.items)).toEqual(['message', 'message']);
   // It was on screen the whole time, so nothing is unread.
   expect(b.chats.get(chat.id)?.unread).toBe(false);
+});
+
+test('a preview leaves unread and subscriptions alone and a cached open still streams the next turn', async () => {
+  const { base, db, post } = await boot(fakeOpencode('chat').oc);
+  for (const id of ['a', 'b']) {
+    db.insert(chats)
+      .values({
+        id,
+        sessionId: id,
+        botId: DEFAULT_BOT.id,
+        title: id,
+        status: 'idle',
+        access: 'ask',
+        unread: true,
+        createdAt: 0,
+        updatedAt: 0,
+      })
+      .run();
+    saveItem(db, id, { id: 'initial', kind: 'message', by: 'user', at: 1, text: 'hello' });
+  }
+  const ws = new WebSocket(base.replace('http', 'ws') + '/ws');
+  closers.push(() => ws.close());
+  const received: ServerEvent[] = [];
+  ws.on('message', (raw) => received.push(JSON.parse(String(raw))));
+  await until(() => received.some((e) => e.type === 'hello'));
+  const open = (chatId: string, options = {}) => ws.send(JSON.stringify({ type: 'open', chatId, ...options }));
+  const pages = () => received.filter((e) => e.type === 'items');
+  const unread = (id: string) => db.select().from(chats).where(eq(chats.id, id)).get()!.unread;
+  open('a');
+  open('b', { preview: true });
+  await until(() => pages().length === 2);
+  expect(unread('a')).toBe(false);
+  expect(unread('b')).toBe(true);
+  const preview = pages()[1];
+  expect(preview).toMatchObject({ chatId: 'b', preview: true, version: expect.any(Number) });
+  const send = async (id: string) => {
+    await post('/api/chats/' + id + '/messages', { text: 'more', files: [] });
+    await until(() =>
+      received.some((e) => e.type === 'item' && e.chatId === id && e.item.kind === 'message' && e.item.text === 'more'),
+    );
+  };
+  await send('a');
+  open('b', { known: preview.version });
+  await until(() => !unread('b'));
+  await send('b');
+  expect(pages()).toHaveLength(2);
+});
+
+test('a large live tool result stays on the server until the card opens', async () => {
+  const fake = fakeOpencode('chat');
+  const { base, post } = await boot(fake.oc);
+  const b = await browser(base);
+  const { body: chat } = await post('/api/chats', { text: 'say hi', files: [], access: 'ask', model: MODEL });
+  await b.open(chat.id);
+  await until(() => b.chats.get(chat.id)?.status === 'idle');
+  const data = { sessionID: fake.sessionId(), id: 'large-tool', name: 'shell' };
+  const output = 'line of output\n'.repeat(1000);
+  fake.emit({ type: 'session.tool.input.started', data });
+  fake.emit({ type: 'session.tool.success', data: { ...data, content: [{ type: 'text', text: output }] } });
+  await until(() => (b.items.get(data.id) as { state?: string })?.state === 'done');
+  expect(b.items.get(data.id)).toMatchObject({ output: '', hasOutput: true });
+  const res = await fetch(base + '/api/chats/' + chat.id + '/tools/' + data.id);
+  expect(await res.json()).toEqual({ output, children: [] });
 });
 
 test('after each call the chat says how full its context window is, and the number stays for a browser that comes later', async () => {
@@ -1517,7 +1583,19 @@ test('chats from before search came in are searchable, by the newest copy of eac
   old.$client.close();
 
   const fake = fakeOpencode('chat');
-  await boot(fake.oc, openDb(file));
+  const { base } = await boot(fake.oc, openDb(file));
+  const res = await fetch(base + '/api/search?q=restart+cli');
+  expect(res.headers.get('cache-control')).toBe('no-store');
+  expect(await res.json()).toMatchObject([{ chatId: 'c1', id: 'm1', at: 0, by: 'user' }]);
+  const get = async (path: string) => (await fetch(base + '/api/chats/c1/' + path)).json();
+  const brief = { id: 'call_1', state: 'done', hasOutput: true, output: '' };
+  expect(await get('items?around=0')).toMatchObject({ items: [{ id: 'm1' }, brief] });
+  expect(await get('items?before=1')).toMatchObject({ items: [{ id: 'm1' }] });
+  expect(await get('items?after=0')).toMatchObject({ items: [brief] });
+  expect(await get('activity')).toMatchObject([brief]);
+  expect(await get('tools/call_1')).toEqual({ output: 'LISTEN 0 4096 127.0.0.1:8317', children: [] });
+  expect((await fetch(base + '/api/chats/c1/items?before=bad')).status).toBe(400);
+  expect((await fetch(base + '/api/chats/c1/tools/m1')).status).toBe(404);
   const [hit] = await fake.useTool('search_chats', { query: 'cli-proxy-api port 8317' });
   expect(hit).toMatchObject({ chat: 'c1', title: 'Restart CLIProxyAPI', item: 'call_1', by: 'tool' });
   expect(hit.snippet).toContain('127.0.0.1:8317');

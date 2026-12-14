@@ -7,6 +7,7 @@ import {
   type Field,
   type FileRef,
   type Item,
+  type ToolDetails,
   type Model,
   type Command,
 } from '@acobot/shared';
@@ -43,6 +44,8 @@ import {
 } from 'lucide-react';
 import {
   createContext,
+  memo,
+  useLayoutEffect,
   useContext,
   useEffect,
   useRef,
@@ -52,11 +55,12 @@ import {
   type WheelEvent,
 } from 'react';
 import { Streamdown } from 'streamdown';
-import { CommandMenu, naming, refreshCommands, suggest, useCommands } from './commands';
+import { CommandMenu, naming, primeCommands, refreshCommands, suggest, useCommands } from './commands';
 import { byDay, clock, dayLabel, dayOf, elapsed } from './days';
 import { clearSentDraft, type Draft, draftOf, dropDraft, editDraft, hasContent, useDraft } from './drafts';
 import { Picture } from './picture';
-import { useApp, useBots, useModels } from './store';
+import { mergeItems } from './feed';
+import { request, useApp, useBots, useModels } from './store';
 import { follows } from './scroll';
 import { components as shownComponents, shownPlugins } from './shown';
 import { fileUrl, isImage, uploadFile } from './upload';
@@ -65,7 +69,7 @@ import { tokens } from './usage';
 
 const plugins = { code };
 
-export function Markdown({ text }: { text: string }) {
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <Streamdown
       className="space-y-2 break-words leading-relaxed"
@@ -77,7 +81,7 @@ export function Markdown({ text }: { text: string }) {
       {text}
     </Streamdown>
   );
-}
+});
 
 // ---------- Theme ----------
 
@@ -130,13 +134,14 @@ export function Blob({ seed, size = 40 }: { seed?: string; size?: number }) {
 
 // ---------- Chat list ----------
 
+const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'long' });
+const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const when = (ms: number) => {
   const d = new Date(ms);
   const days = Math.floor((Date.now() - ms) / 86_400_000);
-  if (d.toDateString() === new Date().toDateString())
-    return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  if (days < 7) return d.toLocaleDateString([], { weekday: 'long' });
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  if (d.toDateString() === new Date().toDateString()) return clock(ms);
+  if (days < 7) return weekday.format(ms);
+  return shortDate.format(ms);
 };
 
 // Ticks every second while `on`, so a timer on screen stays current.
@@ -169,22 +174,31 @@ export function Preview({ chat }: { chat: Chat }) {
 
 // With a mouse, a trash button shows on hover. On a touch screen, swiping the row left shows Delete: the row scrolls
 // sideways and snaps open or shut, so the browser does the dragging.
-export function Row({
+export const Row = memo(function Row({
   chat,
   active,
   onClick,
   onDelete,
+  preview,
 }: {
   chat: Chat;
   active: boolean;
-  onClick: () => void;
-  onDelete: () => void;
+  onClick: (id: string) => void;
+  onDelete: (chat: Chat) => void;
+  preview: (chat: Chat) => void;
 }) {
   const unsent = hasContent(useDraft(chat.id));
+  const timer = useRef<number>(0);
+  useEffect(() => () => clearTimeout(timer.current), [chat.id]);
   return (
     <div className="group relative flex snap-x snap-mandatory overflow-x-hidden overscroll-x-contain rounded-xl [scrollbar-width:none] pointer-coarse:overflow-x-auto">
       <button
-        onClick={onClick}
+        onClick={() => onClick(chat.id)}
+        onMouseEnter={() => (timer.current = window.setTimeout(() => preview(chat), 60))}
+        onMouseLeave={() => clearTimeout(timer.current)}
+        onFocus={(e) => {
+          if (e.currentTarget.matches(':focus-visible')) preview(chat);
+        }}
         className={`flex w-full shrink-0 snap-start items-center gap-3 px-2.5 py-2 text-left ${active ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent/60'}`}
       >
         <span className="relative shrink-0">
@@ -226,7 +240,7 @@ export function Row({
         </span>
       </button>
       <button
-        onClick={onDelete}
+        onClick={() => onDelete(chat)}
         aria-label="Delete chat"
         className="absolute top-1/2 right-2 grid size-8 -translate-y-1/2 place-items-center rounded-lg text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-bad focus-visible:opacity-100 pointer-coarse:hidden"
       >
@@ -234,14 +248,14 @@ export function Row({
       </button>
       <button
         // Shut the row again, so it is closed whether the chat is deleted or not.
-        onClick={(e) => (e.currentTarget.parentElement!.scrollTo({ left: 0, behavior: 'smooth' }), onDelete())}
+        onClick={(e) => (e.currentTarget.parentElement!.scrollTo({ left: 0, behavior: 'smooth' }), onDelete(chat))}
         className="hidden w-20 shrink-0 snap-end bg-bad text-sm font-medium text-white pointer-coarse:block"
       >
         Delete
       </button>
     </div>
   );
-}
+});
 
 // A chat someone began and has not sent yet. Opening it brings back what was typed; its button throws it away.
 export function DraftRow({
@@ -394,7 +408,9 @@ const ASKED: Record<string, string> = {
 type Tool = Extract<Item, { kind: 'tool' }>;
 
 // The steps a subagent took, by the id of the card that started it. A card that has any opens even while running.
-const NestedCtx = createContext<Map<string, Tool[]>>(new Map());
+const ChatIdCtx = createContext('');
+const emptySteps = new Map<string, Tool[]>();
+const NestedCtx = createContext<Map<string, Tool[]>>(emptySteps);
 function nestedOf(items: Item[]) {
   const nested = new Map<string, Tool[]>();
   for (const item of items) {
@@ -403,18 +419,43 @@ function nestedOf(items: Item[]) {
     if (steps) steps.push(item);
     else nested.set(item.parent, [item]);
   }
-  return nested;
+  return nested.size ? nested : emptySteps;
 }
 
-function Step({ part }: { part: Tool }) {
-  const nested = useContext(NestedCtx).get(part.id) ?? [];
+const Step = memo(function Step({ part }: { part: Tool }) {
+  const chatId = useContext(ChatIdCtx);
+  const live = useContext(NestedCtx).get(part.id) ?? [];
   const [open, setOpen] = useState(false);
+  const [details, setDetails] = useState<ToolDetails>();
+  const [error, setError] = useState(false);
+  // An expanded subagent can finish after its children loaded. Fetch its new report too.
+  const needsDetails = (part.hasOutput && !details?.output) || (Boolean(part.steps) && !details);
+  useEffect(() => {
+    if (!open || !needsDetails) return;
+    const controller = new AbortController();
+    request<ToolDetails>(
+      '/api/chats/' + chatId + '/tools/' + encodeURIComponent(part.id),
+      undefined,
+      controller.signal,
+    ).then(setDetails, () => {
+      if (!controller.signal.aborted) setError(true);
+    });
+    return () => controller.abort();
+  }, [chatId, part.id, part.hasOutput, open, needsDetails]);
+  const nested = details ? (mergeItems(details.children, live) as Tool[]) : live;
+  const count = Math.max(part.steps ?? 0, nested.length);
+  const output = part.output || details?.output;
   const Icon = ICON[part.name] ?? Wrench;
-  const openable = Boolean(part.output) || nested.length > 0;
+  const openable = Boolean(part.hasOutput || output || count);
   return (
     <div>
       <button
-        onClick={() => openable && setOpen(!open)}
+        onClick={() => {
+          if (openable) {
+            setError(false);
+            setOpen(!open);
+          }
+        }}
         aria-expanded={openable ? open : undefined}
         className="flex w-full items-center gap-2 py-1 text-left text-sm text-muted-foreground"
       >
@@ -425,9 +466,9 @@ function Step({ part }: { part: Tool }) {
         )}
         <span className="shrink-0">{VERB[part.name] ?? part.name}</span>
         <code className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-foreground/80">{part.detail}</code>
-        {nested.length > 0 && (
+        {count > 0 && (
           <span className="shrink-0 text-xs">
-            {nested.length} {nested.length === 1 ? 'step' : 'steps'}
+            {count} {count === 1 ? 'step' : 'steps'}
           </span>
         )}
         {part.ask && part.ask.state !== 'pending' && <span className="shrink-0 text-xs">{ASKED[part.ask.state]}</span>}
@@ -442,16 +483,21 @@ function Step({ part }: { part: Tool }) {
               ))}
             </div>
           )}
-          {part.output && (
+          {needsDetails && (
+            <p className="py-1 text-xs text-muted-foreground">
+              {error ? 'Could not load details. Reopen to retry.' : 'Loading…'}
+            </p>
+          )}
+          {output && (
             <pre className="mb-1 max-h-72 overflow-auto rounded-lg bg-background/60 p-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all scroll-thin">
-              {part.output}
+              {output}
             </pre>
           )}
         </>
       )}
     </div>
   );
-}
+});
 
 const Card = ({ children }: { children: ReactNode }) => (
   <div className="w-full max-w-md rounded-2xl bg-bubble p-3">{children}</div>
@@ -723,21 +769,33 @@ function blocksOf(items: Item[]) {
 }
 
 // What is in a chat, one section per day.
-export function Messages({ chat, items }: { chat: Chat; items: Item[] }) {
+export function Messages({
+  chat,
+  items,
+  target,
+  historical,
+}: {
+  chat: Chat;
+  items: Item[];
+  target?: string;
+  historical?: boolean;
+}) {
   // A subagent's steps show inside its card, not in the chat's own flow.
   const top = items.filter((item) => !item.parent);
   const last = top.at(-1);
   const typing = chat.status === 'working' && !(last?.kind === 'message' && last.by === 'bot' && last.text);
   return (
     <div className="space-y-2">
-      <NestedCtx.Provider value={nestedOf(items)}>
-        {byDay(top).map((day) => (
-          <Day key={dayOf(day[0].at)} at={day[0].at}>
-            <Blocks chatId={chat.id} blocks={blocksOf(day)} />
-          </Day>
-        ))}
-      </NestedCtx.Provider>
-      {typing && (
+      <ChatIdCtx.Provider value={chat.id}>
+        <NestedCtx.Provider value={nestedOf(items)}>
+          {byDay(top).map((day) => (
+            <Day key={dayOf(day[0].at)} at={day[0].at}>
+              <Blocks chatId={chat.id} blocks={blocksOf(day)} target={target} />
+            </Day>
+          ))}
+        </NestedCtx.Provider>
+      </ChatIdCtx.Provider>
+      {typing && !historical && (
         <div className="flex w-fit gap-1 rounded-2xl bg-bubble px-3.5 py-3" aria-label="Working">
           {[0, 150, 300].map((d) => (
             <span
@@ -748,7 +806,7 @@ export function Messages({ chat, items }: { chat: Chat; items: Item[] }) {
           ))}
         </div>
       )}
-      <ContextBar chat={chat} />
+      {!historical && <ContextBar chat={chat} />}
     </div>
   );
 }
@@ -777,7 +835,41 @@ function ContextBar({ chat }: { chat: Chat }) {
   );
 }
 
-function Blocks({ chatId, blocks }: { chatId: string; blocks: Block[] }) {
+const Bubble = memo(function Bubble({
+  item,
+  first,
+  match,
+}: {
+  item: Extract<Item, { kind: 'message' }>;
+  first: boolean;
+  match: boolean;
+}) {
+  const mine = item.by === 'user';
+  if (!mine && !item.text) return null;
+  return (
+    <div
+      data-match={match || undefined}
+      className={`min-w-0 scroll-mt-12 rounded-2xl ${match ? 'bg-accent/10 ring-2 ring-accent/70' : ''} ${mine ? 'flex flex-col items-end gap-1.5' : ''} ${mine && !first ? 'pt-2' : ''}`}
+    >
+      {mine && item.files && <FileChips files={item.files} mine />}
+      {item.text ? (
+        <Copyable text={item.text} at={item.at} mine={mine}>
+          {mine ? (
+            <div className={`${bubble} bg-mine whitespace-pre-wrap break-words text-mine-foreground`}>{item.text}</div>
+          ) : (
+            <div className={`${bubble} w-fit bg-bubble`}>
+              <Markdown text={item.text} />
+            </div>
+          )}
+        </Copyable>
+      ) : (
+        <Stamp at={item.at} />
+      )}
+    </div>
+  );
+});
+
+function Blocks({ chatId, blocks, target }: { chatId: string; blocks: Block[]; target?: string }) {
   return (
     <>
       {blocks.map((b, i) => {
@@ -789,29 +881,7 @@ function Blocks({ chatId, blocks }: { chatId: string; blocks: Block[] }) {
               ))}
             </div>
           );
-        if (b.kind === 'message' && b.by === 'user')
-          return (
-            <div key={b.id} className={`flex flex-col items-end gap-1.5 ${i ? 'pt-2' : ''}`}>
-              {b.files && <FileChips files={b.files} mine />}
-              {b.text ? (
-                <Copyable text={b.text} at={b.at} mine>
-                  <div className={`${bubble} bg-mine whitespace-pre-wrap break-words text-mine-foreground`}>
-                    {b.text}
-                  </div>
-                </Copyable>
-              ) : (
-                <Stamp at={b.at} />
-              )}
-            </div>
-          );
-        if (b.kind === 'message')
-          return b.text ? (
-            <Copyable key={b.id} text={b.text} at={b.at}>
-              <div className={`${bubble} w-fit bg-bubble`}>
-                <Markdown text={b.text} />
-              </div>
-            </Copyable>
-          ) : null;
+        if (b.kind === 'message') return <Bubble key={b.id} item={b} first={!i} match={target === b.at + ':' + b.id} />;
         if (b.kind === 'tool') return <AskCard key={b.id} chatId={chatId} part={b} />;
         if (b.kind === 'form') return <FormCard key={b.id} chatId={chatId} form={b} />;
         if (b.kind === 'error')
@@ -1146,10 +1216,12 @@ export function Composer({
   chat,
   draftId,
   onCreated,
+  onReply,
 }: {
   chat?: Chat;
   draftId: string;
   onCreated?: (id: string, fromDraft: string) => void;
+  onReply?: () => void;
 }) {
   const { createChat, sendMessage, setAccess, setModel, setReasoning, stop } = useApp();
   const { models } = useModels();
@@ -1215,7 +1287,7 @@ export function Composer({
   // kept inside it rather than pointing at nothing.
   const active = menu ? Math.min(lit, menu.items.length - 1) : 0;
   // One list for the whole app, asked for once, so the first `/` has it.
-  useEffect(() => void refreshCommands(), []);
+  useEffect(primeCommands, []);
   // Every time a `/` is typed it asks again, so a skill written a moment ago is in it. While the ask keeps failing it
   // keeps asking, so a thread that lost its one request fills in on its own instead of staying empty.
   useEffect(() => {
@@ -1277,8 +1349,10 @@ export function Composer({
     tellFlight();
     try {
       let id: string | undefined;
-      if (chat) await sendMessage(chat.id, body);
-      else
+      if (chat) {
+        onReply?.();
+        await sendMessage(chat.id, body);
+      } else
         id = (
           await createChat({
             ...body,
@@ -1509,19 +1583,16 @@ export function Recording({
 // Keeps the newest message in view while a reply streams in, and jumps to the bottom when a chat opens. Reading
 // further up is never interrupted (see `follows`). `lastTop` also records where our own jumps land, so a jump's
 // scroll event (which can arrive after the reader already turned the wheel up) does not count as moving down.
-export function useStickToBottom(dep: unknown, key?: string | null) {
+export function useStickToBottom(dep: unknown, key?: string | null, follow = true) {
   const ref = useRef<HTMLDivElement>(null);
-  const near = useRef(true);
+  const near = useRef(follow);
   const lastTop = useRef(0);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!el || !near.current) return;
     el.scrollTop = el.scrollHeight;
     lastTop.current = el.scrollTop;
   }, [dep]);
-  useEffect(() => {
-    near.current = true;
-  }, [key]);
   // The content can also grow without `dep` changing: the context bar appearing once the model list arrives, an
   // image finishing loading. Stay at the bottom then too, unless the reader has scrolled up.
   useEffect(() => {
@@ -1538,27 +1609,42 @@ export function useStickToBottom(dep: unknown, key?: string | null) {
   }, [key]);
   const onScroll = () => {
     const el = ref.current!;
-    near.current = follows(
-      near.current,
-      el.scrollTop,
-      lastTop.current,
-      el.scrollHeight - el.scrollTop - el.clientHeight,
-    );
+    near.current =
+      follow && follows(near.current, el.scrollTop, lastTop.current, el.scrollHeight - el.scrollTop - el.clientHeight);
     lastTop.current = el.scrollTop;
   };
   // A wheel says "up" before the page moves, so a new chunk arriving mid-scroll cannot cancel it.
   const onWheel = (e: WheelEvent<HTMLDivElement>) => {
     if (e.deltaY < 0 && e.currentTarget.scrollTop > 0) near.current = false;
   };
-  return { ref, onScroll, onWheel };
+  return {
+    ref,
+    onScroll,
+    onWheel,
+    pause: () => {
+      near.current = false;
+    },
+  };
 }
 
 // ---------- Details ----------
 
-export function Details({ chat, items, onClose }: { chat: Chat; items: Item[]; onClose: () => void }) {
+export function Details({ chat, onClose }: { chat: Chat; onClose: () => void }) {
+  const { feed, retitle } = useApp();
+  const latest = useSyncExternalStore(feed.subscribe, () => feed.tools(chat.id));
+  const [history, setHistory] = useState<Item[]>();
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    request<Item[]>('/api/chats/' + chat.id + '/activity', undefined, controller.signal).then(setHistory, () => {
+      if (!controller.signal.aborted) setError(true);
+    });
+    return () => controller.abort();
+  }, [chat.id]);
+  const items = mergeItems(history ?? [], latest ?? []);
   // A subagent's steps show inside its card, not in the activity list.
   const steps = items.filter((i): i is Tool => !i.parent && i.kind === 'tool' && i.name !== 'question');
-  const { retitle } = useApp();
+
   const [titling, setTitling] = useState(false);
   const regenerate = () => {
     setTitling(true);
@@ -1592,16 +1678,19 @@ export function Details({ chat, items, onClose }: { chat: Chat; items: Item[]; o
         </div>
         <section>
           <h3 className="mb-1.5 text-xs text-muted-foreground">Activity</h3>
+          {error && <p className="text-sm text-bad">Could not load activity.</p>}
           {steps.length ? (
-            <NestedCtx.Provider value={nestedOf(items)}>
-              <div className="rounded-xl bg-bubble px-3 py-1.5">
-                {steps.map((p) => (
-                  <Step key={p.id} part={p} />
-                ))}
-              </div>
-            </NestedCtx.Provider>
+            <ChatIdCtx.Provider value={chat.id}>
+              <NestedCtx.Provider value={nestedOf(items)}>
+                <div className="rounded-xl bg-bubble px-3 py-1.5">
+                  {steps.map((p) => (
+                    <Step key={p.id} part={p} />
+                  ))}
+                </div>
+              </NestedCtx.Provider>
+            </ChatIdCtx.Provider>
           ) : (
-            <p className="text-sm text-muted-foreground">Nothing yet</p>
+            <p className="text-sm text-muted-foreground">{history ? 'Nothing yet' : error ? '' : 'Loading…'}</p>
           )}
         </section>
       </div>

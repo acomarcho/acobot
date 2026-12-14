@@ -3,7 +3,7 @@
 // Which day something happened.
 export const dayOf = (at: number) => new Date(at).toDateString();
 
-export const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+export const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format;
 
 // Rows cut into days. Each day gets its own date pill in the chat.
 export function byDay<T extends { at: number }>(rows: T[]): T[][] {
