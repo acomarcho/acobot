@@ -40,6 +40,11 @@ const commands = createCommands(() => request<Command[]>('/api/commands'));
 // Asks again. The menu does this every time it opens, so a skill written a moment ago is in it.
 export const refreshCommands = commands.refresh;
 
+// Prime once for the whole app. Opening the slash menu still asks for the latest skills.
+export const primeCommands = () => {
+  if (!commands.list().length) void commands.refresh();
+};
+
 // The last list that was found, for every thread. Empty until one is.
 export function useCommands() {
   return useSyncExternalStore(commands.subscribe, commands.list);

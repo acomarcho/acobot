@@ -62,6 +62,9 @@ export type Item = { id: string; at: number; parent?: string } & (
       // A short line saying what the tool works on, like the command or the file path.
       detail: string;
       output: string;
+      // On opening, a finished card can keep its output and nested steps on the server.
+      hasOutput?: boolean;
+      steps?: number;
       state: 'running' | 'done' | 'failed';
       // Set when OpenCode had to ask before running it. The answer goes to `requestId` in `sessionId`, which is the
       // chat's own session or one of its subagents'.
@@ -143,6 +146,24 @@ export type NewAutomation = Schedule & {
 // `nextAt` is the moment it runs next, or null while it is paused.
 export type Automation = NewAutomation & { id: string; nextAt: number | null };
 
+export type ChatPage = { items: Item[]; before: number | null; after: number | null };
+export type Tool = Extract<Item, { kind: 'tool' }>;
+export type ToolDetails = { output: string; children: Tool[] };
+export type MessageHit = { chatId: string; id: string; at: number; by: 'user' | 'bot'; snippet: string };
+
+export const searchWord = /([\p{L}\p{N}\p{M}]+)/gu;
+export const wordsOf = (query: string) => query.slice(0, 200).match(searchWord) ?? [];
+export function matcher(query: string) {
+  const normalize = (word: string) => word.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const words = wordsOf(query).map(normalize);
+  const prefix = words.pop();
+  const exact = new Set(words);
+  return (word: string) => {
+    const value = normalize(word);
+    return exact.has(value) || Boolean(prefix && value.startsWith(prefix));
+  };
+}
+
 // What the server pushes over the WebSocket. `item` carries the whole item, so getting it twice is harmless.
 // `utcOffset` is how many minutes the server machine's clock is ahead of UTC right now (420 for UTC+7).
 export type ServerEvent =
@@ -153,13 +174,14 @@ export type ServerEvent =
   | { type: 'chat'; chat: Chat }
   // A chat that was deleted. Not `chatId`: every browser drops it from the list, not only the one that has it open.
   | { type: 'deleted'; id: string }
-  | { type: 'items'; chatId: string; items: Item[] }
+  | ({ type: 'items'; chatId: string; preview?: boolean; version?: number } & ChatPage)
   | { type: 'item'; chatId: string; item: Item }
   // Words to add to the end of a bubble that is still being written.
   | { type: 'delta'; chatId: string; itemId: string; text: string };
 
 // What the web app sends over the WebSocket: which chat it is looking at, or null for none.
-export type ClientEvent = { type: 'open'; chatId: string | null };
+// Previewing leaves the current subscription and read state alone. A reconnect keeps its loaded range.
+export type ClientEvent = { type: 'open'; chatId: string | null; preview?: boolean; known?: number; from?: number };
 
 export const FILE_MAX_BYTES = 50 * 1024 * 1024;
 

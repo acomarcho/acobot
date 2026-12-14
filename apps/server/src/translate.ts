@@ -232,6 +232,9 @@ export function createTranslator(known: Item[] = []) {
       if (t.ask?.state === 'pending') outs.push(...tool(t.id, { ask: { ...t.ask, state: 'expired' } }));
     for (const f of forms.values()) if (f.state === 'pending') outs.push(...form(f.formId, { state: 'expired' }));
     for (const t of tools.values()) if (t.state === 'running') outs.push(...tool(t.id, { state: 'failed' }));
+    // A finished turn has no unanswered cards. Keep its outputs in SQLite only.
+    tools.clear();
+    forms.clear();
     return outs;
   }
 

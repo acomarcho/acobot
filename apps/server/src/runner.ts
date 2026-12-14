@@ -18,12 +18,13 @@ import { eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { relative } from 'node:path';
 import type { Bots } from './bots.ts';
-import { chatCols, getSetting, loadItems, saveItem, setSetting, type Db } from './db.ts';
+import { chatCols, getSetting, saveItem, setSetting, type Db } from './db.ts';
 import type { Files } from './files.ts';
 import type { Hub } from './hub.ts';
 import type { ClientMcpConnection } from '@opencode/client/mcp';
 import { sessionOf, type Opencode } from './opencode.ts';
 import { chats, events } from './schema.ts';
+import { firstMessages, pendingItems } from './pages.ts';
 import { historyTools } from './history.ts';
 import { createTranslator, nextAt, type Out } from './translate.ts';
 
@@ -116,7 +117,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
   const row = (chatId: string) => db.select().from(chats).where(eq(chats.id, chatId)).get();
   const translatorOf = (chatId: string) => {
     let t = translators.get(chatId);
-    if (!t) translators.set(chatId, (t = createTranslator(loadItems(db, chatId))));
+    if (!t) translators.set(chatId, (t = createTranslator(pendingItems(db, chatId))));
     return t;
   };
 
@@ -139,7 +140,12 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
         if (out.save) saveItem(db, chatId, out.item);
         if (out.save && out.item.kind === 'message' && out.item.text)
           setChat(chatId, { preview: out.item.text.slice(0, 200) });
-        hub.toChat(chatId, { type: 'item', chatId, item: out.item });
+        // Keep short live results inline. A large log is already stored and can wait until the card opens.
+        const item =
+          out.save && out.item.kind === 'tool' && out.item.output.length > 1024
+            ? { ...out.item, hasOutput: true, output: '' }
+            : out.item;
+        hub.toChat(chatId, { type: 'item', chatId, item });
       }
       if (out.type === 'status') setStatus(chatId, out.status);
       // Not `touch`: a call ending is not news for the chat list's order.
@@ -160,9 +166,15 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
   // is the card a session is running, waiting for the child session that says which one it is.
   const subagents = new Map<string, { chat: string; card: string }>();
   const pending = new Map<string, string>();
-  const ownChat = (sessionId: string) =>
-    db.select({ id: chats.id }).from(chats).where(eq(chats.sessionId, sessionId)).get()?.id;
-  const chatOf = (sessionId: string) => ownChat(sessionId) ?? subagents.get(sessionId)?.chat;
+  // A session belongs to the same chat until deletion. Avoid looking it up for every streamed word.
+  const sessions = new Map<string, string>();
+  function chatOf(sessionId: string) {
+    const known = sessions.get(sessionId) ?? subagents.get(sessionId)?.chat;
+    if (known) return known;
+    const id = db.select({ id: chats.id }).from(chats).where(eq(chats.sessionId, sessionId)).get()?.id;
+    if (id) sessions.set(sessionId, id);
+    return id;
+  }
 
   function onEvent(event: Parameters<Parameters<Oc['listen']>[0]>[0]) {
     const sessionId = sessionOf(event);
@@ -189,7 +201,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
       return;
     }
     const sub = subagents.get(sessionId);
-    const chatId = chatOf(sessionId);
+    const chatId = chat;
     if (!chatId) return;
     // From a subagent: its steps and questions. Its turn's start and end, text and usage stay out of the chat.
     if (sub && !/^(permission\.|form\.|session\.tool\.(input\.started|called|success|failed))/.test(event.type)) return;
@@ -334,13 +346,10 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
   // A blank answer keeps the old title.
   async function retitle(chatId: string) {
     const model = row(chatId)?.model;
-    const messages = loadItems(db, chatId)
-      .filter((i) => i.kind === 'message')
-      .slice(0, TITLE_MESSAGES)
-      .map((m) => {
-        const attached = m.files?.length ? ` [attached: ${m.files.map((f) => f.name).join(', ')}]` : '';
-        return `${m.by === 'user' ? 'User' : 'Assistant'}: ${m.text.slice(0, TITLE_MESSAGE_CHARS)}${attached}`;
-      });
+    const messages = firstMessages(db, chatId, TITLE_MESSAGES).map((m) => {
+      const attached = m.files?.length ? ` [attached: ${m.files.map((f) => f.name).join(', ')}]` : '';
+      return `${m.by === 'user' ? 'User' : 'Assistant'}: ${m.text.slice(0, TITLE_MESSAGE_CHARS)}${attached}`;
+    });
     const { text } = await client().generate.text({
       prompt: `Write a short title, at most 6 words, for the chat below. Answer with the title only.\n\n${messages.join('\n\n')}`,
       ...(model && { model: refOf(model) }),
@@ -376,11 +385,12 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     // first one; a default that is no longer on the list (gone, or not one the picker shows) is passed over. The
     // access: the saved default, else Ask first.
     async models(): Promise<Models> {
-      const [list, fallback, { names }] = await Promise.all([
+      const [list, fallback, providers] = await Promise.all([
         client().model.list({}),
         client().model.default({}),
-        providerState(),
+        client().provider.list({}),
       ]);
+      const names = new Map(providers.data.map((p) => [p.id as string, p.name]));
       const hidden = hiddenProviders();
       const models = list.data
         .filter((m) => usable(m) && !hidden.includes(m.providerID))
@@ -575,12 +585,19 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
         tx.delete(chats).where(eq(chats.id, chatId)).run();
       });
       translators.delete(chatId);
+      sessions.delete(chat.sessionId);
+      pending.delete(chat.sessionId);
+      for (const [id, sub] of subagents)
+        if (sub.chat === chatId) {
+          subagents.delete(id);
+          pending.delete(id);
+        }
       hub.toAll({ type: 'deleted', id: chatId });
       return true;
     },
 
     read(chatId: string) {
-      if (row(chatId)?.unread) setChat(chatId, { unread: false }, false);
+      setChat(chatId, { unread: false }, false);
     },
 
     // Bubbles still being written, for someone who opens the chat mid-answer.

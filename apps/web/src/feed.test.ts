@@ -1,0 +1,149 @@
+import type { Chat, ClientEvent, Item, ServerEvent } from '@acobot/shared';
+import { expect, test, vi } from 'vite-plus/test';
+import { createFeed, mergeItems } from './feed';
+import { catalog } from './store';
+import { results } from './search';
+
+const chat = (id: string, botId = 'bot'): Chat => ({
+  id,
+  botId,
+  title: 'Build ' + id,
+  status: 'idle',
+  preview: '',
+  access: 'ask',
+  model: '',
+  reasoning: '',
+  contextUsed: null,
+  statusAt: 0,
+  unread: false,
+  updatedAt: 1,
+  createdAt: 1,
+  automationId: null,
+});
+const message = (text: string): Item => ({ kind: 'message', id: 'm', at: 42, by: 'bot', text });
+const snapshot = (chatId: string, preview = false): ServerEvent => ({
+  type: 'items',
+  chatId,
+  version: 3,
+  items: [message('saved')],
+  preview,
+  before: 42,
+  after: null,
+});
+function fixture() {
+  const sent: ClientEvent[] = [];
+  const feed = createFeed();
+  feed.connect((event) => sent.push(event));
+  feed.open('a');
+  feed.receive(snapshot('a'), 100);
+  return { feed, sent };
+}
+
+test('hover never switches the open chat, and a warm open subscribes with the known version', () => {
+  const { feed, sent } = fixture();
+  feed.preview({ ...chat('b'), status: 'working' });
+  expect(sent).toHaveLength(1);
+  feed.preview(chat('b'));
+  expect(sent.at(-1)).toEqual({ type: 'open', chatId: 'b', preview: true });
+  feed.receive(snapshot('b', true), 100);
+  expect(feed.read('a')?.items).toEqual([message('saved')]);
+  expect(feed.read('b')).toBeNull();
+  feed.open('b');
+  expect(sent.at(-1)).toEqual({ type: 'open', chatId: 'b', known: 3 });
+  expect(feed.read('b')?.items).toEqual([message('saved')]);
+  feed.receive({ type: 'item', chatId: 'a', item: message('late') }, 80);
+  expect(feed.read('b')?.items).toEqual([message('saved')]);
+  feed.reset();
+  feed.connect((event) => sent.push(event));
+  expect(sent.at(-1)).toEqual({ type: 'open', chatId: 'b', from: 42 });
+});
+
+test('stale, deleted, oversized and disconnected pages cannot paint on the next open', () => {
+  const { feed } = fixture();
+  for (const event of [
+    { type: 'chat', chat: chat('a') },
+    { type: 'deleted', id: 'a' },
+  ] as const) {
+    feed.receive(snapshot('a'), 100);
+    feed.receive(event, 100);
+    feed.open('a');
+    expect(feed.read('a')).toBeNull();
+  }
+  feed.receive(snapshot('a'), 600000);
+  feed.open('a');
+  expect(feed.read('a')).toBeNull();
+  feed.receive(snapshot('a'), 100);
+  feed.reset();
+  feed.open('a');
+  expect(feed.read('a')).toBeNull();
+});
+
+test('stream chunks paint together, final text wins, and pending words cannot leak into a new chat', () => {
+  const { feed } = fixture();
+  let frame!: () => void;
+  vi.stubGlobal('requestAnimationFrame', (fn: () => void) => {
+    frame = fn;
+    return 1;
+  });
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  try {
+    const tools = feed.tools('a');
+    const paint = vi.fn();
+    feed.subscribe(paint);
+    const delta = (text: string) => feed.receive({ type: 'delta', chatId: 'a', itemId: 'm', text }, 100);
+    delta(' a');
+    delta('b');
+    delta('c');
+    expect(paint).not.toHaveBeenCalled();
+    frame();
+    expect(paint).toHaveBeenCalledTimes(1);
+    expect(feed.read('a')?.items).toEqual([message('saved abc')]);
+    delta('more');
+    feed.receive({ type: 'item', chatId: 'a', item: message('final') }, 100);
+    frame();
+    expect(feed.read('a')?.items).toEqual([message('final')]);
+    expect(feed.tools('a')).toBe(tools);
+    delta('old');
+    feed.open('b');
+    feed.receive(snapshot('b'), 80);
+    frame();
+    expect(feed.read('b')?.items).toEqual([message('saved')]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test('an updated live card wins when two windows overlap', () => {
+  expect(mergeItems([message('before')], [message('after')])).toEqual([message('after')]);
+});
+
+test('model requests are shared and a late response cannot undo a settings edit', async () => {
+  let resolve!: (v: string) => void;
+  const load = vi.fn(
+    () =>
+      new Promise<string>((r) => {
+        resolve = r;
+      }),
+  );
+  const list = catalog('empty', load);
+  const first = list.refresh();
+  const second = list.refresh();
+  expect(load).toHaveBeenCalledTimes(1);
+  resolve('initial');
+  await Promise.all([first, second]);
+  expect(list.get()).toBe('initial');
+  await list.refresh();
+  expect(load).toHaveBeenCalledTimes(1);
+  const next = list.refresh(true);
+  list.set('updated');
+  resolve('stale');
+  await next;
+  expect(list.get()).toBe('updated');
+});
+
+test('the picker finds titles and messages and drops stale results when switching bots or deleting a chat', () => {
+  const chats = [chat('one'), chat('two', 'other')];
+  const hits = chats.map((c) => ({ chatId: c.id, id: 'm', at: 1, by: 'bot' as const, snippet: 'Build now' }));
+  expect(results(chats, 'bot', 'buil', hits)).toEqual([{ chat: chats[0] }, { chat: chats[0], hit: hits[0] }]);
+  expect(results(chats.slice(1), '', 'NOW', hits)).toEqual([{ chat: chats[1], hit: hits[1] }]);
+});
