@@ -64,6 +64,13 @@
       "when": 1797262775401,
       "tag": "0008_chat_items",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797323223199,
+      "tag": "0009_pinned_chats",
+      "breakpoints": true
     }
   ]
 }

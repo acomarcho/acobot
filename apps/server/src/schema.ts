@@ -55,6 +55,7 @@ export const chats = sqliteTable('chats', {
   // The automation that started it. Empty when a person did, and emptied when that automation is deleted.
   automationId: text('automation_id').references(() => automations.id, { onDelete: 'set null' }),
   createdAt: integer('created_at').notNull(),
+  pinnedAt: integer('pinned_at'),
   updatedAt: integer('updated_at').notNull(),
 });
 

@@ -34,6 +34,7 @@ export type Chat = {
   // Something new happened since the chat was last open.
   unread: boolean;
   createdAt: number;
+  pinnedAt: number | null;
   updatedAt: number;
   // The automation that started this chat. Null when a person did, or when that automation is deleted.
   automationId: string | null;

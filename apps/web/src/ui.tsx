@@ -29,6 +29,7 @@ import {
   Mic,
   Moon,
   Paperclip,
+  Pin,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -172,6 +173,23 @@ export function Preview({ chat }: { chat: Chat }) {
   );
 }
 
+export function PinButton({ chat }: { chat: Chat }) {
+  const pinned = chat.pinnedAt !== null;
+  const label = pinned ? 'Unpin chat' : 'Pin chat';
+  return (
+    <button
+      aria-label={label}
+      title={label}
+      onClick={() =>
+        void request(`/api/chats/${chat.id}/pin`, { pinned: !pinned }).catch((error) => alert(error.message))
+      }
+      className="grid size-9 shrink-0 place-items-center rounded-full hover:bg-muted"
+    >
+      <Pin className={`size-4 ${pinned ? 'fill-current text-accent' : ''}`} />
+    </button>
+  );
+}
+
 // With a mouse, a trash button shows on hover. On a touch screen, swiping the row left shows Delete: the row scrolls
 // sideways and snaps open or shut, so the browser does the dragging.
 export const Row = memo(function Row({
@@ -199,7 +217,7 @@ export const Row = memo(function Row({
         onFocus={(e) => {
           if (e.currentTarget.matches(':focus-visible')) preview(chat);
         }}
-        className={`flex w-full shrink-0 snap-start items-center gap-3 px-2.5 py-2 text-left ${active ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent/60'}`}
+        className={`flex w-full shrink-0 snap-start items-center gap-3 px-2.5 py-2 text-left ${chat.pinnedAt !== null ? 'pr-11' : ''} ${active ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent/60'}`}
       >
         <span className="relative shrink-0">
           <Blob seed={chat.id} />
@@ -239,10 +257,15 @@ export const Row = memo(function Row({
           </span>
         </span>
       </button>
+      {chat.pinnedAt !== null && (
+        <div className="absolute top-1/2 right-1 -translate-y-1/2">
+          <PinButton chat={chat} />
+        </div>
+      )}
       <button
         onClick={() => onDelete(chat)}
         aria-label="Delete chat"
-        className="absolute top-1/2 right-2 grid size-8 -translate-y-1/2 place-items-center rounded-lg text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-bad focus-visible:opacity-100 pointer-coarse:hidden"
+        className={`absolute top-1/2 ${chat.pinnedAt !== null ? 'right-11' : 'right-2'} grid size-8 -translate-y-1/2 place-items-center rounded-lg text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-bad focus-visible:opacity-100 pointer-coarse:hidden`}
       >
         <Trash2 className="size-4" />
       </button>
