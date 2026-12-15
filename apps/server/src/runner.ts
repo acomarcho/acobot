@@ -28,6 +28,7 @@ import { sessionOf, type Opencode } from './opencode.ts';
 import { chats, events } from './schema.ts';
 import { pendingItems, settledTool, titleItems } from './pages.ts';
 import { chatTools, chatInstructions } from './history.ts';
+import { openAutomations } from './automations.ts';
 import { createTranslator, nextAt, type Out } from './translate.ts';
 
 // The part of a running OpenCode server the runner needs. Tests pass a stand-in.
@@ -195,16 +196,13 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     ]);
     setStatus(id, 'idle', []);
   }
+  const automations = openAutomations(db, hub, create);
+  const tools = (lookup: typeof chatOf) =>
+    chatTools(db, lookup, (body, from) => create(body, null, from), send, automations);
   const claude = createClaude(opts.home, {
     emit: apply,
     interrupted,
-    tools: (id) =>
-      chatTools(
-        db,
-        () => id,
-        (body, from) => create(body, null, from),
-        send,
-      ),
+    tools: (id) => tools(() => id),
     saveSession: (id, sessionId) => db.update(chats).set({ sessionId }).where(eq(chats.id, id)).run(),
     status: setStatus,
   });
@@ -589,7 +587,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     attach(server: Oc) {
       void offered?.close();
       oc = server;
-      offered = server.offer(chatTools(db, chatOf, (body, from) => create(body, null, from), send));
+      offered = server.offer(tools(chatOf));
       void follow(server);
       // OpenCode looks for skills only once asked, so they are ready by the time someone types a `/`.
       commands().catch(() => {});
@@ -694,6 +692,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
       setSetting(db, 'hiddenProviders', JSON.stringify(hidden ? [...rest, id] : rest));
     },
 
+    automations,
     create,
     pin: (chatId: string, pinned: boolean) => setChat(chatId, { pinnedAt: pinned ? Date.now() : null }, false),
     send,
