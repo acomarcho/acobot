@@ -12,6 +12,14 @@ export const RATE = 16000;
 // How much sound goes with one request. Small enough to arrive while the person talks, big enough to send cheaply.
 const PIECE = 4000;
 
+// Map the block's average power to a visible range, including quiet phone mics.
+export function meterLevel(samples: Float32Array) {
+  let power = 0;
+  for (const sample of samples) power += sample * sample;
+  const db = 10 * Math.log10(power / samples.length);
+  return Math.max(0, Math.min(1, (db + 60) / 50));
+}
+
 // Sound between -1 and 1 as 16 bit samples, the shape the server takes, cut off where it goes past the top.
 export function toInt16(samples: Float32Array): Int16Array {
   const out = new Int16Array(samples.length);
@@ -32,6 +40,36 @@ export function resample(samples: Float32Array, from: number, to: number): Float
     out[i] = samples[left] + (samples[right] - samples[left]) * (at - left);
   }
   return out;
+}
+
+// Convert whole quarter seconds, not individual worklet blocks: 128 samples at
+// 48 kHz are 42 and two thirds at 16 kHz. Keep completed pieces until the take opens.
+export function audioPieces(rate: number, send: (piece: Int16Array) => void) {
+  const buffer = new Float32Array(Math.round((PIECE * rate) / RATE));
+  const pending: Int16Array[] = [];
+  let used = 0;
+  return {
+    push(block: Float32Array) {
+      for (let at = 0; at < block.length;) {
+        const n = Math.min(buffer.length - used, block.length - at);
+        buffer.set(block.subarray(at, at + n), used);
+        used += n;
+        at += n;
+        if (used === buffer.length) {
+          pending.push(toInt16(resample(buffer, rate, RATE)));
+          used = 0;
+        }
+      }
+    },
+    drain(final = false) {
+      for (const piece of pending) send(piece);
+      pending.length = 0;
+      if (final && used) {
+        send(toInt16(resample(buffer.subarray(0, used), rate, RATE)));
+        used = 0;
+      }
+    },
+  };
 }
 
 // The page's own microphone has no worklet in it, so this small one sends every block of sound as it is heard.
@@ -64,11 +102,12 @@ export function useVoice() {
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [seconds, setSeconds] = useState(0);
+  const peak = useRef(0);
   const take = useRef<string | null>(null);
   const context = useRef<AudioContext | null>(null);
   const media = useRef<MediaStream | null>(null);
   const node = useRef<AudioWorkletNode | null>(null);
-  const held = useRef<Float32Array>(new Float32Array());
+  const audio = useRef<ReturnType<typeof audioPieces> | null>(null);
   // Pieces go one after another; each answer has the words said so far.
   const queue = useRef<Promise<void>>(Promise.resolve());
   const clock = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -81,7 +120,8 @@ export function useVoice() {
     node.current = null;
     media.current = null;
     context.current = null;
-    held.current = new Float32Array();
+    audio.current = null;
+    peak.current = 0;
     if (clock.current) clearInterval(clock.current);
     clock.current = null;
   };
@@ -99,7 +139,7 @@ export function useVoice() {
     const id = take.current;
     if (!id) return '';
     // What is left over is less than one piece, so it would never be sent on its own.
-    if (held.current.length) send(toInt16(held.current));
+    audio.current?.drain(true);
     take.current = null;
     setState('finishing');
     release();
@@ -160,21 +200,17 @@ export function useVoice() {
       const source = ctx.createMediaStreamSource(media.current);
       const worklet = new AudioWorkletNode(ctx, 'capture');
       node.current = worklet;
+      const pieces = audioPieces(ctx.sampleRate, send);
+      audio.current = pieces;
       source.connect(worklet);
       worklet.port.onmessage = (event: MessageEvent<Float32Array>) => {
-        if (!take.current) return;
-        const piece = resample(event.data, ctx.sampleRate, RATE);
-        const both = new Float32Array(held.current.length + piece.length);
-        both.set(held.current);
-        both.set(piece, held.current.length);
-        let at = 0;
-        while (both.length - at >= PIECE) {
-          send(toInt16(both.subarray(at, at + PIECE)));
-          at += PIECE;
-        }
-        held.current = both.slice(at);
+        if (audio.current !== pieces) return;
+        peak.current = Math.max(peak.current, meterLevel(event.data));
+        pieces.push(event.data);
+        if (take.current) pieces.drain();
       };
       take.current = (await request<VoiceTake>(VOICE_PATH, {})).id;
+      pieces.drain();
       const began = Date.now();
       clock.current = setInterval(() => setSeconds(Math.round((Date.now() - began) / 1000)), 200);
       setState('recording');
@@ -183,5 +219,5 @@ export function useVoice() {
     }
   };
 
-  return { state, text, error, seconds, start, stop, cancel };
+  return { state, text, error, seconds, peak, start, stop, cancel };
 }

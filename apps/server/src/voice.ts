@@ -132,7 +132,7 @@ const recognizerFor = (model: Model, folder: string) => {
   if (cached) return cached;
   for (const id of loaded.keys()) loaded.delete(id);
   const created = new sherpa.OfflineRecognizer({
-    featConfig: { sampleRate: 16000, featureDim: 80 },
+    featConfig: { sampleRate: 16000, featureDim: model.kind === 'parakeet' ? 128 : 80 },
     modelConfig: configOf(model, folder),
   });
   loaded.set(model.id, created);
@@ -146,20 +146,43 @@ export const sherpaEngine: Engine = {
         sileroVad: {
           model: VAD.path,
           threshold: 0.5,
-          minSilenceDuration: 0.4,
+          minSilenceDuration: 0.8,
           minSpeechDuration: 0.25,
           windowSize: 512,
         },
       },
       60,
     );
+    // Silero can mark the start partway through the first word. Keep the same window
+    // as the detector so we can include the preceding half second, even after a long phrase.
+    const history: Float32Array[] = [];
+    let head = 0;
+    let end = 0;
+    let consumed = 0;
     return {
-      accept: (samples) => vad.acceptWaveform(samples),
+      accept(samples) {
+        vad.acceptWaveform(samples);
+        history.push(samples);
+        end += samples.length;
+        while (head + history[0].length <= end - 60 * 16000) head += history.shift()!.length;
+      },
       ready: () => !vad.isEmpty(),
       take: () => {
-        const segment = vad.front();
+        const { start, samples } = vad.front();
         vad.pop();
-        return segment.samples;
+        const from = Math.max(head, consumed, start - 8000);
+        consumed = start + samples.length;
+        if (from >= start) return samples;
+        const padded = new Float32Array(consumed - from);
+        let at = head;
+        for (const chunk of history) {
+          if (at >= start) break;
+          if (at + chunk.length > from)
+            padded.set(chunk.subarray(Math.max(0, from - at), start - at), Math.max(0, at - from));
+          at += chunk.length;
+        }
+        padded.set(samples, start - from);
+        return padded;
       },
       flush: () => vad.flush(),
     };

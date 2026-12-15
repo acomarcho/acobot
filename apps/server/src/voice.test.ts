@@ -4,8 +4,28 @@ import { VOICE_MAX_MS } from '@acobot/shared';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from 'vite-plus/test';
-import { MODELS, openVoice, VAD, type Engine, type Model } from './voice.ts';
+import sherpa from 'sherpa-onnx-node';
+import { expect, test, vi } from 'vite-plus/test';
+import { MODELS, openVoice, sherpaEngine, VAD, type Engine, type Model } from './voice.ts';
+
+test('a late speech boundary keeps the first word without repeating the previous phrase', () => {
+  const detector = sherpaEngine.detector(MODELS[0], '');
+  const audio = Float32Array.from({ length: 28000 }, (_, i) => i / 28000);
+  // Simulate the detector marking speech in the middle of a phone upload.
+  const front = vi
+    .spyOn(sherpa.Vad.prototype, 'front')
+    .mockReturnValueOnce({ start: 9500, samples: audio.slice(9500, 16000) })
+    .mockReturnValueOnce({ start: 22000, samples: audio.slice(22000) });
+  const pop = vi.spyOn(sherpa.Vad.prototype, 'pop').mockImplementation(() => {});
+  try {
+    for (let at = 0; at < audio.length; at += 4000) detector.accept(audio.slice(at, at + 4000));
+    expect(detector.take()).toEqual(audio.slice(1500, 16000));
+    expect(detector.take()).toEqual(audio.slice(16000));
+  } finally {
+    front.mockRestore();
+    pop.mockRestore();
+  }
+});
 
 const WORK = join(tmpdir(), 'acobot-voice-');
 const clean: (() => void)[] = [];
