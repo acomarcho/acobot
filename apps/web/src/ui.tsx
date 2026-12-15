@@ -1603,6 +1603,7 @@ export function Composer({
       )}
       {dictating ? (
         <Recording
+          finishing={voice.state === 'finishing'}
           seconds={voice.seconds}
           text={voice.text}
           peak={voice.peak}
@@ -1742,12 +1743,14 @@ export function Composer({
 // The box while it records: cancel, the words so far over the waves, how long it has been, and stop. It takes the
 // text and the pills away, so the whole box is the take.
 export function Recording({
+  finishing,
   seconds,
   text,
   peak,
   onCancel,
   onStop,
 }: {
+  finishing?: boolean;
   seconds: number;
   text: string;
   peak: { current: number };
@@ -1789,11 +1792,12 @@ export function Recording({
       <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">{time}</span>
       <button
         type="button"
-        aria-label="Stop dictation"
+        aria-label={finishing ? 'Finishing dictation' : 'Stop dictation'}
+        disabled={finishing}
         onClick={onStop}
         className="grid size-8 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"
       >
-        <Square className="size-3 fill-current" />
+        {finishing ? <Loader2 className="size-4 animate-spin" /> : <Square className="size-3 fill-current" />}
       </button>
     </div>
   );

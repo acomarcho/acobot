@@ -74,3 +74,11 @@ test('the box while it records shows cancel, the words so far, how long, and sto
   expect(html).toContain('one two');
   expect(html).toContain('1:05');
 });
+
+test('stop gives feedback and prevents a second tap while dictation finishes', () => {
+  const html = renderToStaticMarkup(
+    <Recording finishing seconds={2} text="" peak={{ current: 0 }} onCancel={() => {}} onStop={() => {}} />,
+  );
+  expect(html).toMatch(/<button[^>]*aria-label="Finishing dictation"[^>]*disabled/);
+  expect(html).toContain('animate-spin');
+});
