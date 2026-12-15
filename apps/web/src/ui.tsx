@@ -681,12 +681,14 @@ function FormCard({ chatId, form }: { chatId: string; form: Extract<Item, { kind
   );
 }
 
+const bubbleWidth = 'max-w-[85%] sm:max-w-xl';
+
 export function FileChips({ files, mine }: { files: FileRef[]; mine?: boolean }) {
   return (
-    <div className={`flex flex-wrap gap-1.5 ${mine ? 'justify-end' : ''}`}>
+    <div className={`flex w-full flex-wrap gap-1.5 ${bubbleWidth} ${mine ? 'justify-end' : ''}`}>
       {files.map((f) =>
         isImage(f.name) ? (
-          <Picture key={f.id} src={fileUrl(f.id)} alt={f.name} className="h-28 max-w-56 rounded-xl object-cover" />
+          <Picture key={f.id} src={fileUrl(f.id)} alt={f.name} className="w-full rounded-xl" />
         ) : (
           <a
             key={f.id}
@@ -702,7 +704,7 @@ export function FileChips({ files, mine }: { files: FileRef[]; mine?: boolean })
   );
 }
 
-const bubble = 'max-w-[85%] rounded-2xl px-3.5 py-2 sm:max-w-xl';
+const bubble = 'rounded-2xl px-3.5 py-2';
 
 // When a bubble was sent. Hovering shows the full date.
 const Stamp = ({ at }: { at: number }) => (
@@ -737,7 +739,7 @@ function Copyable({ text, at, mine, children }: { text: string; at: number; mine
     // A scroll ends the hold too: the browser cancels the pointer when it takes over the finger.
     <div
       ref={self}
-      className={`group/copy flex flex-col gap-1 pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] ${mine ? 'items-end' : 'items-start'}`}
+      className={`group/copy flex flex-col gap-1 pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] ${bubbleWidth} ${mine ? 'items-end' : 'items-start'}`}
       onPointerDown={(e) => {
         if (e.pointerType === 'mouse') return;
         release();
@@ -959,9 +961,11 @@ const Bubble = memo(function Bubble({
       {item.text ? (
         <Copyable text={item.text} at={item.at} mine={mine}>
           {mine ? (
-            <div className={`${bubble} bg-mine whitespace-pre-wrap break-words text-mine-foreground`}>{item.text}</div>
+            <div className={`${bubble} max-w-full bg-mine whitespace-pre-wrap break-words text-mine-foreground`}>
+              {item.text}
+            </div>
           ) : (
-            <div className={`${bubble} w-fit bg-bubble`}>
+            <div className={`${bubble} max-w-full bg-bubble has-[iframe]:w-full has-[img]:w-full`}>
               <Markdown text={item.text} />
             </div>
           )}
@@ -990,7 +994,7 @@ function Blocks({ chatId, blocks, target }: { chatId: string; blocks: Block[]; t
         if (b.kind === 'form') return <FormCard key={b.id} chatId={chatId} form={b} />;
         if (b.kind === 'error')
           return (
-            <div key={b.id} className={`${bubble} w-fit border border-bad/40 text-bad`}>
+            <div key={b.id} className={`${bubble} ${bubbleWidth} w-fit border border-bad/40 text-bad`}>
               {b.text}
             </div>
           );

@@ -83,8 +83,8 @@ export function ShownFile({ src, alt, ...rest }: ComponentProps<'img'>) {
     );
   }
   return (
-    <span className="my-1 inline-block max-w-full">
-      <Picture src={src} alt={alt} className="max-h-96 max-w-full bg-card object-contain" />
+    <span className="my-1 block">
+      <Picture src={src} alt={alt} className="w-full bg-card" />
     </span>
   );
 }
