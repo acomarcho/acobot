@@ -1,7 +1,7 @@
 import type { Chat, ClientEvent, Item, ServerEvent } from '@acobot/shared';
 import { expect, test, vi } from 'vite-plus/test';
 import { createFeed, mergeItems } from './feed';
-import { catalog } from './store';
+import { catalog, chatSections } from './store';
 import { results } from './search';
 
 const chat = (id: string, botId = 'bot'): Chat => ({
@@ -16,6 +16,7 @@ const chat = (id: string, botId = 'bot'): Chat => ({
   contextUsed: null,
   statusAt: 0,
   unread: false,
+  pinnedAt: null,
   updatedAt: 1,
   createdAt: 1,
   automationId: null,
@@ -146,4 +147,12 @@ test('the picker finds titles and messages and drops stale results when switchin
   const hits = chats.map((c) => ({ chatId: c.id, id: 'm', at: 1, by: 'bot' as const, snippet: 'Build now' }));
   expect(results(chats, 'bot', 'buil', hits)).toEqual([{ chat: chats[0] }, { chat: chats[0], hit: hits[0] }]);
   expect(results(chats.slice(1), '', 'NOW', hits)).toEqual([{ chat: chats[1], hit: hits[1] }]);
+});
+
+test('pins are newest pin first and unpinning restores activity order without duplicates', () => {
+  const a = { ...chat('a'), pinnedAt: 10 };
+  const b = chat('b');
+  const c = { ...chat('c'), pinnedAt: 20 };
+  expect(chatSections([a, b, c])).toEqual({ pinned: [c, a], recent: [b] });
+  expect(chatSections([chat('a'), b, c])).toEqual({ pinned: [c], recent: [chat('a'), b] });
 });

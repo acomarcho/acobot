@@ -18,6 +18,12 @@ import {
 import { createFeed } from './feed';
 import { useSyncExternalStore, createContext, useContext, useEffect, useReducer, useState } from 'react';
 
+// The chat list is already in activity order. Only the pinned section uses pin time.
+export function chatSections(chats: Chat[]) {
+  const pinned = chats.filter((chat) => chat.pinnedAt !== null).sort((a, b) => b.pinnedAt! - a.pinnedAt!);
+  return { pinned, recent: pinned.length ? chats.filter((chat) => chat.pinnedAt === null) : chats };
+}
+
 type State = {
   // False until the server has sent the chats.
   ready: boolean;

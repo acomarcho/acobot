@@ -167,6 +167,13 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     return c.json({ ok: true });
   });
 
+  app.post('/api/chats/:id/pin', async (c) => {
+    const pinned = (await c.req.json().catch(() => null))?.pinned;
+    if (typeof pinned !== 'boolean') return c.json({ error: 'Expected a boolean pin state.' }, 400);
+    const chat = runner.pin(c.req.param('id'), pinned);
+    return chat ? c.json(chat) : c.json({ error: 'Chat not found.' }, 404);
+  });
+
   app.post('/api/chats/:id/access', async (c) => {
     const { access } = await c.req.json().catch(() => ({}));
     if (!isAccess(access)) return c.json({ error: 'Not an access mode.' }, 400);

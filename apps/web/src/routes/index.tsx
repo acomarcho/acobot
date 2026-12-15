@@ -3,11 +3,11 @@ import { ArrowLeft, PanelRight, Plus, Search, Settings } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChatSearch } from '../search';
 import { Timeline } from '../timeline';
-import { useApp } from '../store';
+import { chatSections, useApp } from '../store';
 import type { Chat } from '@acobot/shared';
 import { Automations } from '../automations';
 import { draftRows, dropDraft, useDrafts } from '../drafts';
-import { Blob, Composer, DeleteDialog, Details, DraftRow, Row, ThemeButton } from '../ui';
+import { Blob, Composer, DeleteDialog, Details, DraftRow, PinButton, Row, ThemeButton } from '../ui';
 
 // `?c=` is the chat on screen, or `new` for a chat not started yet. `?d=` says which of those (`new` when the
 // address has none). `?t=automations` shows the Automations tab in the sidebar instead of the chats.
@@ -97,6 +97,11 @@ function Home() {
     document.title = waiting ? `(${waiting}) acobot` : 'acobot';
   }, [waiting]);
 
+  const { pinned, recent } = chatSections(chats);
+  const row = (x: Chat) => (
+    <Row key={x.id} chat={x} active={x.id === open} onClick={go} preview={feed.preview} onDelete={setDeleting} />
+  );
+
   return (
     <div className="flex h-full">
       <aside
@@ -151,6 +156,15 @@ function Home() {
               </button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 scroll-thin">
+              {pinned.length > 0 && (
+                <>
+                  <h2 className="px-2.5 py-1.5 text-xs font-medium text-muted-foreground">Pinned</h2>
+                  {pinned.map(row)}
+                  {(drafts.length > 0 || recent.length > 0) && (
+                    <h2 className="px-2.5 pt-4 pb-1.5 text-xs font-medium text-muted-foreground">Recent</h2>
+                  )}
+                </>
+              )}
               {drafts.map(([id, draft]) => (
                 <DraftRow
                   key={id}
@@ -164,16 +178,7 @@ function Home() {
                   }}
                 />
               ))}
-              {chats.map((x) => (
-                <Row
-                  key={x.id}
-                  chat={x}
-                  active={x.id === open}
-                  onClick={go}
-                  preview={feed.preview}
-                  onDelete={setDeleting}
-                />
-              ))}
+              {recent.map(row)}
               {!chats.length && !drafts.length && (
                 <button
                   onClick={() => openNew()}
@@ -209,6 +214,7 @@ function Home() {
             </button>
             <Blob seed={chat?.id} size={24} />
             <span className="min-w-0 flex-1 truncate font-medium">{chat?.title ?? 'acobot'}</span>
+            {chat && <PinButton chat={chat} />}
             {target && chat && (
               <button className="text-xs font-medium text-accent" onClick={latest}>
                 Jump to latest

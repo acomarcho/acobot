@@ -25,7 +25,7 @@ import type { ClientMcpConnection } from '@opencode/client/mcp';
 import { sessionOf, type Opencode } from './opencode.ts';
 import { chats, events } from './schema.ts';
 import { firstMessages, pendingItems } from './pages.ts';
-import { historyTools } from './history.ts';
+import { chatTools, chatInstructions } from './history.ts';
 import { createTranslator, nextAt, type Out } from './translate.ts';
 
 // The part of a running OpenCode server the runner needs. Tests pass a stand-in.
@@ -113,7 +113,6 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
   let oc: Oc | null = null;
   // acobot's own tools, given to `oc`.
   let offered: ClientMcpConnection | undefined;
-  const instructed = new Set<string>();
   const translators = new Map<string, ReturnType<typeof createTranslator>>();
 
   const row = (chatId: string) => db.select().from(chats).where(eq(chats.id, chatId)).get();
@@ -351,29 +350,33 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     return ids.map((id) => files.find(id)).filter((f) => f !== null);
   }
 
-  async function send(chatId: string, message: NewMessage) {
+  // Add collaboration and viewer instructions on first use, including for chats created before these tools existed.
+  // Keep each session's original bot prompt and memory intact.
+  const instructed = new Set<string>();
+  async function send(chatId: string, message: NewMessage, from?: string) {
     const chat = row(chatId);
     if (!chat) throw new Error('Chat not found.');
+    const text = from ? `From acobot chat ${from}:\n${message.text}` : message.text;
     const attached = filesOf(message.files);
     const item: Item = {
       id: randomUUID(),
       at: nextAt(),
       kind: 'message',
       by: 'user',
-      text: message.text,
+      text,
       ...(attached.length ? { files: attached.map((f) => ({ id: f.id, name: f.name, size: f.size })) } : {}),
     };
-    apply(chatId, [
-      { type: 'item', item, save: true },
-      { type: 'status', status: 'working' },
-    ]);
+    apply(chatId, [{ type: 'item', item, save: true }]);
+    // A queued message does not answer a pending approval or form.
+    if (chat.status === 'idle') setStatus(chatId, 'working');
     try {
-      if (message.text === `/${COMPACT.name}`)
-        return void (await client().session.compact({ sessionID: chat.sessionId }));
-      // Without the list the message still goes, just without skills.
-      const known = message.text.includes('/') ? await skills().catch(() => []) : [];
-      // A separate entry also teaches existing chats, without replacing their original bot or memory.
+      if (text === `/${COMPACT.name}`) return void (await client().session.compact({ sessionID: chat.sessionId }));
       if (!instructed.has(chatId)) {
+        await client().session.instructions.entry.put({
+          sessionID: chat.sessionId,
+          key: 'acobot.chats',
+          value: chatInstructions,
+        });
         await client().session.instructions.entry.put({
           sessionID: chat.sessionId,
           key: 'acobot.viewer',
@@ -381,10 +384,12 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
         });
         instructed.add(chatId);
       }
+      // Without the list the message still goes, just without skills.
+      const known = text.includes('/') ? await skills().catch(() => []) : [];
       await client().session.prompt({
         sessionID: chat.sessionId,
-        text: message.text,
-        skills: skillsIn(message.text, new Set(known.map((s) => s.name))),
+        text,
+        skills: skillsIn(text, new Set(known.map((s) => s.name))),
         files: attached.map((f) => ({
           uri: `file://${f.path}`,
           name: f.name,
@@ -392,22 +397,24 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
         })),
       });
     } catch (err) {
-      // A chat deleted while this was waiting has nowhere to put the error. Nothing awaits `send`, so a throw here
-      // would bring the server down.
-      if (!row(chatId)) return;
-      apply(chatId, [
-        {
-          type: 'item',
-          item: {
-            id: randomUUID(),
-            at: nextAt(),
-            kind: 'error',
-            text: `Could not reach OpenCode: ${(err as Error).message}`,
+      // Show delivery errors in the destination and report them to the sending tool too.
+      const current = row(chatId);
+      if (current) {
+        apply(chatId, [
+          {
+            type: 'item',
+            item: {
+              id: randomUUID(),
+              at: nextAt(),
+              kind: 'error',
+              text: `Could not reach OpenCode: ${(err as Error).message}`,
+            },
+            save: true,
           },
-          save: true,
-        },
-        translatorOf(chatId).status(),
-      ]);
+          translatorOf(chatId).status(),
+        ]);
+      }
+      if (from) throw err;
     }
   }
 
@@ -456,12 +463,51 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     return setChat(chatId, { title }, false);
   }
 
+  // `body.model` must be one from models(), `body.reasoning` a level of it (or ''), and `body.botId` a bot.
+  // `automationId` is the automation starting it.
+  async function create(body: Required<NewChat>, automationId: string | null = null, from?: string): Promise<Chat> {
+    const bot = bots.get(body.botId)!;
+    // Read first: if the memory cannot be read, no session is left behind.
+    const brief = bots.brief(bot);
+    const session = await client().session.create({
+      location: { directory: opts.home },
+      ...(body.model && { model: refOf(body.model, body.reasoning) }),
+      permissions: rules(body.access, bot),
+    });
+    await client().session.instructions.entry.put({ sessionID: session.id, key: BOT_KEY, value: brief });
+    const now = Date.now();
+    const chat = db
+      .insert(chats)
+      .values({
+        id: randomUUID(),
+        botId: bot.id,
+        sessionId: session.id,
+        title: body.text.split('\n')[0].slice(0, 70) || filesOf(body.files)[0].name,
+        access: body.access,
+        model: body.model,
+        reasoning: body.reasoning,
+        automationId,
+        status: 'working',
+        statusAt: now,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning(chatCols)
+      .get();
+    hub.toAll({ type: 'chat', chat });
+    const delivery = send(chat.id, body, from);
+    // `send` has saved the first message by now. The first line stays the title if this fails.
+    retitle(chat.id).catch((err) => console.error('Could not write a chat title:', err.message));
+    if (from) await delivery;
+    return chat;
+  }
+
   return {
     // Starts following a (new) OpenCode server. The old one, if any, is let go.
     attach(server: Oc) {
       void offered?.close();
       oc = server;
-      offered = server.offer(historyTools(db, chatOf));
+      offered = server.offer(chatTools(db, chatOf, (body, from) => create(body, null, from), send));
       void follow(server);
       // OpenCode looks for skills only once asked, so they are ready by the time someone types a `/`.
       commands().catch(() => {});
@@ -551,44 +597,8 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
       setSetting(db, 'hiddenProviders', JSON.stringify(hidden ? [...rest, id] : rest));
     },
 
-    // `body.model` must be one from models(), `body.reasoning` a level of it (or ''), and `body.botId` a bot.
-    // `automationId` is the automation starting it.
-    async create(body: Required<NewChat>, automationId: string | null = null): Promise<Chat> {
-      const bot = bots.get(body.botId)!;
-      // Read first: if the memory cannot be read, no session is left behind.
-      const brief = bots.brief(bot);
-      const session = await client().session.create({
-        location: { directory: opts.home },
-        model: refOf(body.model, body.reasoning),
-        permissions: rules(body.access, bot),
-      });
-      await client().session.instructions.entry.put({ sessionID: session.id, key: BOT_KEY, value: brief });
-      const now = Date.now();
-      const chat = db
-        .insert(chats)
-        .values({
-          id: randomUUID(),
-          botId: bot.id,
-          sessionId: session.id,
-          title: body.text.split('\n')[0].slice(0, 70) || filesOf(body.files)[0].name,
-          access: body.access,
-          model: body.model,
-          reasoning: body.reasoning,
-          automationId,
-          status: 'working',
-          statusAt: now,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning(chatCols)
-        .get();
-      hub.toAll({ type: 'chat', chat });
-      void send(chat.id, body);
-      // `send` has saved the first message by now. The first line stays the title if this fails.
-      retitle(chat.id).catch((err) => console.error('Could not write a chat title:', err.message));
-      return chat;
-    },
-
+    create,
+    pin: (chatId: string, pinned: boolean) => setChat(chatId, { pinnedAt: pinned ? Date.now() : null }, false),
     send,
     retitle,
     // What can be picked with `/`: acobot's commands, then the skills.

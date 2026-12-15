@@ -41,6 +41,7 @@ test('a running subagent shows how many steps it took, and they stay inside its 
     statusAt: 0,
     unread: false,
     createdAt: 0,
+    pinnedAt: null,
     updatedAt: 0,
     automationId: null,
   };
