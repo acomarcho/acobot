@@ -2,7 +2,30 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test } from 'vite-plus/test';
 import { Recording } from './ui';
-import { audioPieces, meterLevel, resample, toInt16 } from './voice';
+import { audioPieces, finishCapture, meterLevel, resample, toInt16 } from './voice';
+
+test('stop waits for queued microphone samples before sending the final short piece', async () => {
+  const { port1, port2 } = new MessageChannel();
+  const sent: Int16Array[] = [];
+  const pieces = audioPieces(16000, (piece) => sent.push(piece));
+  port1.onmessage = ({ data }) => {
+    if (data) pieces.push(data);
+  };
+  port2.onmessage = () => {
+    port2.postMessage(new Float32Array(128).fill(0.5));
+    port2.postMessage(null);
+  };
+  try {
+    port2.postMessage(new Float32Array(3968));
+    await finishCapture(port1);
+    pieces.drain(true);
+    expect(sent.map((piece) => piece.length)).toEqual([4000, 96]);
+    expect(sent[1][95]).toBe(16383);
+  } finally {
+    port1.close();
+    port2.close();
+  }
+});
 
 test('phone audio captured during startup and the final short block keep their timing', () => {
   const sent: Int16Array[] = [];
