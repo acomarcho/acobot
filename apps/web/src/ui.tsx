@@ -1025,19 +1025,79 @@ function Blocks({ chatId, blocks, target }: { chatId: string; blocks: Block[]; t
 
 // ---------- Composer ----------
 
+// Only the shield shows, to keep the box small. Its name and what it means are in the tooltip and for screen readers.
 function AccessPill({ access, onChange }: { access: Access; onChange: (a: Access) => void }) {
   const full = access === 'full';
   const Icon = full ? ShieldAlert : ShieldCheck;
+  const mode = ACCESS.find((a) => a.id === access)!;
   return (
     <button
       type="button"
       onClick={() => onChange(full ? 'ask' : 'full')}
-      title={ACCESS.find((a) => a.id === access)?.hint}
-      className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-xs ${full ? 'bg-warn/15 text-warn' : 'text-muted-foreground hover:bg-muted'}`}
+      aria-label={mode.name}
+      title={`${mode.name}: ${mode.hint}`}
+      className={`grid size-8 shrink-0 place-items-center rounded-full ${full ? 'bg-warn/15 text-warn' : 'text-muted-foreground hover:bg-muted'}`}
     >
-      <Icon className="size-3.5" />
-      {ACCESS.find((a) => a.id === access)?.name}
+      <Icon className="size-4" />
     </button>
+  );
+}
+
+// The engine's own mark: Claude's orange spark, or OpenCode's square.
+export function EngineLogo({ engine, className }: { engine: Engine; className?: string }) {
+  if (engine === 'claude')
+    return (
+      <svg viewBox="0 0 24 24" className={className} aria-hidden>
+        {[0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330].map((deg, i) => (
+          <line
+            key={deg}
+            x1="12"
+            y1="12"
+            x2="12"
+            y2={i % 2 ? 3.5 : 1.5}
+            transform={`rotate(${deg} 12 12)`}
+            stroke="#D97757"
+            strokeWidth="2.6"
+            strokeLinecap="round"
+          />
+        ))}
+      </svg>
+    );
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden>
+      <rect x="3" y="2" width="18" height="20" rx="1" fill="none" stroke="currentColor" strokeWidth="2.5" />
+      <rect x="7.5" y="11" width="9" height="7" fill="currentColor" />
+    </svg>
+  );
+}
+
+// Which engine the chat runs on, as its logo. Before the chat starts it can be picked; after that it only shows it.
+function EnginePill({ value, onChange }: { value: Engine; onChange?: (engine: Engine) => void }) {
+  return (
+    <label
+      title={ENGINES[value]}
+      className="relative flex shrink-0 items-center gap-0.5 rounded-full px-2 py-1.5 text-muted-foreground has-[select]:hover:bg-muted"
+    >
+      <EngineLogo engine={value} className="size-4" />
+      <span className="sr-only">{ENGINES[value]}</span>
+      {onChange && (
+        <>
+          <ChevronDown className="size-3.5 shrink-0" />
+          <select
+            aria-label="Engine"
+            value={value}
+            onChange={(e) => onChange(e.target.value as Engine)}
+            className="absolute inset-0 cursor-pointer opacity-0"
+          >
+            {Object.entries(ENGINES).map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </>
+      )}
+    </label>
   );
 }
 
@@ -1584,7 +1644,8 @@ export function Composer({
               hidden
               onChange={(e) => (attach(e.target.files), (e.target.value = ''))}
             />
-            {/* The controls wrap on phones, where four pills do not fit on one line. The send button stays at the end. */}
+            {/* On phones the controls take two lines: attach, bot, engine and access, then the model and its level. The mic
+            and send stay at the end. */}
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
               <button
                 type="button"
@@ -1597,14 +1658,10 @@ export function Composer({
               {bots.length > 0 && (
                 <BotPill bots={bots} value={botId} onChange={chat ? undefined : (id) => edit({ botId: id })} />
               )}
-              {chat ? (
-                <span className="px-2 text-xs text-muted-foreground">{ENGINES[engine]}</span>
-              ) : (
-                <EnginePicker
-                  value={engine}
-                  onChange={(engine) => edit({ engine, model: undefined, reasoning: undefined })}
-                />
-              )}
+              <EnginePill
+                value={engine}
+                onChange={chat ? undefined : (engine) => edit({ engine, model: undefined, reasoning: undefined })}
+              />
               <AccessPill
                 access={access}
                 onChange={(a) =>
