@@ -1759,6 +1759,59 @@ test('a model downloaded from Settings is used for dictation, and can be removed
   expect((await post('/api/voice', {})).status).toBe(409);
 });
 
+test.each([false, true])(
+  'a restored shell cleared outside the event stream stops counting (late report: %s)',
+  async (late) => {
+    const fake = fakeOpencode('chat');
+    const one = await boot(fake.oc);
+    const { body: chat } = await one.post('/api/chats', { text: 'install', files: [], model: MODEL });
+    await until(() => one.server.runner.chat(chat.id)?.status === 'idle');
+    one.server.close();
+
+    const next = fakeOpencode('chat');
+    const sessionID = fake.sessionId();
+    const shell = {
+      kind: 'shell',
+      id: 'sh_install',
+      shellID: 'sh_install',
+      command: 'install',
+      sessionID,
+      status: 'running',
+      time: { started: 42 },
+    } as const;
+    const build = { ...shell, id: 'sh_build', shellID: 'sh_build', command: 'build' };
+    next.oc.client.experimental.job.list = async () => [shell, build];
+    const two = await boot(next.oc, one.db);
+    const b = await browser(two.base);
+    await b.open(chat.id);
+    const id = 'job:sh_install:42';
+    await until(() => b.items.has(id));
+    next.emit({ type: 'session.execution.started', data: { sessionID } });
+    const card = loadItems(one.db, chat.id).find((item) => item.id === id);
+    if (card?.kind !== 'tool' || !card.job) throw new Error('Expected restored shell');
+    saveItem(one.db, chat.id, {
+      ...card,
+      state: 'failed',
+      job: { ...card.job, status: 'cancelled' },
+      output: 'Cleared',
+    });
+    next.oc.client.experimental.job.list = async () => [build];
+    if (late) {
+      next.emit({
+        type: 'session.synthetic',
+        data: { sessionID, metadata: { jobID: shell.id, state: 'cancelled' }, text: 'Late report' },
+      });
+      next.emit({ type: 'experimental.job.updated', data: { info: shell } });
+    }
+    next.emit({ type: 'session.execution.succeeded', data: { sessionID } });
+    expect(two.server.runner.chat(chat.id)?.status).toBe('background');
+    expect((await two.post(`/api/chats/${chat.id}/jobs/${id}/cancel`, {})).status).toBe(404);
+    next.emit({ type: 'experimental.job.updated', data: { info: { ...build, status: 'completed' } } });
+    await until(() => b.chats.get(chat.id)?.status === 'idle');
+    expect(b.items.get(id)).toMatchObject({ output: 'Cleared', job: { status: 'cancelled' } });
+  },
+);
+
 test('background review outlives the reply and stays connected after restart', async () => {
   const fake = fakeOpencode('background');
   const one = await boot(fake.oc);
