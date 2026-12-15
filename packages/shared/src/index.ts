@@ -241,11 +241,13 @@ export type SpeechModel = {
 };
 
 // `installed`: models whose files were all downloaded, complete. `downloading`: the share downloaded so far, from 0 to
-// 1, for each download that is running. `picked`: the model dictation uses, or '' before one is picked.
+// 1, for each download that is running. `failed`: why a model's last download stopped, until it is tried again.
+// `picked`: the model dictation uses, or '' before one is picked.
 export type VoiceModels = {
   models: SpeechModel[];
   installed: string[];
   downloading: Record<string, number>;
+  failed: Record<string, string>;
   picked: string;
 };
 

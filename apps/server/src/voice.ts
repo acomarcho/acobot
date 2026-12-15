@@ -3,6 +3,7 @@
 import type { SpeechModel, VoiceModels, VoiceTake } from '@acobot/shared';
 import { VOICE_MAX_MS } from '@acobot/shared';
 import { createWriteStream, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { join } from 'node:path';
@@ -21,16 +22,18 @@ export type Engine = {
   transcribe(model: Model, folder: string, samples: Float32Array): Promise<string>;
 };
 
-type File = { name: string; bytes: number; url: string };
+// `urls` are the sites that have the file, tried in order until one gives it at its size.
+type File = { name: string; bytes: number; urls: string[] };
 // A model and the files it is made of. `bytes` is their size together, copied from Hugging Face.
 export type Model = SpeechModel & { kind: 'parakeet' | 'sense-voice' | 'whisper'; folder: string; files: File[] };
 
-const HF = 'https://huggingface.co';
-// Silero finds where speech starts and stops. It is small and does not hear words, so every model gets a copy.
-const VAD = {
-  name: 'silero_vad.onnx',
+// Hugging Face, then a mirror of it with the same paths, for when Hugging Face refuses or is down.
+const SITES = ['https://huggingface.co', 'https://hf-mirror.com'];
+// Silero finds where speech starts and stops. It is small and the same for every model, so it comes with acobot
+// instead of being downloaded: the link it was downloaded from stopped working once.
+export const VAD = {
+  path: fileURLToPath(new URL('../assets/silero_vad.onnx', import.meta.url)),
   bytes: 643854,
-  url: `${HF}/k2-fsa/sherpa-onnx/resolve/main/asr-models/silero_vad.onnx`,
 };
 
 // The models Settings offers, like Hex's list. Sizes are the int8 files' own, from Hugging Face's file list.
@@ -51,7 +54,7 @@ const CATALOG: {
     folder: 'parakeet-tdt-0.6b-v3-int8',
     languages: '25 languages, heard by the model itself',
     files: [
-      ['encoder.int8.onnx', 652282294],
+      ['encoder.int8.onnx', 653312901],
       ['decoder.int8.onnx', 11845274],
       ['joiner.int8.onnx', 6355277],
       ['tokens.txt', 93939],
@@ -84,10 +87,15 @@ const CATALOG: {
   },
 ];
 
-const MODELS: Model[] = CATALOG.map(({ files, repo, ...model }) => {
-  const all = files.map(([name, bytes]) => ({ name, bytes, url: `${HF}/${repo}/resolve/main/${name}` }));
-  return { ...model, files: [...all, VAD], bytes: all.reduce((n, f) => n + f.bytes, 0) };
-});
+export const MODELS: Model[] = CATALOG.map(({ files, repo, ...model }) => ({
+  ...model,
+  files: files.map(([name, bytes]) => ({
+    name,
+    bytes,
+    urls: SITES.map((site) => `${site}/${repo}/resolve/main/${name}`),
+  })),
+  bytes: files.reduce((n, [, bytes]) => n + bytes, 0),
+}));
 
 // The words a model's files say, by kind.
 function configOf(model: Model, folder: string) {
@@ -132,11 +140,11 @@ const recognizerFor = (model: Model, folder: string) => {
 };
 
 export const sherpaEngine: Engine = {
-  detector(model, folder) {
+  detector() {
     const vad = new sherpa.Vad(
       {
         sileroVad: {
-          model: join(folder, VAD.name),
+          model: VAD.path,
           threshold: 0.5,
           minSilenceDuration: 0.4,
           minSpeechDuration: 0.25,
@@ -204,19 +212,21 @@ export function openVoice({
   const takes = new Map<string, Take>();
   const running = new Map<string, Promise<void>>();
   const progress = new Map<string, number>();
+  // Why the last download of a model stopped, until it is tried again.
+  const failed = new Map<string, string>();
 
   const folderOf = (model: Model) => join(dir, model.folder);
   const fileOf = (model: Model, name: string) => join(folderOf(model), name);
 
-  // A model counts once every one of its files is there with the size Hugging Face gives.
-  const installed = (model: Model) =>
-    model.files.every((f) => {
-      try {
-        return statSync(fileOf(model, f.name)).size === f.bytes;
-      } catch {
-        return false;
-      }
-    });
+  // A file counts once it is there with the size Hugging Face gives, and a model once all its files do.
+  const complete = (model: Model, file: File) => {
+    try {
+      return statSync(fileOf(model, file.name)).size === file.bytes;
+    } catch {
+      return false;
+    }
+  };
+  const installed = (model: Model) => model.files.every((f) => complete(model, f));
 
   const listing = (): VoiceModels => {
     const ready = catalog.filter(installed).map((m) => m.id);
@@ -225,39 +235,68 @@ export function openVoice({
       models: catalog.map(({ id, name, bytes, languages }) => ({ id, name, bytes, languages })),
       installed: ready,
       downloading: Object.fromEntries(progress),
+      failed: Object.fromEntries(failed),
       picked: ready.includes(chosen) ? chosen : (ready[0] ?? ''),
     };
   };
 
   // Writes each file next to its place and renames it when complete, so a model never looks installed half way.
+  // A file that one site refuses, or sends at another size, is asked of the next site.
   const start = (model: Model) => {
     if (running.has(model.id) || installed(model)) return;
     progress.set(model.id, 0);
+    failed.delete(model.id);
     const total = model.bytes;
     const work = (async () => {
       mkdirSync(folderOf(model), { recursive: true });
       let done = 0;
       for (const file of model.files) {
+        // A file left complete by an earlier try is kept.
+        if (complete(model, file)) {
+          done += file.bytes;
+          progress.set(model.id, Math.min(done / total, 0.99));
+          continue;
+        }
         const part = `${fileOf(model, file.name)}.part`;
-        const res = await download(file.url);
-        if (!res.ok || !res.body) throw new Error(`Could not download ${file.name} (${res.status}).`);
-        // A full disk or a file that cannot be written rejects the download; it must not end the server.
-        const counting = new Transform({
-          transform(chunk: Uint8Array, _encoding, next) {
-            done += chunk.byteLength;
-            progress.set(model.id, Math.min(done / total, 0.99));
-            next(null, chunk);
-          },
-        });
-        await pipeline(Readable.fromWeb(res.body as never), counting, createWriteStream(part));
-        renameSync(part, fileOf(model, file.name));
+        const tries: string[] = [];
+        for (const url of file.urls) {
+          let got = 0;
+          try {
+            const res = await download(url);
+            if (!res.ok || !res.body) {
+              await res.body?.cancel();
+              throw new Error(`status ${res.status}`);
+            }
+            // A full disk or a file that cannot be written rejects the download; it must not end the server.
+            const counting = new Transform({
+              transform(chunk: Uint8Array, _encoding, next) {
+                got += chunk.byteLength;
+                progress.set(model.id, Math.min((done + got) / total, 0.99));
+                next(null, chunk);
+              },
+            });
+            await pipeline(Readable.fromWeb(res.body as never), counting, createWriteStream(part));
+            if (got !== file.bytes) throw new Error(`${got} bytes, not ${file.bytes}`);
+            renameSync(part, fileOf(model, file.name));
+            break;
+          } catch (err) {
+            rmSync(part, { force: true });
+            tries.push(`${new URL(url).host}: ${(err as Error).message}`);
+          }
+        }
+        if (!complete(model, file)) throw new Error(`Could not download ${file.name} (${tries.join('; ')}).`);
+        done += file.bytes;
       }
       // The files are all there, so the model counts as installed from the next listing on.
       progress.delete(model.id);
     })().finally(() => running.delete(model.id));
     running.set(model.id, work);
-    // A failure is read from the listing: the model is not installed and no longer downloading.
-    work.catch(() => progress.delete(model.id));
+    // A failure shows in the listing and the server's log: the model is not installed and no longer downloading.
+    work.catch((err: Error) => {
+      progress.delete(model.id);
+      failed.set(model.id, err.message);
+      console.error(`Speech model ${model.id} was not downloaded: ${err.message}`);
+    });
   };
 
   const remove = (id: string) => {
