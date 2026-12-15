@@ -325,6 +325,9 @@ function Dictation() {
               <span className="min-w-0 flex-1">
                 <span className="font-medium">{m.name}</span>
                 <span className="block truncate text-xs text-muted-foreground">{m.languages}</span>
+                {models.failed[m.id] && (
+                  <span className="mt-1 block text-xs break-words text-bad">{models.failed[m.id]}</span>
+                )}
                 {share !== undefined && share < 1 && (
                   <span
                     role="progressbar"
@@ -359,7 +362,8 @@ function Dictation() {
                   Download
                 </button>
               )}
-              {there && (
+              {/* A failed download keeps the files it finished, so they can be removed too. */}
+              {(there || models.failed[m.id]) && (
                 <button
                   type="button"
                   onClick={() =>

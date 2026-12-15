@@ -246,7 +246,7 @@ function voiceWith(dir: string) {
     languages: 'none',
     kind: 'parakeet',
     folder: 'tiny',
-    files: [{ name: 'a.onnx', bytes: 4, url: 'https://example.com/a' }],
+    files: [{ name: 'a.onnx', bytes: 4, urls: ['https://example.com/a'] }],
   };
   const engine: Engine = {
     detector: () => {
@@ -1719,7 +1719,7 @@ test('dictation offers its models with their sizes, and a take waits for one to 
   const res = await fetch(`${base}/api/voice/models`);
   const models = (await res.json()) as VoiceModels;
   expect(models.models.map((m) => m.id)).toEqual(['parakeet-v3', 'sense-voice', 'whisper-base-en']);
-  expect(models).toMatchObject({ installed: [], downloading: {}, picked: '' });
+  expect(models).toMatchObject({ installed: [], downloading: {}, failed: {}, picked: '' });
   // The size is there before anything is downloaded, so a big one is a choice and not a surprise.
   expect(models.models[0].bytes).toBeGreaterThan(600 * 1024 * 1024);
 

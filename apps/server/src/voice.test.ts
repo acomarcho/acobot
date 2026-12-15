@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
-import { openVoice, type Engine, type Model } from './voice.ts';
+import { MODELS, openVoice, VAD, type Engine, type Model } from './voice.ts';
 
 const WORK = join(tmpdir(), 'acobot-voice-');
 const clean: (() => void)[] = [];
@@ -15,7 +15,7 @@ const folder = () => {
   return dir;
 };
 
-// Two files, 4 bytes each, so a download in a test is instant.
+// Two files, 4 bytes each, so a download in a test is instant. Each file is on two sites, like the real ones.
 const model = (id: string): Model => ({
   id,
   name: id,
@@ -23,10 +23,11 @@ const model = (id: string): Model => ({
   languages: 'one',
   kind: 'parakeet',
   folder: id,
-  files: [
-    { name: 'a.onnx', bytes: 4, url: `https://example.com/${id}/a` },
-    { name: 'b.onnx', bytes: 4, url: `https://example.com/${id}/b` },
-  ],
+  files: ['a', 'b'].map((name) => ({
+    name: `${name}.onnx`,
+    bytes: 4,
+    urls: [`https://first.example/${id}/${name}`, `https://second.example/${id}/${name}`],
+  })),
 });
 
 // Every piece of audio is one sentence, so its words are its length.
@@ -61,7 +62,7 @@ function open(fetched: (url: string) => Promise<Response>) {
 
 test('a model only counts as downloaded when every file is there at its size', async () => {
   const { voice, dir } = open(async () => bytes(4));
-  expect(voice.models()).toMatchObject({ installed: [], downloading: {}, picked: '' });
+  expect(voice.models()).toMatchObject({ installed: [], downloading: {}, failed: {}, picked: '' });
 
   voice.download('small');
   // The listing answers at once; the files arrive in the background.
@@ -95,6 +96,76 @@ test('a download that fails part way is not left looking installed', async () =>
   voice.download('small');
   await new Promise((r) => setTimeout(r, 80));
   expect(voice.models()).toMatchObject({ installed: [], downloading: {} });
+});
+
+test('a file the first site refuses or sends wrong comes from the next site', async () => {
+  const asked: string[] = [];
+  const { voice, dir } = open(async (url) => {
+    asked.push(url);
+    // The first site refuses one file, like Hugging Face did with the voice detector, and cuts the other one short.
+    if (url === 'https://first.example/small/a') return new Response('Unauthorized', { status: 401 });
+    if (url === 'https://first.example/small/b') return bytes(3);
+    return bytes(4);
+  });
+  voice.download('small');
+  await new Promise((r) => setTimeout(r, 80));
+  expect(voice.models()).toMatchObject({ installed: ['small'], downloading: {}, failed: {} });
+  expect(asked).toEqual([
+    'https://first.example/small/a',
+    'https://second.example/small/a',
+    'https://first.example/small/b',
+    'https://second.example/small/b',
+  ]);
+  expect(readdirSync(join(dir, 'small')).sort()).toEqual(['a.onnx', 'b.onnx']);
+});
+
+test('a download no site can give says why, in the listing and the log, until it is tried again', async () => {
+  const logged: unknown[][] = [];
+  const log = console.error;
+  console.error = (...args: unknown[]) => void logged.push(args);
+  try {
+    let down = true;
+    const { voice } = open(async (url) => {
+      if (!down) return bytes(4);
+      if (url.startsWith('https://first.example')) return new Response('Unauthorized', { status: 401 });
+      throw new TypeError('fetch failed');
+    });
+    voice.download('small');
+    await new Promise((r) => setTimeout(r, 80));
+    const why = voice.models().failed.small;
+    expect(why).toContain('a.onnx');
+    expect(why).toContain('401');
+    expect(why).toContain('fetch failed');
+    expect(voice.models()).toMatchObject({ installed: [], downloading: {} });
+    expect(logged.flat().join(' ')).toContain(why);
+
+    // Trying again clears the reason, and a download that works leaves none behind.
+    down = false;
+    expect(voice.download('small').failed).toEqual({});
+    await new Promise((r) => setTimeout(r, 80));
+    expect(voice.models()).toMatchObject({ installed: ['small'], failed: {} });
+  } finally {
+    console.error = log;
+  }
+});
+
+test('a file already there at its size is not downloaded again', async () => {
+  const asked: string[] = [];
+  const { voice, dir } = open(async (url) => (asked.push(url), bytes(4)));
+  mkdirSync(join(dir, 'small'), { recursive: true });
+  writeFileSync(join(dir, 'small', 'a.onnx'), new Uint8Array(4));
+  voice.download('small');
+  await new Promise((r) => setTimeout(r, 50));
+  expect(voice.models().installed).toEqual(['small']);
+  expect(asked).toEqual(['https://first.example/small/b']);
+});
+
+test('the voice detector comes with acobot, and every model file has a second site', () => {
+  expect(statSync(VAD.path).size).toBe(VAD.bytes);
+  for (const m of MODELS) {
+    expect(m.files.map((f) => f.name)).not.toContain('silero_vad.onnx');
+    for (const f of m.files) expect(f.urls.length).toBeGreaterThan(1);
+  }
 });
 
 test('only a downloaded model is picked, and the pick is kept', async () => {
