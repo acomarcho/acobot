@@ -15,7 +15,7 @@ import type { ClientMcpTool } from '@opencode/client/mcp';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { createClaudeTranslator, contextUsed } from './claude-events.ts';
+import { createClaudeTranslator, contextUsed, wasAborted } from './claude-events.ts';
 import { nextAt, type Out } from './translate.ts';
 import type { chats } from './schema.ts';
 
@@ -132,6 +132,12 @@ type Session = {
   running?: Query;
   translator: ReturnType<typeof createClaudeTranslator>;
   busy: boolean;
+  // Main agent tool calls that have not returned yet, whether Claude is still writing a reply, whether a call of
+  // that reply came back, and whether a /command is waiting for the turn to be cut short or the cut was asked for.
+  calls: Set<string>;
+  writing: boolean;
+  answered: boolean;
+  cut?: 'waiting' | 'sent';
   tasks: string[];
   wakeups: SessionCronSummary[];
   asks: Map<string, { form: boolean; canAlways: boolean; resolve: (answer: Reply) => void }>;
@@ -173,6 +179,16 @@ export function createClaude(
     const s = detach(id);
     s?.input.close();
     s?.running?.close();
+  }
+  // Save what Claude had written so far in a turn that was cut short.
+  function keepLive(id: string, s: Session) {
+    host.emit(
+      id,
+      s.translator
+        .live()
+        .filter((item) => item.text)
+        .map((item) => ({ type: 'item', item, save: true })),
+    );
   }
   function sync(id: string, s: Session) {
     if (sessions.get(id) !== s) return;
@@ -312,7 +328,35 @@ export function createClaude(
           if (msg.subtype === 'task_notification' && !msg.ambient && !msg.skip_transcript) s.busy = true;
         }
         if ((msg.type === 'assistant' || msg.type === 'stream_event') && !msg.parent_tool_use_id) s.busy = true;
+        if (msg.type === 'stream_event' && !msg.parent_tool_use_id) {
+          if (msg.event.type === 'message_start') [s.writing, s.answered] = [true, false];
+          if (msg.event.type === 'message_stop') s.writing = false;
+        }
+        if (msg.type === 'assistant' && !msg.parent_tool_use_id)
+          for (const block of msg.message.content) if (block.type === 'tool_use') s.calls.add(block.id);
+        if (msg.type === 'user' && !msg.parent_tool_use_id && Array.isArray(msg.message.content))
+          for (const block of msg.message.content)
+            if (block.type === 'tool_result') {
+              s.calls.delete(block.tool_use_id);
+              s.answered = true;
+            }
+        // Claude Code runs a queued /command only after the whole turn, so end the turn once Claude has finished
+        // writing a reply and all its calls are back. A reply without calls ends the turn by itself.
+        if (s.cut === 'waiting' && s.answered && !s.calls.size && !s.writing) {
+          s.cut = 'sent';
+          void running.interrupt().catch(() => {});
+        }
         if (msg.type === 'result') {
+          s.calls.clear();
+          [s.writing, s.answered] = [false, false];
+          // The turn Acobot cut short: the /command starts next, so stay busy and say nothing.
+          if (s.cut === 'sent' && wasAborted(msg)) {
+            s.cut = undefined;
+            keepLive(id, s);
+            s.translator.translate(msg);
+            continue;
+          }
+          s.cut = undefined;
           s.busy = false;
           if (msg.is_error) s.wakeups = s.wakeups.filter((w) => w.recurring);
         }
@@ -344,11 +388,15 @@ export function createClaude(
       const words = attached.length ? [text, 'Attached files:', ...attached.map((f) => f.path)].join('\n') : text;
       const content = pictures.length ? [...pictures, { type: 'text' as const, text: words }] : words;
       let s = sessions.get(chat.id);
+      if (s?.busy && text.startsWith('/')) s.cut ??= 'waiting';
       if (!s) {
         s = {
           input: queue(),
           translator: createClaudeTranslator(),
           busy: true,
+          calls: new Set(),
+          writing: false,
+          answered: false,
           tasks: [],
           wakeups: [],
           asks: new Map(),
@@ -382,13 +430,7 @@ export function createClaude(
     async stop(id: string) {
       const s = detach(id);
       if (!s) return;
-      host.emit(
-        id,
-        s.translator
-          .live()
-          .filter((item) => item.text)
-          .map((item) => ({ type: 'item', item, save: true })),
-      );
+      keepLive(id, s);
       host.interrupted(id, 'Stopped.', true);
       if (s.busy && s.running)
         await Promise.race([
