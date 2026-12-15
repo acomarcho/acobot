@@ -279,7 +279,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
         : [];
       if (!row(chat.id)) continue;
       const translator = translatorOf(chat.id);
-      apply(chat.id, translator.restore(chat.sessionId in active, running ?? []));
+      apply(chat.id, translator.restore(chat.sessionId in active, running ?? [], missed));
       // Read missed reports independently so an unavailable history endpoint cannot hold up live events.
       for (const sessionID of new Set(missed.map((t) => t.job.sessionID))) {
         const cards = missed.filter((t) => t.job.sessionID === sessionID);

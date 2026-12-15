@@ -242,3 +242,31 @@ test('a follow-up to the same subagent puts the new report on the new call', () 
     send('experimental.job.updated', { info: { ...info, status: 'completed' } });
   }
 });
+
+test('a missing job stops immediately and a live report wins over delayed history', () => {
+  const t = createTranslator(play('background').items);
+  const missed = t.jobs();
+  expect(missed).toHaveLength(1);
+  const restored = t.restore(false, [], missed);
+  expect(restored.at(-1)).toMatchObject({ status: 'idle' });
+  expect(t.jobs()).toHaveLength(0);
+  expect(restored[0]).toMatchObject({ item: { job: { status: 'unknown' } } });
+  const metadata = { childID: 'ses_child', state: 'completed' };
+  const live = t.translate({ type: 'session.synthetic', data: { metadata, text: 'Live result' } });
+  expect(live[0]).toMatchObject({ item: { state: 'done', output: 'Live result' } });
+  expect(
+    t.recover(
+      missed,
+      [
+        {
+          type: 'synthetic',
+          id: 'msg_old',
+          time: { created: 1792990825000 },
+          text: 'Other result',
+          metadata,
+        },
+      ],
+      [],
+    ),
+  ).toEqual([{ type: 'status', status: 'idle' }]);
+});

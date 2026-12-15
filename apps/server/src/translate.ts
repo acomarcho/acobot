@@ -102,6 +102,14 @@ export function createTranslator(known: Item[] = []) {
     };
   };
 
+  // The running list tells us a task ended even when its report is unavailable.
+  function retire(card: JobCard): Out[] {
+    return [
+      ...tool(card.id, { state: 'failed', job: { ...card.job, status: 'unknown' } }),
+      ...closeSteps(card.id, card.job.childID),
+    ];
+  }
+
   function updateJob(info: JobInfo): Out[] {
     const childID = info.kind === 'subagent' ? info.childSessionID : undefined;
     const shellID = info.kind === 'shell' ? info.shellID : undefined;
@@ -113,10 +121,7 @@ export function createTranslator(known: Item[] = []) {
     const retired: Out[] = [];
     if (previous && !current) {
       if (previous.job.started > info.time.started) return [];
-      retired.push(
-        ...tool(previous.id, { state: 'failed', job: { ...previous.job, status: 'unknown' } }),
-        ...closeSteps(previous.id, previous.job.childID),
-      );
+      retired.push(...retire(previous));
     }
     const ref = childID ?? shellID ?? info.id;
     const id = current?.id ?? calls.get(ref) ?? 'job:' + info.id + ':' + info.time.started;
@@ -164,7 +169,7 @@ export function createTranslator(known: Item[] = []) {
       // A live update may have finished the task while the report was loading.
       const next = running.find((info) => info.id === t.job.id && info.time.started > t.job.started);
       const card = tools.get(t.id);
-      if (next ? card?.job?.status !== 'unknown' : card !== t) continue;
+      if (card?.job?.status !== 'unknown' || card.job.id !== t.job.id || card.job.started !== t.job.started) continue;
       // OpenCode removes finished jobs. Their reports remain in the session's messages.
       const result = results.find(
         (r) =>
@@ -172,22 +177,22 @@ export function createTranslator(known: Item[] = []) {
           (!next || r.time.created < next.time.started) &&
           (r.metadata?.jobID === t.job.id || (t.job.childID && r.metadata?.childID === t.job.childID)),
       );
-      const resultStatus = outcome(result?.metadata?.state);
+      if (!result) continue;
+      const resultStatus = outcome(result.metadata?.state);
       outs.push(
         ...tool(t.id, {
           state: resultStatus === 'completed' ? 'done' : 'failed',
           job: { ...t.job, status: resultStatus },
-          output: result ? resultText(result.text) : t.output,
+          output: resultText(result.text),
         }),
-        ...(next ? [] : closeSteps(t.id, t.job.childID)),
       );
     }
     return [...outs, status()];
   }
 
-  function restore(active: boolean, running: JobInfo[]): Out[] {
+  function restore(active: boolean, running: JobInfo[], missed: JobCard[]): Out[] {
     foreground = active;
-    const outs: Out[] = [];
+    const outs = missed.flatMap(retire);
     for (const info of running)
       if (!jobs().some((t) => t.job.id === info.id && t.job.started === info.time.started))
         outs.push(...updateJob(info));
