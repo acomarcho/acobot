@@ -45,11 +45,16 @@ export function pendingItems(db: Db, chatId: string) {
     .map((row) => JSON.parse(row.item) as Item);
 }
 
-export function firstMessages(db: Db, chatId: string, limit: number) {
-  return db
-    .all<{ brief: string }>(sql`select brief from chat_items where chat_id=${chatId} and kind='message'
+// Limit each kind separately so a burst of tools can't crowd messages out of the title prompt.
+export function titleItems(db: Db, chatId: string, limit: number) {
+  const first = (kind: 'message' | 'tool') =>
+    db
+      .all<{ brief: string }>(sql`select brief from chat_items where chat_id=${chatId} and kind=${kind}
     and parent is null order by at limit ${limit}`)
-    .map((row) => JSON.parse(row.brief) as Extract<Item, { kind: 'message' }>);
+      .map((row) => JSON.parse(row.brief) as Extract<Item, { kind: 'message' | 'tool' }>);
+  const messages = first('message');
+  const end = messages[limit - 1]?.at ?? Infinity;
+  return [...messages, ...first('tool').filter((tool) => tool.at < end)].sort((a, b) => a.at - b.at);
 }
 
 // Timestamps come from nextAt, which assigns a unique increasing time even within one millisecond.

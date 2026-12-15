@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { expect, onTestFinished, test } from 'vite-plus/test';
 import { openDb, saveItem, loadItems } from './db.ts';
 import { chats, events } from './schema.ts';
-import { activity, firstMessages, opening, page, pendingItems, searchMessages, toolDetails } from './pages.ts';
+import { activity, opening, page, pendingItems, searchMessages, titleItems, toolDetails } from './pages.ts';
 
 function fixture() {
   const db = openDb(':memory:');
@@ -35,7 +35,7 @@ test('pages, adjacent search windows and reconnects keep the same ordered rows a
   const all = loadItems(db, 'a');
   const last = opening(db, 'a', []);
   expect(last.items).toEqual(all.slice(-48));
-  expect(firstMessages(db, 'a', 3)).toEqual(all.slice(0, 3));
+  expect(titleItems(db, 'a', 3)).toEqual(all.slice(0, 3));
   let read = last.items;
   let before = last.before;
   while (before !== null) {

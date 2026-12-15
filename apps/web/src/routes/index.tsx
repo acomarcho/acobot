@@ -7,7 +7,7 @@ import { useApp } from '../store';
 import type { Chat } from '@acobot/shared';
 import { Automations } from '../automations';
 import { draftRows, dropDraft, useDrafts } from '../drafts';
-import { Blob, Composer, DeleteDialog, Details, DraftRow, Row, ThemeButton } from '../ui';
+import { Blob, Composer, DeleteDialog, Details, DraftRow, RegenerateTitle, Row, ThemeButton } from '../ui';
 
 // `?c=` is the chat on screen, or `new` for a chat not started yet. `?d=` says which of those (`new` when the
 // address has none). `?t=automations` shows the Automations tab in the sidebar instead of the chats.
@@ -208,7 +208,10 @@ function Home() {
               <ArrowLeft className="size-5" />
             </button>
             <Blob seed={chat?.id} size={24} />
-            <span className="min-w-0 flex-1 truncate font-medium">{chat?.title ?? 'acobot'}</span>
+            <div className="flex min-w-0 flex-1 items-center">
+              <span className="truncate font-medium">{chat?.title ?? 'acobot'}</span>
+              {chat && <RegenerateTitle key={chat.id} chatId={chat.id} />}
+            </div>
             {target && chat && (
               <button className="text-xs font-medium text-accent" onClick={latest}>
                 Jump to latest
