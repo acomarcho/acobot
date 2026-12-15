@@ -20,7 +20,10 @@ function gate() {
   return { promise, resolve };
 }
 // Run through the HTTP handlers and the real Claude runner. Only the SDK transport is replaced.
-function serve(play: (options: Options, message: SDKUserMessage) => AsyncGenerator<unknown>, signedIn = true) {
+function serve(
+  play: (options: Options, message: SDKUserMessage, interrupted: Promise<void>) => AsyncGenerator<unknown>,
+  signedIn = true,
+) {
   const home = mkdtempSync(join(process.env.HOME!, 'acobot-'));
   onTestFinished(() => rmSync(home, { recursive: true, force: true }));
   const db = openDb(':memory:');
@@ -37,31 +40,35 @@ function serve(play: (options: Options, message: SDKUserMessage) => AsyncGenerat
     expect(response.status).toBe(200);
     return ((await response.json()) as { id: string }).id;
   };
-  vi.mocked(query).mockImplementation(
-    ({ prompt, options }) =>
-      ({
-        accountInfo: async () =>
-          signedIn ? { email: 'test@example.org' } : { apiProvider: 'firstParty', tokenSource: 'none' },
-        supportedModels: async () => [
-          { value: 'sonnet', displayName: 'Sonnet', resolvedModel: 'sonnet', supportedEffortLevels: ['high'] },
-          { value: 'haiku', displayName: 'Haiku' },
-        ],
-        supportedCommands: async () => [],
-        close() {},
-        async interrupt() {},
-        async *[Symbol.asyncIterator]() {
-          if (typeof prompt === 'string') {
-            yield { type: 'result', subtype: 'success', result: 'Test title' };
-            return;
-          }
-          for await (const message of prompt) {
-            yield { type: 'system', subtype: 'init', session_id: options?.resume ?? crypto.randomUUID() };
-            yield* play(options!, message);
-          }
-        },
-      }) as unknown as ReturnType<typeof query>,
-  );
-  return { post, start, runner, db, deps, automations };
+  const interrupts = vi.fn();
+  vi.mocked(query).mockImplementation(({ prompt, options }) => {
+    const cut = gate();
+    return {
+      accountInfo: async () =>
+        signedIn ? { email: 'test@example.org' } : { apiProvider: 'firstParty', tokenSource: 'none' },
+      supportedModels: async () => [
+        { value: 'sonnet', displayName: 'Sonnet', resolvedModel: 'sonnet', supportedEffortLevels: ['high'] },
+        { value: 'haiku', displayName: 'Haiku' },
+      ],
+      supportedCommands: async () => [],
+      close() {},
+      async interrupt() {
+        interrupts();
+        cut.resolve();
+      },
+      async *[Symbol.asyncIterator]() {
+        if (typeof prompt === 'string') {
+          yield { type: 'result', subtype: 'success', result: 'Test title' };
+          return;
+        }
+        for await (const message of prompt) {
+          yield { type: 'system', subtype: 'init', session_id: options?.resume ?? crypto.randomUUID() };
+          yield* play(options!, message, cut.promise);
+        }
+      },
+    } as unknown as ReturnType<typeof query>;
+  });
+  return { post, start, runner, db, deps, automations, interrupts };
 }
 
 test.each(['wakeup', 'background'])('Claude continues the same chat after %s', async (name) => {
@@ -258,5 +265,63 @@ test('a failed wakeup clears the one-time schedule and shows the error', async (
   const id = await start();
   await vi.waitFor(() => expect(runner.chat(id)).toMatchObject({ status: 'idle', pending: null }));
   expect(loadItems(db, id).at(-1)).toMatchObject({ kind: 'error', text: 'Service unavailable' });
+  await runner.stop(id);
+});
+
+// Claude Code reads a plain message between tool calls by itself, but holds a /command until the whole run is over.
+// It also runs a call while Claude is still writing the rest of the reply, so a call can come back before the next.
+test.each([
+  { text: '/kickoff go', cuts: 1 },
+  { text: 'go', cuts: 0 },
+])('$text sent mid-run is read once the reply and its calls are done', async ({ text, cuts }) => {
+  const sent = gate();
+  const seen: unknown[] = [];
+  const stream = (type: string) => ({ type: 'stream_event', event: { type } });
+  const tool = (id: string) => ({
+    type: 'assistant',
+    message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'sleep 1' } }] },
+  });
+  const result = (id: string) => ({
+    type: 'user',
+    message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] },
+  });
+  const { db, runner, post, start, interrupts } = serve(async function* (_, msg, interrupted) {
+    const cut = () => seen.push(interrupts.mock.calls.length);
+    seen.push(msg.message.content);
+    if (msg.message.content !== 'check later') return yield done;
+    yield stream('message_start');
+    yield tool('one');
+    await sent.promise;
+    yield result('one');
+    cut();
+    yield tool('two');
+    yield stream('message_stop');
+    cut();
+    yield result('two');
+    cut();
+    if (!cuts) return yield done;
+    await interrupted;
+    // A call that had already started when the cut came still reports back.
+    yield tool('three');
+    yield result('three');
+    cut();
+    yield { type: 'user', message: { content: [{ type: 'text', text: '[Request interrupted by user]' }] } };
+    yield {
+      type: 'result',
+      subtype: 'error_during_execution',
+      is_error: true,
+      terminal_reason: 'aborted_streaming',
+      errors: [],
+    };
+  });
+  const id = await start();
+  await vi.waitFor(() => expect(loadItems(db, id).some((i) => i.kind === 'tool')).toBe(true));
+  expect((await post('chats/' + id + '/messages', { text, files: [] })).status).toBe(200);
+  sent.resolve();
+  await vi.waitFor(() => expect(seen.at(-1)).toBe(text));
+  await vi.waitFor(() => expect(runner.chat(id)?.status).toBe('idle'));
+  expect(seen).toEqual(['check later', 0, 0, cuts, ...(cuts ? [1] : []), text]);
+  expect(loadItems(db, id).filter((i) => i.kind === 'notice' || i.kind === 'error')).toEqual([]);
+  expect(runner.chat(id)?.unread).toBe(true);
   await runner.stop(id);
 });
