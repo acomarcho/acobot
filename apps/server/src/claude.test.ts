@@ -1,0 +1,262 @@
+import { expect, test, vi, onTestFinished } from 'vite-plus/test';
+import { createApp } from './server.ts';
+import { openDb, loadItems } from './db.ts';
+import { recording } from './fixtures/recording.ts';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { opening, pendingItems } from './pages.ts';
+import { chats } from './schema.ts';
+import { query, deleteSession, type Options, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+
+vi.mock('@anthropic-ai/claude-agent-sdk', async (original) => ({
+  ...(await original<typeof import('@anthropic-ai/claude-agent-sdk')>()),
+  query: vi.fn(),
+  deleteSession: vi.fn(),
+}));
+
+function gate() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((r) => (resolve = r));
+  return { promise, resolve };
+}
+// Run through the HTTP handlers and the real Claude runner. Only the SDK transport is replaced.
+function serve(play: (options: Options, message: SDKUserMessage) => AsyncGenerator<unknown>, signedIn = true) {
+  const home = mkdtempSync(join(process.env.HOME!, 'acobot-'));
+  onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+  const db = openDb(':memory:');
+  const deps = { db, home, uploads: home, models: home, bots: home };
+  const { app, runner, automations } = createApp(deps);
+  const post = (path: string, body: unknown) =>
+    app.request('http://localhost/api/' + path, {
+      method: 'POST',
+      headers: { host: 'localhost' },
+      body: JSON.stringify(body),
+    });
+  const start = async () => {
+    const response = await post('chats', { engine: 'claude', text: 'check later' });
+    expect(response.status).toBe(200);
+    return ((await response.json()) as { id: string }).id;
+  };
+  vi.mocked(query).mockImplementation(
+    ({ prompt, options }) =>
+      ({
+        accountInfo: async () =>
+          signedIn ? { email: 'test@example.org' } : { apiProvider: 'firstParty', tokenSource: 'none' },
+        supportedModels: async () => [
+          { value: 'sonnet', displayName: 'Sonnet', resolvedModel: 'sonnet', supportedEffortLevels: ['high'] },
+          { value: 'haiku', displayName: 'Haiku' },
+        ],
+        supportedCommands: async () => [],
+        close() {},
+        async interrupt() {},
+        async *[Symbol.asyncIterator]() {
+          if (typeof prompt === 'string') {
+            yield { type: 'result', subtype: 'success', result: 'Test title' };
+            return;
+          }
+          for await (const message of prompt) {
+            yield { type: 'system', subtype: 'init', session_id: options?.resume ?? crypto.randomUUID() };
+            yield* play(options!, message);
+          }
+        },
+      }) as unknown as ReturnType<typeof query>,
+  );
+  return { post, start, runner, db, deps, automations };
+}
+
+test.each(['wakeup', 'background'])('Claude continues the same chat after %s', async (name) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const fire = gate();
+  const waiting = gate();
+  const { start, runner, db } = serve(async function* (options) {
+    for (const msg of recording('claude-' + name)) {
+      if (msg._stop) {
+        await options!.hooks!.Stop![0].hooks[0]({ hook_event_name: 'Stop', ...msg._stop }, undefined, {
+          signal: new AbortController().signal,
+        });
+        continue;
+      }
+      yield msg;
+      if (msg.type === 'result') {
+        waiting.resolve();
+        await fire.promise;
+      }
+    }
+  });
+  const chat = { id: await start() };
+  await waiting.promise;
+  expect(runner.chat(chat.id)).toMatchObject({ engine: 'claude', status: 'background' });
+  expect(runner.chat(chat.id)?.pending?.length).toBe(1);
+  expect(runner.chat(chat.id)?.contextUsed).toBeGreaterThan(0);
+  vi.advanceTimersByTime(60 * 60_000);
+  fire.resolve();
+  await vi.waitFor(() => expect(runner.chat(chat.id)?.status).toBe('idle'));
+  expect(loadItems(db, chat.id).at(-1)).toMatchObject({
+    kind: 'message',
+    by: 'bot',
+    text: name === 'wakeup' ? 'woke' : 'All done',
+  });
+  await runner.stop(chat.id);
+});
+
+const done = { type: 'result', subtype: 'success', is_error: false };
+test('nested approvals and questions survive reopening, including a long command', async () => {
+  const command = 'echo ' + 'x'.repeat(20001) + ' end';
+  const replies: unknown[] = [];
+  const { db, runner, post, start } = serve(async function* (opts) {
+    const signal = new AbortController().signal;
+    yield {
+      type: 'assistant',
+      message: { content: [{ type: 'tool_use', id: 'agent', name: 'Agent', input: { description: 'check' } }] },
+    };
+    yield {
+      type: 'assistant',
+      parent_tool_use_id: 'agent',
+      message: { content: [{ type: 'tool_use', id: 'run', name: 'Bash', input: { command } }] },
+    };
+    replies.push(
+      await opts.canUseTool!(
+        'Bash',
+        { command },
+        {
+          requestId: crypto.randomUUID(),
+          toolUseID: 'run',
+          signal,
+          suppressAlwaysAllowRule: true,
+          suggestions: [{ type: 'addRules', rules: [{ toolName: 'Bash' }], behavior: 'allow', destination: 'session' }],
+        },
+      ),
+    );
+    yield {
+      type: 'user',
+      parent_tool_use_id: 'agent',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'run', content: 'ok' }] },
+    };
+    replies.push(
+      await opts.canUseTool!(
+        'AskUserQuestion',
+        { questions: [{ header: 'Pick', question: 'Which?', options: [{ label: 'One' }, { label: 'Two' }] }] },
+        { requestId: crypto.randomUUID(), toolUseID: 'pick', signal },
+      ),
+    );
+    yield { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'agent', content: 'finished' }] } };
+    yield done;
+  });
+  const id = await start();
+  await vi.waitFor(() => expect(runner.chat(id)?.status).toBe('needs'));
+  expect(opening(db, id, runner.live(id)).items).toContainEqual(
+    expect.objectContaining({
+      parent: 'agent',
+      detail: expect.stringContaining(' end'),
+      ask: expect.objectContaining({ state: 'pending', canAlways: false }),
+    }),
+  );
+  expect((await post('chats/' + id + '/asks/run', { decision: 'always' })).status).toBe(404);
+  expect((await post('chats/' + id + '/asks/run', { decision: 'once' })).status).toBe(200);
+  await vi.waitFor(() => expect(pendingItems(db, id).some((i) => i.kind === 'form')).toBe(true));
+  expect((await post('chats/' + id + '/forms/pick', { answer: { 'Which?': 'Two' } })).status).toBe(200);
+  await vi.waitFor(() => expect(runner.chat(id)?.status).toBe('idle'));
+  expect(replies).toMatchObject([
+    { behavior: 'allow' },
+    { behavior: 'allow', updatedInput: { answers: { 'Which?': 'Two' } } },
+  ]);
+  expect(pendingItems(db, id)).toEqual([]);
+  expect(loadItems(db, id)).toContainEqual(expect.objectContaining({ id: 'run', output: 'ok', state: 'done' }));
+  await runner.stop(id);
+});
+
+test('stop and resume use the original Claude conversation, then compact and delete it', async () => {
+  const launches: Options[] = [];
+  const { db, runner, start, deps } = serve(async function* (opts, msg) {
+    launches.push(opts);
+    if (msg.message.content === '/compact')
+      yield { type: 'system', subtype: 'compact_boundary', compact_metadata: { pre_tokens: 18866, post_tokens: 2470 } };
+    yield done;
+  });
+  const id = await start();
+  await vi.waitFor(() => expect(runner.chat(id)?.status).toBe('idle'));
+  const session = db.select().from(chats).get()!.sessionId;
+  await runner.stop(id);
+  await runner.send(id, { text: '/compact', files: [] });
+  await vi.waitFor(() => expect(runner.chat(id)?.contextUsed).toBe(2470));
+  expect(launches[1].resume).toBe(session);
+  expect(launches[1].systemPrompt).toEqual(launches[0].systemPrompt);
+  expect(loadItems(db, id)).toContainEqual(
+    expect.objectContaining({ kind: 'notice', text: expect.stringContaining('2470') }),
+  );
+  await runner.remove(id);
+  expect(deleteSession).toHaveBeenCalledWith(session, { dir: deps.home });
+});
+
+test('a restart expires pending prompts and explains the interruption', async () => {
+  const { deps, db, runner, start } = serve(async function* (opts) {
+    await opts.canUseTool!(
+      'Bash',
+      { command: 'pwd' },
+      { requestId: crypto.randomUUID(), toolUseID: 'ask', signal: new AbortController().signal },
+    );
+    yield done;
+  });
+  const id = await start();
+  await vi.waitFor(() => expect(runner.chat(id)?.status).toBe('needs'));
+  const restarted = createApp(deps);
+  expect(restarted.runner.chat(id)?.status).toBe('idle');
+  expect(pendingItems(db, id)).toEqual([]);
+  expect(loadItems(db, id).at(-1)).toMatchObject({ kind: 'error', text: expect.stringContaining('restarted') });
+  await runner.stop(id);
+});
+
+test('Claude default, effort and scheduled runs stay separate from OpenCode', async () => {
+  const { runner, post, start, automations } = serve(async function* () {
+    yield done;
+  });
+  expect((await post('settings', { engine: 'claude', defaultModel: 'haiku' })).status).toBe(200);
+  const id = await start();
+  expect(runner.chat(id)?.model).toBe('haiku');
+  expect((await post('chats/' + id + '/reasoning', { reasoning: 'high' })).status).toBe(400);
+  expect((await post('chats/' + id + '/model', { model: 'opencode/model' })).status).toBe(400);
+  const body = {
+    engine: 'claude',
+    text: 'check',
+    model: 'sonnet',
+    reasoning: 'high',
+    access: 'ask',
+    botId: 'acobot',
+    on: true,
+    days: [0],
+    time: '09:00',
+  };
+  expect((await post('automations', body)).status).toBe(200);
+  const [automation] = automations.list();
+  const first = await automations.run(automation);
+  const second = await automations.run(automation);
+  expect(first.id).not.toBe(second.id);
+  expect(first).toMatchObject({ engine: 'claude', model: 'sonnet', reasoning: 'high', automationId: automation.id });
+  for (const chat of [id, first.id, second.id]) await runner.stop(chat);
+});
+
+test('a signed out Claude account explains how to sign in', async () => {
+  const { runner, post } = serve(async function* () {
+    yield done;
+  }, false);
+  expect((await runner.models('claude')).error).toContain('signed out');
+  expect((await post('chats', { engine: 'claude', text: 'test' })).status).toBe(503);
+});
+
+test('a failed wakeup clears the one-time schedule and shows the error', async () => {
+  const { runner, db, start } = serve(async function* (options) {
+    const stop = recording('claude-wakeup').find((msg) => msg._stop)._stop;
+    await options.hooks!.Stop![0].hooks[0]({ hook_event_name: 'Stop', ...stop }, undefined, {
+      signal: new AbortController().signal,
+    });
+    yield done;
+    yield { type: 'result', subtype: 'success', is_error: true, result: 'Service unavailable' };
+  });
+  const id = await start();
+  await vi.waitFor(() => expect(runner.chat(id)).toMatchObject({ status: 'idle', pending: null }));
+  expect(loadItems(db, id).at(-1)).toMatchObject({ kind: 'error', text: 'Service unavailable' });
+  await runner.stop(id);
+});

@@ -11,8 +11,12 @@ export const ACCESS: { id: Access; name: string; hint: string }[] = [
   { id: 'full', name: 'Full access', hint: 'Does everything without asking' },
 ];
 
-// One chat is one OpenCode session.
+export type Engine = 'opencode' | 'claude';
+export const ENGINES = { opencode: 'OpenCode', claude: 'Claude Code' } as const;
+
 export type Chat = {
+  engine: Engine;
+  pending?: string[] | null;
   id: string;
   // The bot it talks to. It stays the same for the whole chat.
   botId: string;
@@ -76,9 +80,14 @@ export type Item = { id: string; at: number; parent?: string } & (
         shellID?: string;
       };
       progress?: string;
-      // Set when OpenCode had to ask before running it. The answer goes to `requestId` in `sessionId`, which is the
+      // Set when the engine had to ask before running it. The answer goes to `requestId` in `sessionId`, which is the
       // chat's own session or one of its subagents'.
-      ask?: { requestId: string; sessionId: string; state: 'pending' | 'once' | 'always' | 'reject' | 'expired' };
+      ask?: {
+        canAlways?: boolean;
+        requestId: string;
+        sessionId: string;
+        state: 'pending' | 'once' | 'always' | 'reject' | 'expired';
+      };
     }
   | {
       kind: 'form';
@@ -99,7 +108,13 @@ export const DECISIONS: Decision[] = ['once', 'always', 'reject'];
 // What the browser sends to start a chat or add to one. `files` are ids from an earlier upload.
 export type NewMessage = { text: string; files: string[] };
 // Without `access`, `model`, `reasoning` or `botId` the chat starts on the default one.
-export type NewChat = NewMessage & { access?: Access; model?: string; reasoning?: string; botId?: string };
+export type NewChat = NewMessage & {
+  engine?: Engine;
+  access?: Access;
+  model?: string;
+  reasoning?: string;
+  botId?: string;
+};
 
 // A bot: a name and a prompt (its character) that starts every chat it is in. `memory` is the file it keeps notes
 // in for later chats; what is in it when a chat starts goes along too.
@@ -113,7 +128,7 @@ export type Command = { name: string; description: string; skill: boolean };
 // have none, and are left on their own default. `context` is how many tokens it keeps in view.
 export type Model = { id: string; name: string; group: string; levels: string[]; context: number };
 // The models to pick from, and the model and access new chats start on.
-export type Models = { models: Model[]; default: string; defaultAccess: Access };
+export type Models = { error?: string; models: Model[]; default: string; defaultAccess: Access };
 
 // A provider chats can use models of. `models` is how many it has, in the model picker unless `hidden`. Without a `key`
 // found, its models fail unless it needs none (like a model on this machine). `removable` when its key was saved in OpenCode (through acobot or OpenCode's login), not
@@ -135,7 +150,7 @@ const LEVEL_NAMES: Record<string, string> = {
 };
 export const reasoningName = (id: string) => LEVEL_NAMES[id] ?? (id ? id[0].toUpperCase() + id.slice(1) : 'Default');
 
-export type Settings = { defaultModel: string; defaultAccess: Access; voiceModel: string };
+export type Settings = { claudeModel: string; defaultModel: string; defaultAccess: Access; voiceModel: string };
 
 // When an automation runs: at `time` ('HH:MM', 24 hours) on `days` of the week (0 is Monday, 6 is Sunday), on the
 // server machine's own clock. The first WebSocket message says which clock that is (`utcOffset`).
@@ -144,6 +159,7 @@ export type Schedule = { time: string; days: number[] };
 // A message sent to a bot in a fresh chat at set times, with the same settings a new chat has. `on` is false while
 // it is paused. Without a name it goes by the first line of its message.
 export type NewAutomation = Schedule & {
+  engine?: Engine;
   name: string;
   text: string;
   botId: string;

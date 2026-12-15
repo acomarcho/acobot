@@ -1,6 +1,6 @@
 // Suggestions for acobot's commands and the skills OpenCode can load, shown while a `/name` is being typed in the
 // message box.
-import type { Command } from '@acobot/shared';
+import type { Command, Engine } from '@acobot/shared';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { request } from './store';
 
@@ -35,18 +35,16 @@ export function createCommands(ask: () => Promise<Command[]>) {
   };
 }
 
-const commands = createCommands(() => request<Command[]>('/api/commands'));
-
-// Asks again. The menu does this every time it opens, so a skill written a moment ago is in it.
-export const refreshCommands = commands.refresh;
-
-// Prime once for the whole app. Opening the slash menu still asks for the latest skills.
-export const primeCommands = () => {
-  if (!commands.list().length) void commands.refresh();
+const lists = {
+  opencode: createCommands(() => request<Command[]>('/api/commands')),
+  claude: createCommands(() => request<Command[]>('/api/commands?engine=claude')),
 };
-
-// The last list that was found, for every thread. Empty until one is.
-export function useCommands() {
+export const refreshCommands = (engine: Engine) => lists[engine].refresh();
+export const primeCommands = (engine: Engine) => {
+  if (!lists[engine].list().length) void refreshCommands(engine);
+};
+export function useCommands(engine: Engine) {
+  const commands = lists[engine];
   return useSyncExternalStore(commands.subscribe, commands.list);
 }
 

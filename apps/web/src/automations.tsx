@@ -5,7 +5,7 @@ import { Pencil, Play, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { clock } from './days';
 import { useApp, useBots, useModels } from './store';
-import { ModelPicker, Preview, ReasoningPicker, Toggle } from './ui';
+import { EnginePicker, ModelPicker, Preview, ReasoningPicker, Toggle } from './ui';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const WEEKDAYS = [0, 1, 2, 3, 4];
@@ -72,7 +72,7 @@ const label = 'mb-1.5 block text-xs text-muted-foreground';
 function AutomationDialog({ automation, onClose }: { automation?: Automation; onClose: () => void }) {
   const { saveAutomation, deleteAutomation, utcOffset } = useApp();
   const { bots } = useBots();
-  const { models } = useModels();
+
   const ref = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState<NewAutomation>(
     () =>
@@ -88,6 +88,7 @@ function AutomationDialog({ automation, onClose }: { automation?: Automation; on
         on: true,
       },
   );
+  const { models, reload } = useModels(draft.engine);
   const [saving, setSaving] = useState(false);
   // The first bot and the default model, until others are picked.
   const value = { ...draft, botId: draft.botId || bots[0]?.id || '', model: draft.model || models?.default || '' };
@@ -170,7 +171,22 @@ function AutomationDialog({ automation, onClose }: { automation?: Automation; on
             </select>
           </label>
         </div>
-        {models && (
+        <div>
+          <span className={label}>Engine</span>
+          <EnginePicker
+            value={draft.engine ?? 'opencode'}
+            onChange={(engine) => set({ engine, model: '', reasoning: '' })}
+          />
+        </div>
+        {models?.error && (
+          <p role="alert" className="text-sm text-bad">
+            {models.error}{' '}
+            <button type="button" onClick={reload} className="underline">
+              Retry
+            </button>
+          </p>
+        )}
+        {models && !models.error && (
           <div>
             <span className={label}>Model</span>
             <ModelPicker

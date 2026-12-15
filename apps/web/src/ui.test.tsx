@@ -29,6 +29,7 @@ test('a file that is not an image keeps its name, and one still uploading shows 
 
 test('a running subagent shows how many steps it took, and they stay inside its card', () => {
   const chat: Chat = {
+    engine: 'opencode',
     id: 'c',
     botId: 'b',
     title: 'Delegating',

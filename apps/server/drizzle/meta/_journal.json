@@ -71,6 +71,13 @@
       "when": 1797323223199,
       "tag": "0009_pinned_chats",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1797328907845,
+      "tag": "0010_engines",
+      "breakpoints": true
     }
   ]
 }
