@@ -783,7 +783,7 @@ function BackgroundTask({ chatId, task, steps }: { chatId: string; task: Tool; s
   const now = useNow(true);
   const [stopping, setStopping] = useState(false);
   const [output, setOutput] = useState('');
-  const path = '/api/chats/' + chatId + '/jobs/' + encodeURIComponent(job.id);
+  const path = '/api/chats/' + chatId + '/jobs/' + encodeURIComponent(task.id);
   useEffect(() => {
     if (!job.shellID) return;
     const controller = new AbortController();

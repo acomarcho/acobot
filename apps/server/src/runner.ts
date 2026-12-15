@@ -227,7 +227,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     row(chatId) &&
     translatorOf(chatId)
       .jobs()
-      .find((t) => t.job.id === id)?.job;
+      .find((t) => t.id === id)?.job;
 
   function linkChildren(chat: string) {
     for (const card of translatorOf(chat).jobs())
@@ -274,7 +274,9 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
           if (job.sessionID === id && job.kind === 'subagent') family.add(job.childSessionID);
       const running = jobs?.filter((job) => family.has(job.sessionID));
       if (!running?.length && chat.status === 'idle' && !(chat.sessionId in active)) continue;
-      const missed = running ? pending.filter((t) => !running.some((job) => job.id === t.job.id)) : [];
+      const missed = running
+        ? pending.filter((t) => !running.some((job) => job.id === t.job.id && job.time.started === t.job.started))
+        : [];
       if (!row(chat.id)) continue;
       const translator = translatorOf(chat.id);
       apply(chat.id, translator.restore(chat.sessionId in active, running ?? []));
@@ -288,7 +290,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
         ).then((page) => {
           if (!page || signal.aborted || server !== oc || !row(chat.id)) return;
           const reports = page.data.filter((m) => m.type === 'synthetic');
-          apply(chat.id, translator.recover(cards, reports));
+          apply(chat.id, translator.recover(cards, reports, running ?? []));
         });
       }
       // A nested command can keep running after its parent agent has finished.
@@ -653,8 +655,9 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     },
 
     async cancelJob(chatId: string, id: string) {
-      if (!jobOf(chatId, id)) return false;
-      await client().experimental.job.cancel({ id });
+      const job = jobOf(chatId, id);
+      if (!job) return false;
+      await client().experimental.job.cancel({ id: job.id });
       return true;
     },
 

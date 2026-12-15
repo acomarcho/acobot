@@ -105,9 +105,19 @@ export function createTranslator(known: Item[] = []) {
   function updateJob(info: JobInfo): Out[] {
     const childID = info.kind === 'subagent' ? info.childSessionID : undefined;
     const shellID = info.kind === 'shell' ? info.shellID : undefined;
-    const current = jobs().find((t) => t.job.id === info.id);
+    const previous = jobs().find((t) => t.job.id === info.id);
+    const current = previous?.job.started === info.time.started ? previous : undefined;
     const running = info.status === 'running';
     if (!running && !current) return [];
+    // A resumed child reuses its ID. Retire the old Stop button before loading its report.
+    const retired: Out[] = [];
+    if (previous && !current) {
+      if (previous.job.started > info.time.started) return [];
+      retired.push(
+        ...tool(previous.id, { state: 'failed', job: { ...previous.job, status: 'unknown' } }),
+        ...closeSteps(previous.id, previous.job.childID),
+      );
+    }
     const ref = childID ?? shellID ?? info.id;
     const id = current?.id ?? calls.get(ref) ?? 'job:' + info.id + ':' + info.time.started;
     calls.delete(ref);
@@ -134,7 +144,7 @@ export function createTranslator(known: Item[] = []) {
       state: running ? 'running' : info.status === 'completed' ? 'done' : 'failed',
     });
     if (!running) changes.push(...closeSteps(id, childID));
-    return changes;
+    return [...retired, ...changes];
   }
 
   function resultText(text: string) {
@@ -148,15 +158,18 @@ export function createTranslator(known: Item[] = []) {
     return state === 'completed' || state === 'cancelled' || state === 'error' ? state : 'unknown';
   }
 
-  function recover(missed: JobCard[], results: SessionMessageSynthetic[]): Out[] {
+  function recover(missed: JobCard[], results: SessionMessageSynthetic[], running: JobInfo[]): Out[] {
     const outs: Out[] = [];
     for (const t of missed) {
       // A live update may have finished the task while the report was loading.
-      if (tools.get(t.id) !== t) continue;
+      const next = running.find((info) => info.id === t.job.id && info.time.started > t.job.started);
+      const card = tools.get(t.id);
+      if (next ? card?.job?.status !== 'unknown' : card !== t) continue;
       // OpenCode removes finished jobs. Their reports remain in the session's messages.
       const result = results.find(
         (r) =>
           r.time.created >= t.job.started &&
+          (!next || r.time.created < next.time.started) &&
           (r.metadata?.jobID === t.job.id || (t.job.childID && r.metadata?.childID === t.job.childID)),
       );
       const resultStatus = outcome(result?.metadata?.state);
@@ -166,7 +179,7 @@ export function createTranslator(known: Item[] = []) {
           job: { ...t.job, status: resultStatus },
           output: result ? resultText(result.text) : t.output,
         }),
-        ...closeSteps(t.id, t.job.childID),
+        ...(next ? [] : closeSteps(t.id, t.job.childID)),
       );
     }
     return [...outs, status()];
@@ -175,7 +188,9 @@ export function createTranslator(known: Item[] = []) {
   function restore(active: boolean, running: JobInfo[]): Out[] {
     foreground = active;
     const outs: Out[] = [];
-    for (const info of running) if (!jobs().some((t) => t.job.id === info.id)) outs.push(...updateJob(info));
+    for (const info of running)
+      if (!jobs().some((t) => t.job.id === info.id && t.job.started === info.time.started))
+        outs.push(...updateJob(info));
     if (!active) outs.push(...settle());
     return [...outs, status()];
   }

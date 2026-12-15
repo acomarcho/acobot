@@ -1680,12 +1680,51 @@ test('background review outlives the reply and stays connected after restart', a
   next.emit({ type: 'session.tool.input.started', data: { sessionID: 'ses_child', name: 'shell', id: 'check' } });
   await until(() => c.items.has('check'));
   expect(c.items.get('check')).toMatchObject({ parent: 'call_review' });
-  expect((await two.post('/api/chats/wrong/jobs/job_review/cancel', {})).status).toBe(404);
-  expect((await two.post('/api/chats/' + chat.id + '/jobs/job_review/cancel', {})).status).toBe(200);
+  expect((await two.post('/api/chats/wrong/jobs/call_review/cancel', {})).status).toBe(404);
+  expect((await two.post('/api/chats/' + chat.id + '/jobs/call_review/cancel', {})).status).toBe(200);
   expect(next.calls.cancel).toEqual([{ id: 'job_review' }]);
   next.emit({ type: 'experimental.job.updated', data: { info: { ...info, status: 'cancelled' } } });
   await until(() => c.chats.get(chat.id)?.status === 'idle');
   expect(c.items.get('call_review')).toMatchObject({ state: 'failed', job: { status: 'cancelled' } });
+});
+
+test('a resumed reviewer gets a separate card and Stop button after reconnect', async () => {
+  const fake = fakeOpencode('background');
+  const one = await boot(fake.oc);
+  const { body: chat } = await one.post('/api/chats', { text: 'review', files: [], model: MODEL });
+  await until(() => one.server.runner.chat(chat.id)?.status === 'background');
+  one.server.close();
+  const next = fakeOpencode('chat');
+  const started = 1792990826000;
+  const info = {
+    ...recording('background').find((e) => e.type === 'experimental.job.updated').data.info,
+    sessionID: fake.sessionId(),
+    description: 'Review again',
+    time: { started },
+  };
+  next.oc.client.experimental.job.list = async () => [info];
+  next.oc.client.message.list = async () => ({
+    cursor: {},
+    data: [1, -1].map((offset) => ({
+      type: 'synthetic' as const,
+      id: 'msg_' + offset,
+      time: { created: started + offset },
+      text: offset > 0 ? 'New report' : 'First report',
+      metadata: { source: 'subagent', childID: 'ses_child', state: 'completed' },
+    })),
+  });
+  const two = await boot(next.oc, one.db);
+  const c = await browser(two.base);
+  await c.open(chat.id);
+  const path = '/api/chats/' + chat.id + '/jobs/';
+  expect((await two.post(path + 'call_review/cancel', {})).status).toBe(404);
+  const id = 'job:job_review:' + started;
+  expect(c.items.get(id)).toMatchObject({ detail: 'Review again', job: { started, status: 'running' } });
+  await until(() =>
+    loadItems(one.db, chat.id).some((t) => t.id === 'call_review' && t.kind === 'tool' && t.output === 'First report'),
+  );
+  expect((await two.post(path + encodeURIComponent(id) + '/cancel', {})).status).toBe(200);
+  expect(next.calls.cancel).toEqual([{ id: 'job_review' }]);
 });
 
 test('reconnect recovers a missed report and discovers a shell that started offline', async () => {
@@ -1741,7 +1780,7 @@ test('reconnect recovers a missed report and discovers a shell that started offl
     state: 'done',
     output: 'Review complete',
   });
-  const output = await fetch(two.base + '/api/chats/' + chat.id + '/jobs/sh_test/output');
+  const output = await fetch(two.base + '/api/chats/' + chat.id + '/jobs/job%3Ash_test%3A42/output');
   expect(await output.json()).toEqual({ output: 'latest line' });
   next.emit({ type: 'experimental.job.updated', data: { info: { ...info, status: 'completed' } } });
   await until(() => c.chats.get(chat.id)?.status === 'idle');
