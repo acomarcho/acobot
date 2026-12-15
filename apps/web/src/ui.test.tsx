@@ -64,6 +64,18 @@ test('a running subagent shows how many steps it took, and they stay inside its 
   expect(html).toContain('aria-expanded="false"');
   // The step is not laid out in the chat: it opens inside the subagent's card.
   expect(html).not.toContain('echo hi');
+  Object.assign(globalThis, { location: new URL('https://acobot.test') });
+  const task = { ...items[0], job: { id: 'review', sessionID: 's', started: 1, status: 'running' as const } };
+  const active = renderToStaticMarkup(
+    <Messages
+      chat={chat}
+      items={[task, items[1], { id: 'reply', at: 3, kind: 'message', by: 'bot', text: 'Waiting for review' }]}
+    />,
+  );
+  expect(active).toContain('aria-label="Working"');
+  expect(active).toContain('1 background task');
+  expect(active).toContain('aria-label="Stop general"');
+  expect(active).toContain('echo hi');
 });
 
 test('a sent image uses the same preview, and any other file still opens from its name', () => {

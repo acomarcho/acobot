@@ -123,11 +123,11 @@ function Window({ chat, latest, target }: { chat: Chat; latest: ChatPage; target
   }, [before, cut, loading, error, waiting, ref]);
 
   const all = history ? mergeItems(history.items, latest.items) : latest.items;
-  // Requests for input must remain reachable even when their cards predate the opening page.
+  // Keep active tasks and requests reachable even when their cards predate the opening page.
   const items = all.filter(
     (i) =>
       i.parent ||
-      (i.kind === 'tool' && i.ask?.state === 'pending') ||
+      (i.kind === 'tool' && (i.ask?.state === 'pending' || i.job?.status === 'running')) ||
       (i.kind === 'form' && i.state === 'pending') ||
       (i.at >= cut && (after === null || i.at <= after)),
   );

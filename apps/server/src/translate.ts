@@ -1,9 +1,11 @@
 // Turns OpenCode 2 events into our own items. Nothing outside the server sees an OpenCode event.
 import type { Field, Item, Status } from '@acobot/shared';
+import type { JobInfo, SessionMessageSynthetic } from '@opencode/client';
 import type { OcEvent } from './opencode.ts';
 
 type Message = Extract<Item, { kind: 'message' }>;
 type Tool = Extract<Item, { kind: 'tool' }>;
+type JobCard = Tool & { job: NonNullable<Tool['job']> };
 type Form = Extract<Item, { kind: 'form' }>;
 
 // `save: false` is a bubble still being written: shown live, not stored.
@@ -38,12 +40,6 @@ const textOf = (content: unknown) =>
         .join('\n')
         .slice(0, MAX_TEXT)
     : '';
-
-// The task tool wraps the subagent's report in a tag naming its session, which the chat has no use for.
-const reportOf = (content: unknown) =>
-  textOf(content)
-    .replace(/^<subagent\b[^>]*>\s*/, '')
-    .replace(/\s*<\/subagent>$/, '');
 
 function fieldOf(raw: Record<string, any>): Field {
   return {
@@ -92,26 +88,135 @@ export function createTranslator(known: Item[] = []) {
   };
   const bubble = (data: Record<string, any>) => `${data.assistantMessageID}:${data.ordinal}`;
 
+  let foreground = false;
+  // OpenCode sends a shell or child session ID on tool progress, before the job starts.
+  const calls = new Map<string, string>();
+  const jobs = () => [...tools.values()].filter((t): t is JobCard => t.job?.status === 'running');
+  const status = (): Out => {
+    const waiting =
+      [...tools.values()].some((t) => t.ask?.state === 'pending') ||
+      [...forms.values()].some((f) => f.state === 'pending');
+    return {
+      type: 'status',
+      status: waiting ? 'needs' : foreground ? 'working' : jobs().length ? 'background' : 'idle',
+    };
+  };
+
+  // The running list tells us a task ended even when its report is unavailable.
+  function retire(card: JobCard): Out[] {
+    return [
+      ...tool(card.id, { state: 'failed', job: { ...card.job, status: 'unknown' } }),
+      ...closeSteps(card.id, card.job.childID),
+    ];
+  }
+
+  function updateJob(info: JobInfo): Out[] {
+    const childID = info.kind === 'subagent' ? info.childSessionID : undefined;
+    const shellID = info.kind === 'shell' ? info.shellID : undefined;
+    const previous = jobs().find((t) => t.job.id === info.id);
+    const current = previous?.job.started === info.time.started ? previous : undefined;
+    const running = info.status === 'running';
+    if (!running && !current) return [];
+    // A resumed child reuses its ID. Retire the old Stop button before loading its report.
+    const retired: Out[] = [];
+    if (previous && !current) {
+      if (previous.job.started > info.time.started) return [];
+      retired.push(...retire(previous));
+    }
+    const ref = childID ?? shellID ?? info.id;
+    const id = current?.id ?? calls.get(ref) ?? 'job:' + info.id + ':' + info.time.started;
+    calls.delete(ref);
+    const detail =
+      info.title ||
+      (info.kind === 'subagent'
+        ? info.description
+        : info.kind === 'shell'
+          ? info.command
+          : info.kind === 'image' || info.kind === 'video'
+            ? info.path
+            : 'Code execution');
+    const changes = tool(id, {
+      name: info.kind,
+      detail: detail.slice(0, 300),
+      job: {
+        id: info.id,
+        sessionID: info.sessionID,
+        started: info.time.started,
+        status: info.status,
+        childID,
+        shellID,
+      },
+      state: running ? 'running' : info.status === 'completed' ? 'done' : 'failed',
+    });
+    if (!running) changes.push(...closeSteps(id, childID));
+    return [...retired, ...changes];
+  }
+
+  function resultText(text: string) {
+    return text
+      .replace(/^<(?:background-result|subagent)\b[^>]*>\s*/, '')
+      .replace(/\s*<\/(?:background-result|subagent)>$/, '')
+      .slice(0, MAX_TEXT);
+  }
+
+  function outcome(state: unknown) {
+    return state === 'completed' || state === 'cancelled' || state === 'error' ? state : 'unknown';
+  }
+
+  function recover(missed: JobCard[], results: SessionMessageSynthetic[], running: JobInfo[]): Out[] {
+    const outs: Out[] = [];
+    for (const t of missed) {
+      // A live update may have finished the task while the report was loading.
+      const next = running.find((info) => info.id === t.job.id && info.time.started > t.job.started);
+      const card = tools.get(t.id);
+      if (card?.job?.status !== 'unknown' || card.job.id !== t.job.id || card.job.started !== t.job.started) continue;
+      // OpenCode removes finished jobs. Their reports remain in the session's messages.
+      const result = results.find(
+        (r) =>
+          r.time.created >= t.job.started &&
+          (!next || r.time.created < next.time.started) &&
+          (r.metadata?.jobID === t.job.id || (t.job.childID && r.metadata?.childID === t.job.childID)),
+      );
+      if (!result) continue;
+      const resultStatus = outcome(result.metadata?.state);
+      outs.push(
+        ...tool(t.id, {
+          state: resultStatus === 'completed' ? 'done' : 'failed',
+          job: { ...t.job, status: resultStatus },
+          output: resultText(result.text),
+        }),
+      );
+    }
+    return [...outs, status()];
+  }
+
+  function restore(active: boolean, running: JobInfo[], missed: JobCard[]): Out[] {
+    foreground = active;
+    const outs = missed.flatMap(retire);
+    for (const info of running)
+      if (!jobs().some((t) => t.job.id === info.id && t.job.started === info.time.started))
+        outs.push(...updateJob(info));
+    if (!active) outs.push(...settle());
+    return [...outs, status()];
+  }
+
   function translate(event: OcEvent, from?: From): Out[] {
     const d = event.data;
     switch (event.type) {
       case 'session.execution.started':
-        return [{ type: 'status', status: 'working' }];
+        foreground = true;
+        return [status()];
       case 'session.execution.succeeded':
-        return [...settle(), { type: 'status', status: 'idle' }];
+        return [...settle(), status()];
       case 'session.execution.interrupted':
         return [
           ...settle(),
           save({ id: `notice:${nextAt()}`, at: nextAt(), kind: 'notice', text: 'Stopped' }),
-          { type: 'status', status: 'idle' },
+          status(),
         ];
       case 'session.execution.failed': {
         const text = d.error?.message ?? 'Something went wrong.';
-        return [
-          ...settle(),
-          save({ id: `error:${nextAt()}`, at: nextAt(), kind: 'error', text }),
-          { type: 'status', status: 'idle' },
-        ];
+        return [...settle(), save({ id: `error:${nextAt()}`, at: nextAt(), kind: 'error', text }), status()];
       }
 
       case 'session.text.started': {
@@ -158,6 +263,35 @@ export function createTranslator(known: Item[] = []) {
         return t ? [{ type: 'context', used: t.input + t.output + t.reasoning + t.cache.read + t.cache.write }] : [];
       }
 
+      case 'experimental.job.updated':
+        return [...updateJob(d.info), status()];
+      case 'session.inbox.enqueued':
+      case 'session.synthetic': {
+        const result =
+          event.type === 'session.synthetic' ? d : d.item?.type === 'synthetic' ? d.item.payload : undefined;
+        const meta = result?.metadata;
+        const card = [...tools.values()].findLast(
+          (t) => t.job && (t.job.id === meta?.jobID || (meta?.childID && t.job.childID === meta.childID)),
+        );
+        if (!card || !result?.text) return [];
+        const output = resultText(result.text);
+        if (card.job?.status !== 'unknown') return tool(card.id, { output });
+        const resultStatus = outcome(meta.state);
+        return tool(card.id, {
+          output,
+          job: { ...card.job, status: resultStatus },
+          state: resultStatus === 'completed' ? 'done' : 'failed',
+        });
+      }
+      case 'session.tool.progress': {
+        const meta = d.metadata;
+        const ref = meta?.sessionID ?? meta?.shellID ?? meta?.jobID;
+        if (ref) calls.set(ref, d.id);
+        const progress = meta?.message ?? meta?.output ?? meta?.progress;
+        const card = tools.get(d.id);
+        if (!card || typeof progress !== 'string') return [];
+        return [{ type: 'item', save: false, item: { ...card, progress: progress.slice(-500) } }];
+      }
       case 'session.tool.input.started':
         return tool(d.id, { name: d.name }, from?.parent);
       case 'session.tool.called':
@@ -165,7 +299,8 @@ export function createTranslator(known: Item[] = []) {
       // Only cards the chat already shows are finished. A subagent's other steps stay out of the chat.
       case 'session.tool.success': {
         const card = tools.get(d.id);
-        const output = card?.name === 'subagent' ? reportOf(d.content) : textOf(d.content);
+        if (card?.job) return [];
+        const output = card?.name === 'subagent' ? resultText(textOf(d.content)) : textOf(d.content);
         return card ? tool(d.id, { state: 'done', output }, from?.parent) : [];
       }
       case 'session.tool.failed':
@@ -176,6 +311,7 @@ export function createTranslator(known: Item[] = []) {
       // An ask made while running a tool lands on that tool's card. One from a subagent's tool, or from no tool,
       // gets a card of its own made from the ask.
       case 'permission.asked': {
+        if (!from?.subagent) foreground = true;
         const id = from?.subagent ? d.id : (d.source?.id ?? d.id);
         const ask = { requestId: d.id, sessionId: d.sessionID!, state: 'pending' as const };
         const card =
@@ -190,10 +326,11 @@ export function createTranslator(known: Item[] = []) {
         // An ask with no tool behind it has nothing more to wait for once it is answered.
         const done =
           card.id === d.requestID ? { state: d.reply === 'reject' ? ('failed' as const) : ('done' as const) } : {};
-        return [...tool(card.id, { ...done, ask: { ...card.ask!, state: d.reply } }), afterAnswer()];
+        return [...tool(card.id, { ...done, ask: { ...card.ask!, state: d.reply } }), status()];
       }
 
       case 'form.created': {
+        if (!from?.subagent) foreground = true;
         const raw = d.form;
         const item: Form = {
           id: raw.id,
@@ -208,34 +345,41 @@ export function createTranslator(known: Item[] = []) {
         return [save(item), { type: 'status', status: 'needs' }];
       }
       case 'form.replied':
-        return [...form(d.id, { state: 'answered', answer: d.answer }), afterAnswer()];
+        return [...form(d.id, { state: 'answered', answer: d.answer }), status()];
       case 'form.cancelled':
-        return [...form(d.id, { state: 'cancelled' }), afterAnswer()];
+        return [...form(d.id, { state: 'cancelled' }), status()];
     }
     return [];
   }
 
-  // After one answer the turn carries on, unless another card in it still waits for the user.
-  const afterAnswer = (): Out => {
-    const waiting =
-      [...tools.values()].some((t) => t.ask?.state === 'pending') ||
-      [...forms.values()].some((f) => f.state === 'pending');
-    return { type: 'status', status: waiting ? 'needs' : 'working' };
-  };
-
-  // A turn is over (it ended, or OpenCode went away): what is still open stays as it is now. A bubble being written
-  // is kept with the words it has; cards still waiting can never be answered, since OpenCode drops their requests.
-  function settle(): Out[] {
-    const outs: Out[] = [...live.values()].filter((m) => m.text).map(save);
-    live.clear();
-    for (const t of tools.values())
-      if (t.ask?.state === 'pending') outs.push(...tool(t.id, { ask: { ...t.ask, state: 'expired' } }));
-    for (const f of forms.values()) if (f.state === 'pending') outs.push(...form(f.formId, { state: 'expired' }));
-    for (const t of tools.values()) if (t.state === 'running') outs.push(...tool(t.id, { state: 'failed' }));
-    // A finished turn has no unanswered cards. Keep its outputs in SQLite only.
-    tools.clear();
-    forms.clear();
+  // A reply ending only closes its own steps. A background agent can still be asking a question.
+  function closeSteps(parent?: string, childID?: string) {
+    const outs: Out[] = [];
+    const belongs = (session: string) =>
+      parent ? session === childID : !jobs().some((t) => t.job.childID === session);
+    for (const t of tools.values()) {
+      if (t.job?.status === 'running' || t.job?.status === 'unknown') continue;
+      if (t.ask?.state === 'pending') {
+        if (!belongs(t.ask.sessionId)) continue;
+        outs.push(...tool(t.id, { ask: { ...t.ask, state: 'expired' } }));
+      } else if (parent ? t.parent !== parent : t.parent && tools.get(t.parent)?.job?.status === 'running') continue;
+      if (t.state === 'running') outs.push(...tool(t.id, { state: 'failed' }));
+      tools.delete(t.id);
+    }
+    for (const f of forms.values()) {
+      if (!belongs(f.sessionId)) continue;
+      if (f.state === 'pending') outs.push(...form(f.formId, { state: 'expired' }));
+      forms.delete(f.formId);
+    }
+    for (const [ref, id] of calls) if (!tools.has(id)) calls.delete(ref);
     return outs;
+  }
+
+  function settle(): Out[] {
+    foreground = false;
+    const outs = [...live.values()].filter((m) => m.text).map(save);
+    live.clear();
+    return [...outs, ...closeSteps()];
   }
 
   // The session a waiting card's answer goes to, or undefined if no card waits for this id.
@@ -243,5 +387,5 @@ export function createTranslator(known: Item[] = []) {
     [...tools.values()].find((t) => t.ask?.state === 'pending' && t.ask.requestId === id)?.ask?.sessionId ??
     forms.get(id)?.sessionId;
 
-  return { translate, settle, askedBy, live: () => [...live.values()] };
+  return { translate, settle, jobs, status, restore, recover, askedBy, live: () => [...live.values()] };
 }
