@@ -6,13 +6,19 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { opening, pendingItems } from './pages.ts';
 import { chats } from './schema.ts';
-import { query, deleteSession, type Options, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import {
+  createSdkMcpServer,
+  query,
+  deleteSession,
+  type Options,
+  type SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk';
+import { z } from 'zod';
 
-vi.mock('@anthropic-ai/claude-agent-sdk', async (original) => ({
-  ...(await original<typeof import('@anthropic-ai/claude-agent-sdk')>()),
-  query: vi.fn(),
-  deleteSession: vi.fn(),
-}));
+vi.mock('@anthropic-ai/claude-agent-sdk', async (original) => {
+  const sdk = await original<typeof import('@anthropic-ai/claude-agent-sdk')>();
+  return { ...sdk, createSdkMcpServer: vi.fn(sdk.createSdkMcpServer), query: vi.fn(), deleteSession: vi.fn() };
+});
 
 function gate() {
   let resolve!: () => void;
@@ -214,6 +220,36 @@ test('a restart expires pending prompts and explains the interruption', async ()
   expect(pendingItems(db, id)).toEqual([]);
   expect(loadItems(db, id).at(-1)).toMatchObject({ kind: 'error', text: expect.stringContaining('restarted') });
   await runner.stop(id);
+});
+
+test('Claude can start, read and message a chat and manage its own automations', async () => {
+  const { start, runner, automations } = serve(async function* () {
+    yield done;
+  });
+  const first = await start();
+  await vi.waitFor(() => expect(runner.chat(first)?.status).toBe('idle'));
+  const tools = vi.mocked(createSdkMcpServer).mock.calls.at(-1)![0].tools!;
+  async function call(name: string, args = {}) {
+    const tool = tools.find((t) => t.name === name)!;
+    const result = await tool.handler(z.object(tool.inputSchema).parse(args), {});
+    const [reply] = result.content;
+    if (reply.type !== 'text') throw new Error('Expected a text reply');
+    return JSON.parse(reply.text);
+  }
+  const { chat } = await call('start_chat', { text: 'Check the build' });
+  await vi.waitFor(() => expect(runner.chat(chat)?.status).toBe('idle'));
+  expect(await call('list_chats')).toContainEqual(expect.objectContaining({ chat }));
+  await call('send_message', { chat, text: 'Check again' });
+  await vi.waitFor(() => expect(runner.chat(chat)?.status).toBe('idle'));
+  expect((await call('read_chat', { chat })).items.at(-1).text).toContain('Check again');
+  const job = await call('create_automation', { text: 'Report', time: '09:00', days: [0] });
+  expect(job).toMatchObject({ engine: 'claude', model: 'sonnet', access: 'ask' });
+  expect(await call('list_automations')).toEqual([job]);
+  await call('edit_automation', { id: job.id, on: false });
+  expect(automations.find(job.id)?.nextAt).toBeNull();
+  await call('delete_automation', { id: job.id });
+  expect(automations.list()).toEqual([]);
+  for (const id of [first, chat]) await runner.stop(id);
 });
 
 test('Claude default, effort and scheduled runs stay separate from OpenCode', async () => {

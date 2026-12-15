@@ -22,7 +22,7 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { WebSocketServer } from 'ws';
-import { CHECK_MS, openAutomations, readSchedule } from './automations.ts';
+import { CHECK_MS, readAutomationFields } from './automations.ts';
 import { openBots, type Bots } from './bots.ts';
 import { DEFAULT_BOT, getSetting, listChats, setSetting, type Db } from './db.ts';
 import { sql } from 'drizzle-orm';
@@ -73,12 +73,10 @@ async function readAutomation(
   pickable: (id: unknown, engine: Engine) => Promise<Model | undefined>,
   kept?: { engine?: Engine; model: string; reasoning: string },
 ): Promise<NewAutomation | null> {
-  const text = typeof body.text === 'string' ? body.text.trim() : '';
-  const named = typeof body.name === 'string' ? body.name.trim() : '';
-  const schedule = readSchedule(body);
+  const fields = readAutomationFields(body);
   const bot = bots.get(body.botId);
   const model = typeof body.model === 'string' ? body.model : '';
-  if (!text || !schedule || !bot || !isAccess(body.access) || typeof body.on !== 'boolean') return null;
+  if (!fields || !bot || !isAccess(body.access)) return null;
   const engine = body.engine ?? kept?.engine ?? 'opencode';
   if (engine !== 'claude' && engine !== 'opencode') return null;
   const unchanged = !!kept && kept.engine === engine && model === kept.model && body.reasoning === kept.reasoning;
@@ -90,8 +88,7 @@ async function readAutomation(
   else if (unchanged) reasoning = kept!.reasoning;
   else reasoning = body.reasoning;
   if (typeof reasoning !== 'string') return null;
-  const name = (named || text.split('\n')[0]).slice(0, 60);
-  return { ...schedule, engine, name, text, botId: bot.id, model, reasoning, access: body.access, on: body.on };
+  return { ...fields, engine, botId: bot.id, model, reasoning, access: body.access };
 }
 const NOT_AN_AUTOMATION =
   'Needs a message, a time, at least one day, a bot, a model you can pick, a reasoning level it has, an access and on or off.';
@@ -101,7 +98,7 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
   const files = openFiles(uploads);
   const bots = openBots(db, botsDir);
   const runner = createRunner(db, hub, files, bots, { home });
-  const automations = openAutomations(db, hub, runner);
+  const { automations } = runner;
   const voice =
     own ??
     openVoice({

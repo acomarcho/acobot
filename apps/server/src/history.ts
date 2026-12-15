@@ -6,6 +6,7 @@ import { eq, sql } from 'drizzle-orm';
 import type { Chat, Item, NewChat, NewMessage } from '@acobot/shared';
 import { listChats, type Db } from './db.ts';
 import { chats } from './schema.ts';
+import { readAutomationFields, type Automations } from './automations.ts';
 
 const HITS = 10;
 const READ = 20;
@@ -69,19 +70,53 @@ export function readChat(db: Db, chatId: string, around?: string, limit = READ) 
 const answer = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });
 
 export const chatInstructions = `Use acobot's list_chats to find chats, start_chat to start a separate conversation, and send_message to continue one. Each message starts a turn there and includes your chat ID.
-For two-way exchanges, choose a chat with the same access. When you need a reply, ask the other chat to send its result back with send_message, then end your turn. The reply resumes this chat. Don't poll. When asked to reply back, send the result to the chat ID in the message and stop.`;
+For two-way exchanges, choose a chat with the same access. When you need a reply, ask the other chat to send its result back with send_message, then end your turn. The reply resumes this chat. Don't poll. When asked to reply back, send the result to the chat ID in the message and stop.
+For recurring chats in acobot's Automations tab, use acobot's list_automations, create_automation, edit_automation and delete_automation.`;
+
+const automationId = { type: 'string', description: 'The id from list_automations.' };
+const fields = {
+  name: { type: 'string', description: 'Blank uses the first line of the message.' },
+  text: { type: 'string', description: 'The message to send in a fresh chat each run.' },
+  time: { type: 'string', description: 'HH:MM, 24-hour time on this computer.' },
+  days: {
+    type: 'array',
+    items: { type: 'integer', minimum: 0, maximum: 6 },
+    minItems: 1,
+    description: 'Monday = 0 through Sunday = 6.',
+  },
+  on: { type: 'boolean', description: 'False to pause, true to enable.' },
+};
+
+function automationFields(args: Record<string, unknown>) {
+  const parsed = readAutomationFields(args);
+  if (!parsed) throw new Error('Provide a message, HH:MM time, at least one day (0-6) and a boolean for on.');
+  return parsed;
+}
 
 export function chatTools(
   db: Db,
   chatOf: (sessionId: string) => string | undefined,
   create: (body: Required<NewChat>, from: string) => Promise<Chat>,
   send: (id: string, message: NewMessage, from: string) => Promise<void>,
+  automations: Automations,
 ): ClientMcpTool[] {
   const find = (id: string) => db.select().from(chats).where(eq(chats.id, id)).get();
-  function outgoing(session: string | undefined, text: unknown) {
+  function caller(session: string | undefined) {
     const id = session && chatOf(session);
     const from = id && find(id);
     if (!from) throw new Error('Calling chat not found.');
+    return from;
+  }
+  function editable(session: string | undefined, id: unknown) {
+    const from = caller(session);
+    const job = typeof id === 'string' && automations.find(id);
+    if (!job) throw new Error('Automation not found.');
+    if (from.access === 'ask' && job.access === 'full')
+      throw new Error('Ask first chats cannot change full access automations.');
+    return job;
+  }
+  function outgoing(session: string | undefined, text: unknown) {
+    const from = caller(session);
     if (typeof text !== 'string' || !text.trim()) throw new Error('Provide message text.');
     return { from, message: { text: text.trim(), files: [] } };
   }
@@ -174,6 +209,41 @@ export function chatTools(
         await send(target.id, message, from.id);
         return answer({ ok: true, canReply: from.access === target.access });
       },
+    },
+    {
+      name: 'list_automations',
+      description:
+        'List acobot automations with messages and schedules (Monday 0 to Sunday 6). nextAt is Unix milliseconds or null when paused.',
+      inputSchema: { properties: {} },
+      handler: () => answer(automations.list()),
+    },
+    {
+      name: 'create_automation',
+      description: 'Schedule a recurring acobot chat with this bot, model, reasoning and access. Enabled by default.',
+      inputSchema: { properties: fields, required: ['text', 'time', 'days'] },
+      handler: (args, ctx) => {
+        const { engine, botId, model, reasoning, access } = caller(ctx.sessionID);
+        return answer(
+          automations.add({ ...automationFields({ on: true, ...args }), engine, botId, model, reasoning, access }),
+        );
+      },
+    },
+    {
+      name: 'edit_automation',
+      description:
+        'Change only the supplied fields of an acobot automation. Ask first chats cannot change Full access automations.',
+      inputSchema: { properties: { id: automationId, ...fields }, required: ['id'] },
+      handler: (args, ctx) => {
+        const job = editable(ctx.sessionID, args.id);
+        return answer(automations.edit(job.id, { ...job, ...automationFields({ ...job, ...args }) }));
+      },
+    },
+    {
+      name: 'delete_automation',
+      description:
+        'Delete an acobot automation, keeping its chats. Ask first chats cannot delete Full access automations.',
+      inputSchema: { properties: { id: automationId }, required: ['id'] },
+      handler: (args, ctx) => answer({ ok: automations.remove(editable(ctx.sessionID, args.id).id) }),
     },
   ];
 }

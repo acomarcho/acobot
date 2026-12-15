@@ -1349,6 +1349,48 @@ const AUTOMATION = {
 };
 const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
 
+test('a bot manages automations visible in the app and the scheduler uses the edited message', async () => {
+  const fake = fakeOpencode('chat');
+  const { base, post, server } = await boot(fake.oc);
+  const b = await browser(base);
+  const { body: chat } = await post('/api/chats', { text: 'schedule a digest', access: 'ask', model: MODEL });
+  await until(() => b.chats.get(chat.id)?.status === 'idle');
+  const session = fake.sessionId();
+  const call = (name: string, args = {}) => fake.useTool(name, args, session);
+  const input = { text: 'Digest', time: '09:00', days: [4, 0, 4] };
+  const made = await call('create_automation', input);
+  const id = made.id;
+  expect(made).toMatchObject({ name: 'Digest', days: [0, 4], model: MODEL, access: 'ask', on: true });
+  await until(() => b.automations.has(id));
+  expect(b.automations.get(id)).toEqual(made);
+  expect(await call('edit_automation', { id, on: false })).toMatchObject({ nextAt: null });
+  const edited = await call('edit_automation', { id, text: 'Weekly report', time: '11:30', on: true });
+  expect(edited).toMatchObject({ id, name: 'Digest', days: [0, 4], time: '11:30', access: 'ask' });
+  expect(await call('list_automations')).toEqual([edited]);
+  await server.automations.tick(edited.nextAt);
+  await until(() => [...b.chats.values()].some((c) => c.automationId === id));
+  expect(fake.calls.prompt[1]).toMatchObject({ text: expect.stringContaining('Weekly report') });
+  await call('delete_automation', { id });
+  await until(() => !b.automations.has(id));
+  expect(await call('list_automations')).toEqual([]);
+  await expect(call('edit_automation', { id, on: false })).rejects.toThrow(/not found/i);
+});
+
+test('automation tools reject invalid schedules and prevent Ask first chats from changing Full access jobs', async () => {
+  const fake = fakeOpencode('chat');
+  const { post } = await boot(fake.oc);
+  await post('/api/chats', { text: 'schedule', access: 'ask', model: MODEL });
+  const session = fake.sessionId();
+  const { body: job } = await post(AUTOMATIONS_PATH, AUTOMATION);
+  const input = { text: 'Report', time: '09:00', days: [0] };
+  await expect(fake.useTool('create_automation', input, 'unknown')).rejects.toThrow(/chat/i);
+  for (const change of [{ days: [] }, { time: '25:00' }, { text: ' ' }, { on: 1 }])
+    await expect(fake.useTool('create_automation', { ...input, ...change }, session)).rejects.toThrow();
+  for (const name of ['edit_automation', 'delete_automation'])
+    await expect(fake.useTool(name, { id: job.id, text: 'run' }, session)).rejects.toThrow(/full access/i);
+  expect(await fake.useTool('list_automations', {}, session)).toEqual([job]);
+});
+
 test('an automation needs a message, a time, a day, a bot, a model you can pick and an access, and every browser hears of it', async () => {
   const { base, post } = await boot(fakeOpencode('chat').oc);
   const b = await browser(base);
@@ -1587,7 +1629,17 @@ test('chat tools report a failed delivery to the caller', async () => {
 test('a bot can search its other chats, commands and their output too, and read around what it found', async () => {
   const fake = fakeOpencode('tool-full');
   const { base, post, db, server } = await boot(fake.oc);
-  expect(fake.tools()).toEqual(['search_chats', 'read_chat', 'list_chats', 'start_chat', 'send_message']);
+  expect(fake.tools()).toEqual([
+    'search_chats',
+    'read_chat',
+    'list_chats',
+    'start_chat',
+    'send_message',
+    'list_automations',
+    'create_automation',
+    'edit_automation',
+    'delete_automation',
+  ]);
   const b = await browser(base);
   const { body: chat } = await post('/api/chats', { text: 'list files', files: [], access: 'full', model: MODEL });
   await until(() => b.chats.get(chat.id)?.status === 'idle');

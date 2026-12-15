@@ -7,12 +7,11 @@
 //   waits for its next day;
 // - when the server starts, every moment is moved past now first: runs missed while it was off are skipped, not
 //   made up for. Ten missed digests are worth nothing.
-import type { Automation, NewAutomation, Schedule } from '@acobot/shared';
+import type { Automation, Chat, NewAutomation, NewChat, Schedule } from '@acobot/shared';
 import { desc, eq, getTableColumns, lte } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { chatCols, type Db } from './db.ts';
 import type { Hub } from './hub.ts';
-import type { Runner } from './runner.ts';
 import { automations, chats } from './schema.ts';
 
 // How often the server looks for automations that are due.
@@ -29,6 +28,15 @@ export function readSchedule({ time, days }: Partial<Schedule>): Schedule | null
     days.length > 0 &&
     days.every((day) => Number.isInteger(day) && day >= 0 && day <= 6);
   return usable ? { time, days: [...new Set(days)].sort() } : null;
+}
+
+// The fields that can be changed from a chat as well as from the form.
+export function readAutomationFields(body: Record<string, unknown>) {
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
+  const named = typeof body.name === 'string' ? body.name.trim() : '';
+  const schedule = readSchedule(body);
+  if (!text || !schedule || typeof body.on !== 'boolean') return null;
+  return { ...schedule, name: (named || text.split('\n')[0]).slice(0, 60), text, on: body.on };
 }
 
 // The first moment after `after` that the schedule names, on this machine's clock.
@@ -50,7 +58,11 @@ const { createdAt: _, ...cols } = getTableColumns(automations);
 
 const nextAtOf = (automation: NewAutomation, now: number) => (automation.on ? nextRun(automation, now) : null);
 
-export function openAutomations(db: Db, hub: Hub, runner: Runner) {
+export function openAutomations(
+  db: Db,
+  hub: Hub,
+  create: (body: Required<NewChat>, automationId: string) => Promise<Chat>,
+) {
   const find = (id: string) => db.select(cols).from(automations).where(eq(automations.id, id)).get();
   const tell = (automation: Automation) => (hub.toAll({ type: 'automation', automation }), automation);
 
@@ -64,7 +76,7 @@ export function openAutomations(db: Db, hub: Hub, runner: Runner) {
 
   // One run: the message in a fresh chat with the automation's bot, model, reasoning level and access.
   const run = ({ id, engine = 'opencode', text, botId, model, reasoning, access }: Automation) =>
-    runner.create({ engine, text, files: [], botId, model, reasoning, access }, id);
+    create({ engine, text, files: [], botId, model, reasoning, access }, id);
 
   return {
     // Newest first, like the chats.
