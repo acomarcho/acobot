@@ -167,3 +167,78 @@ test('summing up the chat says so in the chat, and a failed one says why', () =>
     { item: { kind: 'error', text: 'Could not sum up the chat: Nothing to compact yet' } },
   ]);
 });
+
+test('parallel jobs survive the reply, preserve approvals and finish independently', () => {
+  const t = createTranslator();
+  const send = (type: string, data: OcEvent['data'] = {}) =>
+    t.translate({ type, data: { sessionID: 'parent', ...data } });
+  const job = (kind: string, status: string) =>
+    send('experimental.job.updated', {
+      info: {
+        id: kind,
+        kind,
+        status,
+        sessionID: 'parent',
+        time: { started: 10 },
+        title: 'Test ' + kind,
+        childSessionID: 'child',
+      },
+    });
+  send('session.execution.started');
+  for (const kind of ['subagent', 'image', 'video', 'codemode']) job(kind, 'running');
+  t.translate(
+    { type: 'permission.asked', data: { sessionID: 'child', id: 'ask', action: 'edit', resources: ['file'] } },
+    { subagent: true },
+  );
+  expect(send('session.execution.succeeded').at(-1)).toMatchObject({ status: 'needs' });
+  expect(t.askedBy('ask')).toBe('child');
+  expect(send('permission.replied', { requestID: 'ask', reply: 'once' }).at(-1)).toMatchObject({
+    status: 'background',
+  });
+  expect(job('image', 'error').at(-1)).toMatchObject({ status: 'background' });
+  const report = send('session.inbox.enqueued', {
+    item: {
+      type: 'synthetic',
+      payload: {
+        text: '<background-result kind="subagent">\nAll clear\n</background-result>',
+        metadata: { source: 'subagent', childID: 'child', state: 'completed' },
+      },
+    },
+  });
+  expect(report[0]).toMatchObject({ item: { output: 'All clear' } });
+  expect(job('subagent', 'completed')[0]).toMatchObject({ item: { state: 'done', output: 'All clear' } });
+  expect(job('video', 'cancelled').at(-1)).toMatchObject({ status: 'background' });
+  send('session.execution.started');
+  expect(job('codemode', 'completed').at(-1)).toMatchObject({ status: 'working' });
+  expect(send('session.execution.succeeded').at(-1)).toMatchObject({ status: 'idle' });
+});
+
+test('a follow-up to the same subagent puts the new report on the new call', () => {
+  const t = createTranslator();
+  const send = (type: string, data: OcEvent['data'] = {}) =>
+    t.translate({ type, data: { sessionID: 'parent', ...data } });
+  for (const id of ['first', 'second']) {
+    send('session.execution.started');
+    send('session.tool.input.started', { name: 'subagent', id });
+    send('session.tool.progress', { id, metadata: { sessionID: 'child' } });
+    const info = {
+      id: 'child',
+      kind: 'subagent',
+      sessionID: 'parent',
+      childSessionID: 'child',
+      description: 'Review',
+      time: { started: id === 'first' ? 1 : 2 },
+    };
+    send('experimental.job.updated', { info: { ...info, status: 'running' } });
+    send('session.tool.success', { id, metadata: { sessionID: 'child', status: 'running' } });
+    if (id === 'first') send('session.execution.succeeded');
+    const report = send('session.inbox.enqueued', {
+      item: {
+        type: 'synthetic',
+        payload: { metadata: { childID: 'child', state: 'completed' }, text: id + ' report' },
+      },
+    });
+    expect(report[0]).toMatchObject({ item: { id, output: id + ' report' } });
+    send('experimental.job.updated', { info: { ...info, status: 'completed' } });
+  }
+});

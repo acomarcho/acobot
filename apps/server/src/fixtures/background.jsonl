@@ -1,0 +1,10 @@
+{"_do":"create","session":{"id":"ses_parent"}}
+{"_do":"prompt"}
+{"type":"session.execution.started","data":{"sessionID":"ses_parent"}}
+{"type":"session.tool.input.started","data":{"sessionID":"ses_parent","name":"subagent","id":"call_review"}}
+{"type":"session.tool.called","data":{"sessionID":"ses_parent","id":"call_review","input":{"description":"Review changes"}}}
+{"type":"session.created","data":{"sessionID":"ses_child","parentID":"ses_parent"}}
+{"type":"session.tool.progress","data":{"sessionID":"ses_parent","id":"call_review","metadata":{"sessionID":"ses_child"}}}
+{"type":"experimental.job.updated","data":{"info":{"kind":"subagent","id":"job_review","sessionID":"ses_parent","childSessionID":"ses_child","agent":"general","description":"Review changes","status":"running","time":{"started":1792990385000}}}}
+{"type":"session.tool.success","data":{"sessionID":"ses_parent","id":"call_review","content":[{"type":"text","text":"The subagent is working in the background."}],"metadata":{"sessionID":"ses_child"}}}
+{"type":"session.execution.succeeded","data":{"sessionID":"ses_parent"}}
