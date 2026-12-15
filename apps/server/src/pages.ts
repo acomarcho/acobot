@@ -38,6 +38,12 @@ export function toolDetails(db: Db, chatId: string, id: string): ToolDetails | u
   return { output: row.output, children };
 }
 
+export function settledTool(db: Db, chatId: string, id: string): Tool | undefined {
+  const row = db.get<{ item: string }>(sql`select e.item from chat_items i join events e on e.seq=i.seq
+    where i.chat_id=${chatId} and i.id=${id} and i.kind='tool' and i.pending=0`);
+  return row && JSON.parse(row.item);
+}
+
 export function pendingItems(db: Db, chatId: string) {
   return db
     .all<{ item: string }>(sql`select e.item from chat_items i join events e on e.seq=i.seq

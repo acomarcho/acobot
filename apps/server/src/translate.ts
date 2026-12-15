@@ -57,7 +57,7 @@ function fieldOf(raw: Record<string, any>): Field {
 type From = { parent?: string; subagent?: boolean };
 
 // One translator per chat. `known` is what is already stored, so an answer after a restart still finds its card.
-export function createTranslator(known: Item[] = []) {
+export function createTranslator(known: Item[] = [], settledTool?: (id: string) => Tool | undefined) {
   const tools = new Map(known.filter((i): i is Tool => i.kind === 'tool').map((i) => [i.id, i]));
   const forms = new Map(known.filter((i): i is Form => i.kind === 'form').map((i) => [i.formId, i]));
   // Bubbles being written: `<message>:<ordinal>` -> bubble.
@@ -76,6 +76,11 @@ export function createTranslator(known: Item[] = []) {
       ...(parent ? { parent } : {}),
     };
     const next = { ...before, ...patch } as Tool;
+    // A late report must not save the cached running state over a terminal result.
+    if (next.job?.status === 'running') {
+      const updates = refreshJob(id, next.job);
+      if (updates.length) return [...updates, status()];
+    }
     tools.set(id, next);
     return [save(next)];
   };
@@ -375,11 +380,20 @@ export function createTranslator(known: Item[] = []) {
     return outs;
   }
 
+  // A task can be cleared in storage without this stream receiving the final update.
+  function refreshJob(id: string, job: JobCard['job']): Out[] {
+    const card = settledTool?.(id);
+    if (card?.job?.id !== job.id || card.job.started !== job.started) return [];
+    if (card.job.status === 'running' || card.job.status === 'unknown') return [];
+    tools.set(id, card);
+    return [{ type: 'item', item: card, save: false }, ...closeSteps(id, job.childID)];
+  }
+
   function settle(): Out[] {
     foreground = false;
     const outs = [...live.values()].filter((m) => m.text).map(save);
     live.clear();
-    return [...outs, ...closeSteps()];
+    return [...outs, ...jobs().flatMap(({ id, job }) => refreshJob(id, job)), ...closeSteps()];
   }
 
   // The session a waiting card's answer goes to, or undefined if no card waits for this id.

@@ -24,7 +24,7 @@ import type { Hub } from './hub.ts';
 import type { ClientMcpConnection } from '@opencode/client/mcp';
 import { sessionOf, type Opencode } from './opencode.ts';
 import { chats, events } from './schema.ts';
-import { pendingItems, titleItems } from './pages.ts';
+import { pendingItems, settledTool, titleItems } from './pages.ts';
 import { chatTools, chatInstructions } from './history.ts';
 import { createTranslator, nextAt, type Out } from './translate.ts';
 
@@ -118,7 +118,10 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
   const row = (chatId: string) => db.select().from(chats).where(eq(chats.id, chatId)).get();
   const translatorOf = (chatId: string) => {
     let t = translators.get(chatId);
-    if (!t) translators.set(chatId, (t = createTranslator(pendingItems(db, chatId))));
+    if (!t) {
+      t = createTranslator(pendingItems(db, chatId), (id) => settledTool(db, chatId, id));
+      translators.set(chatId, t);
+    }
     return t;
   };
 
