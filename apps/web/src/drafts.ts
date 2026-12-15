@@ -1,6 +1,6 @@
 // What someone typed and has not sent yet. It lives outside the screens and is saved in this browser, so it is
 // still there after opening another chat, or reloading the page.
-import type { Access, FileRef } from '@acobot/shared';
+import type { Access, Engine, FileRef } from '@acobot/shared';
 import { useSyncExternalStore } from 'react';
 
 export type Draft = {
@@ -10,6 +10,7 @@ export type Draft = {
   // The rest is only there for a chat not started yet: what was picked for it. `newChat` is what puts it in the
   // list of chats not sent yet; a reply that belongs to a chat is not listed there.
   botId?: string;
+  engine?: Engine;
   access?: Access;
   model?: string;
   reasoning?: string;

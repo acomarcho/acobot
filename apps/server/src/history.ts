@@ -154,8 +154,8 @@ export function chatTools(
       inputSchema: { properties: { text: { type: 'string' } }, required: ['text'] },
       handler: async (args, ctx) => {
         const { from, message } = outgoing(ctx.sessionID, args.text);
-        const { botId, model, access, reasoning } = from;
-        const made = await create({ ...message, botId, model, access, reasoning }, from.id);
+        const { engine, botId, model, access, reasoning } = from;
+        const made = await create({ ...message, engine, botId, model, access, reasoning }, from.id);
         return answer({ chat: made.id });
       },
     },

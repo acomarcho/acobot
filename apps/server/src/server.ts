@@ -8,6 +8,7 @@ import {
   imageType,
   WS_PATH,
   type Access,
+  type Engine,
   type ClientEvent,
   type Decision,
   type Model,
@@ -69,8 +70,8 @@ function readBot(body: Record<string, unknown>): NewBot | null {
 async function readAutomation(
   body: Record<string, unknown>,
   bots: Bots,
-  pickable: (id: unknown) => Promise<Model | undefined>,
-  kept?: { model: string; reasoning: string },
+  pickable: (id: unknown, engine: Engine) => Promise<Model | undefined>,
+  kept?: { engine?: Engine; model: string; reasoning: string },
 ): Promise<NewAutomation | null> {
   const text = typeof body.text === 'string' ? body.text.trim() : '';
   const named = typeof body.name === 'string' ? body.name.trim() : '';
@@ -78,9 +79,11 @@ async function readAutomation(
   const bot = bots.get(body.botId);
   const model = typeof body.model === 'string' ? body.model : '';
   if (!text || !schedule || !bot || !isAccess(body.access) || typeof body.on !== 'boolean') return null;
-  const unchanged = !!kept && model === kept.model && body.reasoning === kept.reasoning;
-  const picked = unchanged ? undefined : await pickable(model);
-  if (model !== kept?.model && !picked) return null;
+  const engine = body.engine ?? kept?.engine ?? 'opencode';
+  if (engine !== 'claude' && engine !== 'opencode') return null;
+  const unchanged = !!kept && kept.engine === engine && model === kept.model && body.reasoning === kept.reasoning;
+  const picked = unchanged ? undefined : await pickable(model, engine);
+  if ((engine !== kept?.engine || model !== kept?.model) && !picked) return null;
   // A model that is gone keeps the level it was given; any other must have it.
   let reasoning: unknown;
   if (picked) reasoning = levelOf(picked, body.reasoning);
@@ -88,7 +91,7 @@ async function readAutomation(
   else reasoning = body.reasoning;
   if (typeof reasoning !== 'string') return null;
   const name = (named || text.split('\n')[0]).slice(0, 60);
-  return { ...schedule, name, text, botId: bot.id, model, reasoning, access: body.access, on: body.on };
+  return { ...schedule, engine, name, text, botId: bot.id, model, reasoning, access: body.access, on: body.on };
 }
 const NOT_AN_AUTOMATION =
   'Needs a message, a time, at least one day, a bot, a model you can pick, a reasoning level it has, an access and on or off.';
@@ -108,7 +111,8 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     });
   const known = (id: unknown) => files.find(id) !== null;
   // A model that can be picked right now, or undefined.
-  const pickable = async (id: unknown) => (await runner.models()).models.find((m) => m.id === id);
+  const pickable = async (id: unknown, engine: Engine = 'opencode') =>
+    (await runner.models(engine)).models.find((m) => m.id === id);
   const app = new Hono();
 
   // Only our own pages may talk to the server, so another website open in the same browser cannot drive the
@@ -131,7 +135,10 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
   app.post('/api/chats', async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const message = readMessage(body, known);
-    const { models, default: fallback, defaultAccess } = await runner.models();
+    const engine = body.engine ?? 'opencode';
+    if (engine !== 'claude' && engine !== 'opencode') return c.json({ error: 'Unknown engine.' }, 400);
+    const { models, default: fallback, defaultAccess, error } = await runner.models(engine);
+    if (error) return c.json({ error }, 503);
     const model = models.find((m) => m.id === (body.model ?? fallback));
     const access = body.access ?? defaultAccess;
     const bot = bots.get(body.botId ?? DEFAULT_BOT.id);
@@ -141,7 +148,7 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
         { error: 'Needs words or files, an access mode, a model you can pick, a reasoning level it has and a bot.' },
         400,
       );
-    return c.json(await runner.create({ ...message, access, model: model.id, reasoning, botId: bot.id }));
+    return c.json(await runner.create({ ...message, engine, access, model: model.id, reasoning, botId: bot.id }));
   });
 
   app.get('/api/bots', (c) => c.json(bots.list()));
@@ -182,7 +189,7 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
   });
 
   app.post('/api/chats/:id/model', async (c) => {
-    const model = await pickable((await c.req.json().catch(() => ({}))).model);
+    const model = await pickable((await c.req.json().catch(() => ({}))).model, runner.chat(c.req.param('id'))?.engine);
     if (!model) return c.json({ error: 'Not a model you can pick.' }, 400);
     const chat = await runner.setModel(c.req.param('id'), model);
     return chat ? c.json(chat) : c.json({ error: 'Chat not found.' }, 404);
@@ -193,7 +200,7 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     const { reasoning } = await c.req.json().catch(() => ({}));
     const chat = runner.chat(c.req.param('id'));
     if (!chat) return c.json({ error: 'Chat not found.' }, 404);
-    const model = await pickable(chat.model);
+    const model = await pickable(chat.model, chat.engine);
     if (!model) return c.json({ error: 'This chat has no model to reason with.' }, 400);
     const level = levelOf(model, reasoning);
     if (level === undefined) return c.json({ error: 'Not a reasoning level that model has.' }, 400);
@@ -230,18 +237,23 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     return details ? c.json(details) : c.json({ error: 'Tool not found.' }, 404);
   });
 
-  app.get('/api/models', async (c) => c.json(await runner.models()));
-  app.get('/api/commands', async (c) => c.json(await runner.commands()));
+  app.get('/api/models', async (c) =>
+    c.json(await runner.models(c.req.query('engine') === 'claude' ? 'claude' : 'opencode')),
+  );
+  app.get('/api/commands', async (c) =>
+    c.json(await runner.commands(c.req.query('engine') === 'claude' ? 'claude' : 'opencode')),
+  );
 
   // Saves the defaults that were sent, each of which must be one that can be picked.
   app.post('/api/settings', async (c) => {
-    const { defaultModel, defaultAccess } = await c.req.json().catch(() => ({}));
-    if (defaultModel !== undefined && !(await pickable(defaultModel)))
+    const { defaultModel, defaultAccess, engine = 'opencode' } = await c.req.json().catch(() => ({}));
+    if (engine !== 'claude' && engine !== 'opencode') return c.json({ error: 'Unknown engine.' }, 400);
+    if (defaultModel !== undefined && !(await pickable(defaultModel, engine)))
       return c.json({ error: 'Not a model you can pick.' }, 400);
     if (defaultAccess !== undefined && !isAccess(defaultAccess)) return c.json({ error: 'Not an access mode.' }, 400);
-    if (defaultModel) setSetting(db, 'defaultModel', defaultModel);
+    if (defaultModel) setSetting(db, engine === 'claude' ? 'claudeModel' : 'defaultModel', defaultModel);
     if (defaultAccess) setSetting(db, 'defaultAccess', defaultAccess);
-    return c.json(await runner.models());
+    return c.json(await runner.models(engine));
   });
 
   // The speech models, which are on disk, downloading, or offered. The words of a take go through the same voice.
@@ -354,6 +366,7 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     const old = automations.find(c.req.param('id'));
     if (!old) return c.json({ error: 'Automation not found.' }, 404);
     const automation = await readAutomation(await c.req.json().catch(() => ({})), bots, pickable, {
+      engine: old.engine,
       model: old.model,
       reasoning: old.reasoning,
     });

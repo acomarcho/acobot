@@ -1,4 +1,13 @@
-import { ACCESS, VOICE_PATH, type Bot, type NewBot, type Settings as Defaults, type VoiceModels } from '@acobot/shared';
+import {
+  ACCESS,
+  ENGINES,
+  type Engine,
+  VOICE_PATH,
+  type Bot,
+  type NewBot,
+  type Settings as Defaults,
+  type VoiceModels,
+} from '@acobot/shared';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { ArrowLeft, Bot as BotIcon, Check, ChevronRight, Plus } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -372,7 +381,8 @@ function Dictation() {
 }
 
 function Settings() {
-  const { models, setDefault, reload } = useModels();
+  const [engine, setEngine] = useState<Engine>('opencode');
+  const { models, setDefault, reload } = useModels(engine);
   const save = (settings: Partial<Defaults>) => void setDefault(settings).catch((err) => alert(err.message));
   const loading = <div className="h-11 animate-pulse rounded-xl bg-muted" />;
   return (
@@ -386,14 +396,30 @@ function Settings() {
       <Section title="Bots" hint="Each bot has its own prompt and its own memory. Pick one when you start a chat.">
         <Bots />
       </Section>
-      <Section
-        title="Providers"
-        hint="Where models come from. Add a key to use a provider's models; it stays on this machine and is never shown again."
-      >
-        <Providers onChange={reload} />
-      </Section>
-      <Section title="Default model" hint="New chats start on this model.">
-        {models ? (
+      <div className="mx-auto max-w-xl px-4 pt-4">
+        <div role="group" aria-label="Engine settings" className="flex rounded-xl bg-muted p-1">
+          {Object.entries(ENGINES).map(([id, name]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={engine === id}
+              onClick={() => setEngine(id as Engine)}
+              className="flex-1 rounded-lg py-2 text-sm font-medium text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm"
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+      </div>
+      <Section title="Default model" hint={`New ${ENGINES[engine]} chats and automations start on this model.`}>
+        {models?.error ? (
+          <div role="alert" className="text-sm text-bad">
+            {models.error}{' '}
+            <button type="button" onClick={reload} className="underline">
+              Retry
+            </button>
+          </div>
+        ) : models ? (
           <ModelPicker
             models={models.models}
             value={models.default}
@@ -404,6 +430,14 @@ function Settings() {
           loading
         )}
       </Section>
+      {engine === 'opencode' && (
+        <Section
+          title="Providers"
+          hint="Where models come from. Add a key to use a provider's models; it stays on this machine and is never shown again."
+        >
+          <Providers onChange={reload} />
+        </Section>
+      )}
       <Section
         title="Dictation"
         hint="Where the mic in the message box gets its words. It runs here, on the machine with the server, so nothing said leaves this computer."

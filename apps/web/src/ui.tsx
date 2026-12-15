@@ -1,5 +1,7 @@
 import {
   ACCESS,
+  ENGINES,
+  type Engine,
   reasoningName,
   type Access,
   type Bot,
@@ -566,13 +568,15 @@ function AskCard({ chatId, part }: { chatId: string; part: Tool }) {
         >
           Allow once
         </button>
-        <button
-          disabled={busy}
-          onClick={() => reply('always')}
-          className="rounded-full bg-muted px-3.5 py-1.5 disabled:opacity-50"
-        >
-          Always allow
-        </button>
+        {part.ask?.canAlways !== false && (
+          <button
+            disabled={busy}
+            onClick={() => reply('always')}
+            className="rounded-full bg-muted px-3.5 py-1.5 disabled:opacity-50"
+          >
+            Always allow
+          </button>
+        )}
         <button
           disabled={busy}
           onClick={() => reply('reject')}
@@ -874,7 +878,10 @@ export function Messages({
   historical?: boolean;
 }) {
   // A subagent's steps show inside its card, not in the chat's own flow.
-  const top = items.filter((item) => !item.parent);
+  // A nested tool still needs a visible approval outside its collapsed parent.
+  const top = items
+    .filter((item) => !item.parent || (item.kind === 'tool' && item.ask?.state === 'pending'))
+    .map((item) => (item.parent ? { ...item, parent: undefined } : item));
   const nested = nestedOf(items);
   const jobs = items.filter((item): item is Tool => item.kind === 'tool' && item.job?.status === 'running');
   return (
@@ -888,6 +895,14 @@ export function Messages({
           ))}
         </NestedCtx.Provider>
       </ChatIdCtx.Provider>
+      {!historical && !!chat.pending?.length && (
+        <Card>
+          <div className="flex items-center gap-2 text-sm">
+            <Loader2 className="size-4 shrink-0 animate-spin" />
+            <span className="whitespace-pre-line">{chat.pending.join('\n')}</span>
+          </div>
+        </Card>
+      )}
       {!historical && jobs.length > 0 && (
         <Card>
           <div className="space-y-2">
@@ -920,7 +935,7 @@ export function Messages({
 // How full the model's context window was after its latest call, as a small bar and "15K / 1M". It sits in the
 // message flow, so it scrolls with the chat and can never cover the box below.
 function ContextBar({ chat }: { chat: Chat }) {
-  const { models } = useModels();
+  const { models } = useModels(chat.engine);
   const used = chat.contextUsed;
   const max = models?.models.find((m) => m.id === chat.model)?.context ?? 0;
   if (used === null || !max) return null;
@@ -1332,9 +1347,10 @@ export function Composer({
   onReply?: () => void;
 }) {
   const { createChat, sendMessage, setAccess, setModel, setReasoning, stop } = useApp();
-  const { models } = useModels();
   // What was typed here and has not been sent yet. It outlives this screen.
   const draft = useDraft(draftId);
+  const engine = chat?.engine ?? draft.engine ?? 'opencode';
+  const { models, reload } = useModels(engine);
   const { text, uploads } = draft;
   const edit = (patch: Partial<Draft>) => editDraft(draftId, chat ? patch : { ...patch, newChat: true });
   // The access a new chat will start with, once picked. Until then, the server's default. What the pill shows is
@@ -1352,10 +1368,11 @@ export function Composer({
   const ref = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   // A chat waiting for an answer can be stopped too.
-  const busy = chat?.status === 'working' || chat?.status === 'needs';
+  const busy =
+    chat?.status === 'working' || chat?.status === 'needs' || (engine === 'claude' && chat?.status === 'background');
   const uploading = uploads.some((u) => !u.ref);
   const ready = (text.trim() || uploads.length) && !uploading && !sending;
-  const commands = useCommands();
+  const commands = useCommands(engine);
   // The take being recorded, if any, and where in the draft its words go when it stops.
   const voice = useVoice();
   const into = useRef(0);
@@ -1394,8 +1411,8 @@ export function Composer({
   // The list can get shorter while the menu is open (a skill removed, or the first one landing), so the lit one is
   // kept inside it rather than pointing at nothing.
   const active = menu ? Math.min(lit, menu.items.length - 1) : 0;
-  // One list for the whole app, asked for once, so the first `/` has it.
-  useEffect(primeCommands, []);
+  // Prime the selected engine before the first slash.
+  useEffect(() => primeCommands(engine), [engine]);
   // Every time a `/` is typed it asks again, so a skill written a moment ago is in it. While the ask keeps failing it
   // keeps asking, so a thread that lost its one request fills in on its own instead of staying empty.
   useEffect(() => {
@@ -1403,7 +1420,7 @@ export function Composer({
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const ask = (wait: number) => {
-      void refreshCommands().then((landed) => {
+      void refreshCommands(engine).then((landed) => {
         if (!landed && !stopped) timer = setTimeout(() => ask(Math.min(wait * 2, MENU_RETRY_MAX_MS)), wait);
       });
     };
@@ -1412,7 +1429,7 @@ export function Composer({
       stopped = true;
       clearTimeout(timer);
     };
-  }, [picking]);
+  }, [picking, engine]);
   const edited = () => {
     edit({ text: ref.current!.value });
     setCaret(ref.current!.selectionStart);
@@ -1465,6 +1482,7 @@ export function Composer({
           await createChat({
             ...body,
             access,
+            engine,
             botId: draft.botId,
             // Name the model once one (or a level) is picked; until then the chat starts on the server's default,
             // even when the list could not be loaded.
@@ -1510,6 +1528,14 @@ export function Composer({
       className="@container relative rounded-[22px] border border-border bg-card p-1.5"
     >
       {menu && <CommandMenu items={menu.items} active={active} onActive={setLit} onPick={pick} />}
+      {models?.error && (
+        <p role="alert" className="px-2.5 py-1.5 text-xs text-bad">
+          {models.error}{' '}
+          <button type="button" className="underline" onClick={reload}>
+            Retry
+          </button>
+        </p>
+      )}
       {voice.error && (
         <p role="alert" className="px-2.5 py-1.5 text-xs text-bad">
           {voice.error}
@@ -1571,6 +1597,14 @@ export function Composer({
               {bots.length > 0 && (
                 <BotPill bots={bots} value={botId} onChange={chat ? undefined : (id) => edit({ botId: id })} />
               )}
+              {chat ? (
+                <span className="px-2 text-xs text-muted-foreground">{ENGINES[engine]}</span>
+              ) : (
+                <EnginePicker
+                  value={engine}
+                  onChange={(engine) => edit({ engine, model: undefined, reasoning: undefined })}
+                />
+              )}
               <AccessPill
                 access={access}
                 onChange={(a) =>
@@ -1578,8 +1612,11 @@ export function Composer({
                 }
               />
               {/* The model and its level stay together on one line, which is their own line on phones. */}
-              {models && (
-                <div className="flex min-w-0 items-center gap-1 max-md:basis-full">
+              {models && !models.error && (
+                <fieldset
+                  disabled={engine === 'claude' && busy}
+                  className="flex min-w-0 items-center gap-1 max-md:basis-full disabled:opacity-60"
+                >
                   <ModelPicker
                     up
                     models={models.models}
@@ -1594,7 +1631,7 @@ export function Composer({
                     onChange={chooseReasoning}
                     className="flex max-w-full items-center gap-1 rounded-full px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted"
                   />
-                </div>
+                </fieldset>
               )}
             </div>
             {/* The mic sits above the send where a narrow box has no room beside it, and beside it from 390 px of
@@ -1811,5 +1848,22 @@ export function Details({ chat, onClose }: { chat: Chat; onClose: () => void }) 
         </section>
       </div>
     </div>
+  );
+}
+
+export function EnginePicker({ value, onChange }: { value: Engine; onChange: (engine: Engine) => void }) {
+  return (
+    <select
+      aria-label="Engine"
+      value={value}
+      onChange={(e) => onChange(e.target.value as Engine)}
+      className="rounded-full bg-card px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted"
+    >
+      {Object.entries(ENGINES).map(([id, name]) => (
+        <option key={id} value={id}>
+          {name}
+        </option>
+      ))}
+    </select>
   );
 }

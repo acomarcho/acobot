@@ -60,6 +60,8 @@ export type Db = ReturnType<typeof openDb>;
 // The columns the web app sees.
 export const chatCols = {
   id: chats.id,
+  engine: chats.engine,
+  pending: chats.pending,
   botId: chats.botId,
   title: chats.title,
   preview: chats.preview,

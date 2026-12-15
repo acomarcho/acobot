@@ -1,6 +1,7 @@
 import {
   reasoningName,
   type Access,
+  type Engine,
   type Bot,
   type Chat,
   type Command,
@@ -14,7 +15,8 @@ import {
   type NewMessage,
   type Status,
 } from '@acobot/shared';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
+import { createClaude, discoverClaude, claudeTitle } from './claude.ts';
 import { randomUUID } from 'node:crypto';
 import { relative } from 'node:path';
 import type { Bots } from './bots.ts';
@@ -158,12 +160,60 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
   }
 
   // A chat that stops working or needs someone is unread, unless someone is looking at it.
-  function setStatus(chatId: string, status: Status) {
+  function setStatus(chatId: string, status: Status, pending?: string[]) {
     const before = row(chatId);
-    if (!before || before.status === status) return;
+    if (!before) return;
+    const changed = before.status !== status;
+    if (!changed && (!pending || JSON.stringify(before.pending ?? []) === JSON.stringify(pending))) return;
     const unread = before.unread || ((status === 'idle' || status === 'needs') && !hub.watching(chatId));
-    setChat(chatId, { status, statusAt: Date.now(), unread });
+    setChat(chatId, {
+      status,
+      statusAt: changed ? Date.now() : before.statusAt,
+      unread,
+      ...(pending && { pending: pending.length ? pending : null }),
+    });
   }
+
+  function interrupted(id: string, text: string, stopped = false) {
+    for (const item of pendingItems(db, id)) {
+      if (item.kind === 'form') apply(id, [{ type: 'item', save: true, item: { ...item, state: 'expired' } }]);
+      if (item.kind === 'tool')
+        apply(id, [
+          {
+            type: 'item',
+            save: true,
+            item: {
+              ...item,
+              state: 'failed',
+              ask: item.ask?.state === 'pending' ? { ...item.ask, state: 'expired' } : item.ask,
+            },
+          },
+        ]);
+    }
+    apply(id, [
+      { type: 'item', save: true, item: { id: randomUUID(), at: nextAt(), kind: stopped ? 'notice' : 'error', text } },
+    ]);
+    setStatus(id, 'idle', []);
+  }
+  const claude = createClaude(opts.home, {
+    emit: apply,
+    interrupted,
+    tools: (id) =>
+      chatTools(
+        db,
+        () => id,
+        (body, from) => create(body, null, from),
+        send,
+      ),
+    saveSession: (id, sessionId) => db.update(chats).set({ sessionId }).where(eq(chats.id, id)).run(),
+    status: setStatus,
+  });
+  for (const chat of db.select().from(chats).where(eq(chats.engine, 'claude')).all())
+    if (chat.status !== 'idle')
+      interrupted(
+        chat.id,
+        'The server restarted while Claude Code was busy. Pending work was interrupted. Send a message to continue.',
+      );
 
   // One event that cannot be handled is logged and skipped. Letting it throw would drop the stream for every chat.
   // Subagents run in sessions of their own: subagent session -> its chat and the card that started it. `pending`
@@ -175,7 +225,11 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
   function chatOf(sessionId: string) {
     const known = sessions.get(sessionId) ?? subagents.get(sessionId)?.chat;
     if (known) return known;
-    const id = db.select({ id: chats.id }).from(chats).where(eq(chats.sessionId, sessionId)).get()?.id;
+    const id = db
+      .select({ id: chats.id })
+      .from(chats)
+      .where(and(eq(chats.engine, 'opencode'), eq(chats.sessionId, sessionId)))
+      .get()?.id;
     if (id) sessions.set(sessionId, id);
     return id;
   }
@@ -226,7 +280,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
   }
 
   const jobOf = (chatId: string, id: string) =>
-    row(chatId) &&
+    row(chatId)?.engine === 'opencode' &&
     translatorOf(chatId)
       .jobs()
       .find((t) => t.id === id)?.job;
@@ -257,7 +311,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
 
   // Subscribe before taking the snapshot so a job ending during the requests cannot be lost.
   async function reconcile(server: Oc, signal: AbortSignal) {
-    const rows = db.select().from(chats).all();
+    const rows = db.select().from(chats).where(eq(chats.engine, 'opencode')).all();
     const [active, jobs] = await Promise.all([
       server.client.session.active(),
       snapshot((options) => server.client.experimental.job.list({ status: 'running' }, options), signal),
@@ -373,6 +427,15 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     // A queued message does not answer a pending approval or form.
     if (chat.status === 'idle') setStatus(chatId, 'working');
     try {
+      if (chat.engine === 'claude') {
+        return claude.send(
+          chat,
+          text,
+          attached,
+          bots.get(chat.botId)!.memory,
+          [chat.brief, chatInstructions, VIEWER].join('\n\n'),
+        );
+      }
       if (text === `/${COMPACT.name}`) return void (await client().session.compact({ sessionID: chat.sessionId }));
       if (!instructed.has(chatId)) {
         await client().session.instructions.entry.put({
@@ -402,7 +465,8 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     } catch (err) {
       // Show delivery errors in the destination and report them to the sending tool too.
       const current = row(chatId);
-      if (current) {
+      if (current?.engine === 'claude') interrupted(chatId, 'Could not send to Claude Code: ' + (err as Error).message);
+      else if (current) {
         apply(chatId, [
           {
             type: 'item',
@@ -434,7 +498,8 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
   // to get an error instead. Now it gets the list found a moment ago, or acobot's own command when there is none yet:
   // that one needs no OpenCode.
   let foundCommands: Command[] = [COMPACT];
-  async function commands(): Promise<Command[]> {
+  async function commands(engine: Engine = 'opencode'): Promise<Command[]> {
+    if (engine === 'claude') return [COMPACT, ...(await discoverClaude(opts.home)).commands];
     try {
       return (foundCommands = [COMPACT, ...(await skills())]);
     } catch {
@@ -446,16 +511,22 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
   // chat itself works on. Chats from before models could be picked have none, and get OpenCode's default.
   // A blank answer keeps the old title.
   async function retitle(chatId: string) {
-    const model = row(chatId)?.model;
+    const chat = row(chatId);
+    const model = chat?.model;
     const messages = titleItems(db, chatId, TITLE_MESSAGES).map((m) => {
       if (m.kind === 'tool') return `Tool: ${m.name} ${m.detail}`;
       const attached = m.files?.length ? ` [attached: ${m.files.map((f) => f.name).join(', ')}]` : '';
       return `${m.by === 'user' ? 'User' : 'Assistant'}: ${m.text.slice(0, TITLE_MESSAGE_CHARS)}${attached}`;
     });
-    const { text } = await client().generate.text({
-      prompt: `Write a short title, at most 6 words, for the chat below. Answer with the title only.\n\n${messages.join('\n\n')}`,
-      ...(model && { model: refOf(model) }),
-    });
+    const text =
+      chat?.engine === 'claude'
+        ? await claudeTitle(messages.join('\n\n'))
+        : (
+            await client().generate.text({
+              prompt: `Write a short title, at most 6 words, for the chat below. Answer with the title only.\n\n${messages.join('\n\n')}`,
+              ...(model && { model: refOf(model) }),
+            })
+          ).text;
     // Models sometimes wrap the title in quotes or add lines after it.
     const title = text
       .trim()
@@ -473,18 +544,25 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     const bot = bots.get(body.botId)!;
     // Read first: if the memory cannot be read, no session is left behind.
     const brief = bots.brief(bot);
-    const session = await client().session.create({
-      location: { directory: opts.home },
-      ...(body.model && { model: refOf(body.model, body.reasoning) }),
-      permissions: rules(body.access, bot),
-    });
-    await client().session.instructions.entry.put({ sessionID: session.id, key: BOT_KEY, value: brief });
+    const engine = body.engine;
+    const session =
+      engine === 'claude'
+        ? { id: 'new:' + randomUUID() }
+        : await client().session.create({
+            location: { directory: opts.home },
+            ...(body.model && { model: refOf(body.model, body.reasoning) }),
+            permissions: rules(body.access, bot),
+          });
+    if (engine === 'opencode')
+      await client().session.instructions.entry.put({ sessionID: session.id, key: BOT_KEY, value: brief });
     const now = Date.now();
     const chat = db
       .insert(chats)
       .values({
         id: randomUUID(),
         botId: bot.id,
+        engine,
+        brief: engine === 'claude' ? brief : null,
         sessionId: session.id,
         title: body.text.split('\n')[0].slice(0, 70) || filesOf(body.files)[0].name,
         access: body.access,
@@ -525,7 +603,23 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     // What can be picked, and what new chats start on. The model: the saved default, else OpenCode's own, else the
     // first one; a default that is no longer on the list (gone, or not one the picker shows) is passed over. The
     // access: the saved default, else Ask first.
-    async models(): Promise<Models> {
+    async models(engine: Engine = 'opencode'): Promise<Models> {
+      const defaultAccess = (getSetting(db, 'defaultAccess') || 'ask') as Access;
+      if (engine === 'claude') {
+        try {
+          const { models } = await discoverClaude(opts.home);
+          if (!models.length) throw new Error('No models available for this account.');
+          const saved = getSetting(db, 'claudeModel');
+          return { models, default: models.find((m) => m.id === saved)?.id ?? models[0].id, defaultAccess };
+        } catch (err) {
+          return {
+            models: [],
+            default: '',
+            defaultAccess,
+            error: 'Claude Code unavailable. ' + (err as Error).message,
+          };
+        }
+      }
       const [list, fallback, providers] = await Promise.all([
         client().model.list({}),
         client().model.default({}),
@@ -550,7 +644,6 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
         );
       const listed = (id?: string | null) => !!id && models.some((m) => m.id === id);
       const first = [getSetting(db, 'defaultModel'), fallback.data && idOf(fallback.data), models[0]?.id];
-      const defaultAccess = (getSetting(db, 'defaultAccess') || 'ask') as Access;
       return { models, default: first.find(listed) ?? '', defaultAccess };
     },
 
@@ -611,7 +704,9 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     async setAccess(chatId: string, access: Access) {
       const chat = row(chatId);
       if (!chat) return null;
-      await client().session.update({ sessionID: chat.sessionId, permissions: rules(access, bots.get(chat.botId)!) });
+      if (chat.engine === 'claude') claude.access(chatId, access);
+      else
+        await client().session.update({ sessionID: chat.sessionId, permissions: rules(access, bots.get(chat.botId)!) });
       return setChat(chatId, { access }, false);
     },
 
@@ -621,7 +716,8 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
       const chat = row(chatId);
       if (!chat) return null;
       const reasoning = model.levels.includes(chat.reasoning) ? chat.reasoning : '';
-      await client().session.switchModel({ sessionID: chat.sessionId, model: refOf(model.id, reasoning) });
+      if (chat.engine === 'claude') claude.reconfigure(chat);
+      else await client().session.switchModel({ sessionID: chat.sessionId, model: refOf(model.id, reasoning) });
       const level = reasoning ? ` · ${reasoningName(reasoning)}` : '';
       const notice: Item = {
         id: randomUUID(),
@@ -637,7 +733,8 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     async setReasoning(chatId: string, reasoning: string) {
       const chat = row(chatId);
       if (!chat) return null;
-      await client().session.switchModel({ sessionID: chat.sessionId, model: refOf(chat.model, reasoning) });
+      if (chat.engine === 'claude') claude.reconfigure(chat);
+      else await client().session.switchModel({ sessionID: chat.sessionId, model: refOf(chat.model, reasoning) });
       const notice: Item = {
         id: randomUUID(),
         at: nextAt(),
@@ -650,6 +747,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
 
     // False when nothing in the chat waits for this answer.
     async answer(chatId: string, requestId: string, decision: Decision) {
+      if (row(chatId)?.engine === 'claude') return claude.answer(chatId, requestId, decision);
       const sessionID = row(chatId) && translatorOf(chatId).askedBy(requestId);
       if (!sessionID) return false;
       await client().permission.reply({
@@ -662,6 +760,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     },
 
     async answerForm(chatId: string, formId: string, answer: Record<string, string | string[]>) {
+      if (row(chatId)?.engine === 'claude') return claude.answer(chatId, formId, answer);
       const sessionID = row(chatId) && translatorOf(chatId).askedBy(formId);
       if (!sessionID) return false;
       await client().session.form.reply({ sessionID, formID: formId, answer });
@@ -677,7 +776,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
 
     async shellOutput(chatId: string, id: string) {
       const job = jobOf(chatId, id);
-      if (!job?.shellID) return;
+      if (!job || !job.shellID) return;
       const input = { id: job.shellID, location: { directory: opts.home }, limit: 4096 };
       const { data } = await client().shell.output(input);
       if (data.size <= data.cursor) return data.output;
@@ -686,6 +785,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
 
     async stop(chatId: string) {
       const chat = row(chatId);
+      if (chat?.engine === 'claude') return claude.stop(chatId);
       if (chat) await client().session.interrupt({ sessionID: chat.sessionId });
     },
 
@@ -698,9 +798,12 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     async remove(chatId: string) {
       const chat = row(chatId);
       if (!chat) return false;
-      await oc?.client.session
-        .remove({ sessionID: chat.sessionId })
-        .catch((err) => console.error('Could not remove an OpenCode session:', err.message));
+      if (chat.engine === 'claude')
+        await claude.remove(chat).catch((err) => console.error('Could not remove a Claude Code session:', err.message));
+      else
+        await oc?.client.session
+          .remove({ sessionID: chat.sessionId })
+          .catch((err) => console.error('Could not remove an OpenCode session:', err.message));
       db.transaction((tx) => {
         tx.delete(events).where(eq(events.chatId, chatId)).run();
         tx.delete(chats).where(eq(chats.id, chatId)).run();
@@ -723,7 +826,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     },
 
     // Bubbles still being written, for someone who opens the chat mid-answer.
-    live: (chatId: string) => translators.get(chatId)?.live() ?? [],
+    live: (chatId: string) => translators.get(chatId)?.live() ?? claude.live(chatId),
   };
 }
 

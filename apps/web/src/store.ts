@@ -2,6 +2,7 @@ import {
   AUTOMATIONS_PATH,
   WS_PATH,
   type Access,
+  type Engine,
   type Automation,
   type Bot,
   type Chat,
@@ -230,7 +231,10 @@ export function catalog<T>(initial: T, load: () => Promise<T>) {
     },
   };
 }
-const modelsList = catalog<Models | null>(null, () => request('/api/models'));
+const catalogs = {
+  opencode: catalog<Models | null>(null, () => request('/api/models')),
+  claude: catalog<Models | null>(null, () => request('/api/models?engine=claude')),
+};
 const botsList = catalog<Bot[]>([], () => request('/api/bots'));
 function useCatalog<T>(list: ReturnType<typeof catalog<T>>) {
   const value = useSyncExternalStore(list.subscribe, list.get, list.get);
@@ -239,10 +243,18 @@ function useCatalog<T>(list: ReturnType<typeof catalog<T>>) {
   }, [list]);
   return value;
 }
-export function useModels() {
+export function useModels(engine: Engine = 'opencode') {
+  const modelsList = catalogs[engine];
   const models = useCatalog(modelsList);
-  const setDefault = async (settings: Partial<Settings>) =>
-    modelsList.set(await request<Models>('/api/settings', settings));
+  const setDefault = async (settings: Partial<Settings>) => {
+    const saved = await request<Models>('/api/settings', { ...settings, engine });
+    modelsList.set(saved);
+    if (settings.defaultAccess) {
+      const other = catalogs[engine === 'claude' ? 'opencode' : 'claude'];
+      const previous = other.get();
+      if (previous) other.set({ ...previous, defaultAccess: saved.defaultAccess });
+    }
+  };
   return { models, setDefault, reload: () => void modelsList.refresh(true) };
 }
 

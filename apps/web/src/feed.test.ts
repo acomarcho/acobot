@@ -5,6 +5,7 @@ import { catalog, chatSections } from './store';
 import { results } from './search';
 
 const chat = (id: string, botId = 'bot'): Chat => ({
+  engine: 'opencode',
   id,
   botId,
   title: 'Build ' + id,

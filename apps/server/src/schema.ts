@@ -1,5 +1,5 @@
 // Database tables. After changing this file, run `pnpm db:generate` to create a migration.
-import type { Access, Item, Status } from '@acobot/shared';
+import type { Access, Engine, Item, Status } from '@acobot/shared';
 import { sql } from 'drizzle-orm';
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
@@ -19,6 +19,7 @@ export const automations = sqliteTable('automations', {
   botId: text('bot_id')
     .notNull()
     .references(() => bots.id),
+  engine: text('engine').$type<Engine>().notNull().default('opencode'),
   model: text('model').notNull(),
   // The model's reasoning level, or '' for its own default.
   reasoning: text('reasoning').notNull().default(''),
@@ -32,17 +33,20 @@ export const automations = sqliteTable('automations', {
   createdAt: integer('created_at').notNull(),
 });
 
-// One chat is one OpenCode session.
+// Claude needs the original bot instructions again when resuming a session.
 export const chats = sqliteTable('chats', {
   id: text('id').primaryKey(),
   botId: text('bot_id')
     .notNull()
     .references(() => bots.id),
+  brief: text('brief'),
+  pending: text('pending', { mode: 'json' }).$type<string[]>(),
   sessionId: text('session_id').notNull().unique(),
   title: text('title').notNull(),
   // The start of the last thing said, shown under the title in the list.
   preview: text('preview').notNull().default(''),
   access: text('access').$type<Access>().notNull(),
+  engine: text('engine').$type<Engine>().notNull().default('opencode'),
   model: text('model').notNull().default(''),
   // The model's reasoning level, or '' for its own default.
   reasoning: text('reasoning').notNull().default(''),
