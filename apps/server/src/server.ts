@@ -167,6 +167,13 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     return c.json({ ok: true });
   });
 
+  app.post('/api/chats/:id/pin', async (c) => {
+    const pinned = (await c.req.json().catch(() => null))?.pinned;
+    if (typeof pinned !== 'boolean') return c.json({ error: 'Expected a boolean pin state.' }, 400);
+    const chat = runner.pin(c.req.param('id'), pinned);
+    return chat ? c.json(chat) : c.json({ error: 'Chat not found.' }, 404);
+  });
+
   app.post('/api/chats/:id/access', async (c) => {
     const { access } = await c.req.json().catch(() => ({}));
     if (!isAccess(access)) return c.json({ error: 'Not an access mode.' }, 400);
@@ -321,6 +328,16 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     if (!answer || typeof answer !== 'object') return c.json({ error: 'Not an answer.' }, 400);
     const ok = await runner.answerForm(c.req.param('id'), c.req.param('formId'), answer);
     return ok ? c.json({ ok }) : c.json({ error: 'Nothing waits for this answer.' }, 404);
+  });
+
+  app.post('/api/chats/:id/jobs/:job/cancel', async (c) => {
+    const ok = await runner.cancelJob(c.req.param('id'), c.req.param('job'));
+    return ok ? c.json({ ok }) : c.json({ error: 'Task is no longer running.' }, 404);
+  });
+
+  app.get('/api/chats/:id/jobs/:job/output', async (c) => {
+    const output = await runner.shellOutput(c.req.param('id'), c.req.param('job'));
+    return output === undefined ? c.json({ error: 'Command is no longer running.' }, 404) : c.json({ output });
   });
 
   app.post('/api/chats/:id/stop', async (c) => {

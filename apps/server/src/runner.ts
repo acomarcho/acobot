@@ -25,7 +25,7 @@ import type { ClientMcpConnection } from '@opencode/client/mcp';
 import { sessionOf, type Opencode } from './opencode.ts';
 import { chats, events } from './schema.ts';
 import { pendingItems, titleItems } from './pages.ts';
-import { historyTools } from './history.ts';
+import { chatTools, chatInstructions } from './history.ts';
 import { createTranslator, nextAt, type Out } from './translate.ts';
 
 // The part of a running OpenCode server the runner needs. Tests pass a stand-in.
@@ -54,6 +54,7 @@ export const DECLINED = 'The user declined this. Do not try it another way; say 
 
 // The key the bot's prompt and memory are stored under in each session's instructions. OpenCode allows [a-z0-9._-] only.
 const BOT_KEY = 'acobot.bot';
+const VIEWER = `Show local images and HTML pages inline in your reply using Markdown image syntax for both, e.g. ![Chart](/absolute/path/chart.png) or ![Report](/absolute/path/report.html). Use actual absolute paths. Keep each file under 25 MB. Make HTML self-contained with inline scripts, styles and embedded images. The viewer blocks network requests.`;
 
 // A stream that drops is opened again after this long.
 const RETRY_MS = 1000;
@@ -157,7 +158,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
   function setStatus(chatId: string, status: Status) {
     const before = row(chatId);
     if (!before || before.status === status) return;
-    const unread = before.unread || (status !== 'working' && !hub.watching(chatId));
+    const unread = before.unread || ((status === 'idle' || status === 'needs') && !hub.watching(chatId));
     setChat(chatId, { status, statusAt: Date.now(), unread });
   }
 
@@ -204,22 +205,97 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     const chatId = chat;
     if (!chatId) return;
     // From a subagent: its steps and questions. Its turn's start and end, text and usage stay out of the chat.
-    if (sub && !/^(permission\.|form\.|session\.tool\.(input\.started|called|success|failed))/.test(event.type)) return;
+    if (
+      sub &&
+      !/^(experimental\.job\.updated|session\.inbox\.enqueued|session\.synthetic|permission\.|form\.|session\.tool\.(input\.started|called|progress|success|failed))/.test(
+        event.type,
+      )
+    )
+      return;
     if (sub && event.type.startsWith('session.tool.') && !sub.card) return;
     try {
-      apply(chatId, translatorOf(chatId).translate(event, sub && { parent: sub.card, subagent: true }));
+      const translator = translatorOf(chatId);
+      apply(chatId, translator.translate(event, sub && { parent: sub.card, subagent: true }));
+      if (event.type === 'experimental.job.updated') linkChildren(chatId);
     } catch (err) {
       console.error(`Could not handle OpenCode event ${event.type}:`, err);
     }
   }
 
-  // After (re)connecting, chats that think they are busy but whose session is not running any more are settled:
-  // their open cards can never be answered now.
-  async function reconcile(server: Oc) {
-    const active = await server.client.session.active();
-    for (const chat of db.select().from(chats).all()) {
-      if (chat.status === 'idle' || chat.sessionId in active) continue;
-      apply(chat.id, [...translatorOf(chat.id).settle(), { type: 'status', status: 'idle' }]);
+  const jobOf = (chatId: string, id: string) =>
+    row(chatId) &&
+    translatorOf(chatId)
+      .jobs()
+      .find((t) => t.id === id)?.job;
+
+  function linkChildren(chat: string) {
+    for (const card of translatorOf(chat).jobs())
+      if (card.job?.childID) subagents.set(card.job.childID, { chat, card: card.id });
+  }
+
+  // Experimental endpoints can be missing on older servers. A failed snapshot must not
+  // prevent the event stream from delivering replies and questions.
+  async function snapshot<T>(
+    read: (options: { signal: AbortSignal }) => Promise<T>,
+    signal: AbortSignal,
+    delays = [0, 0],
+  ) {
+    for (const [index, delay] of delays.entries()) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      if (signal.aborted) return;
+      try {
+        return await read({ signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]) });
+      } catch (err) {
+        if (!signal.aborted && index === delays.length - 1)
+          console.error('Could not recover OpenCode jobs:', (err as Error).message);
+      }
+    }
+  }
+
+  // Subscribe before taking the snapshot so a job ending during the requests cannot be lost.
+  async function reconcile(server: Oc, signal: AbortSignal) {
+    const rows = db.select().from(chats).all();
+    const [active, jobs] = await Promise.all([
+      server.client.session.active(),
+      snapshot((options) => server.client.experimental.job.list({ status: 'running' }, options), signal),
+    ]);
+    if (server !== oc) return;
+    for (const chat of rows) {
+      const known = translators.get(chat.id) ?? (chat.status !== 'idle' ? translatorOf(chat.id) : undefined);
+      const pending = known?.jobs() ?? [];
+      const family = new Set([chat.sessionId]);
+      for (const { job } of pending) {
+        family.add(job.sessionID);
+        if (job.childID) family.add(job.childID);
+      }
+      for (const id of family)
+        for (const job of jobs ?? [])
+          if (job.sessionID === id && job.kind === 'subagent') family.add(job.childSessionID);
+      const running = jobs?.filter((job) => family.has(job.sessionID));
+      if (!running?.length && chat.status === 'idle' && !(chat.sessionId in active)) continue;
+      const missed = running
+        ? pending.filter((t) => !running.some((job) => job.id === t.job.id && job.time.started === t.job.started))
+        : [];
+      if (!row(chat.id)) continue;
+      const translator = translatorOf(chat.id);
+      apply(chat.id, translator.restore(chat.sessionId in active, running ?? [], missed));
+      // Read missed reports independently so an unavailable history endpoint cannot hold up live events.
+      for (const sessionID of new Set(missed.map((t) => t.job.sessionID))) {
+        const cards = missed.filter((t) => t.job.sessionID === sessionID);
+        void snapshot(
+          (options) => server.client.message.list({ sessionID, type: 'synthetic', order: 'desc', limit: 100 }, options),
+          signal,
+          [0, 0, RETRY_MS, 5 * RETRY_MS],
+        ).then((page) => {
+          if (!page || signal.aborted || server !== oc || !row(chat.id)) return;
+          const reports = page.data.filter((m) => m.type === 'synthetic');
+          apply(chat.id, translator.recover(cards, reports, running ?? []));
+        });
+      }
+      // A nested command can keep running after its parent agent has finished.
+      for (const id of family)
+        if (id !== chat.sessionId && !subagents.has(id)) subagents.set(id, { chat: chat.id, card: '' });
+      linkChildren(chat.id);
     }
   }
 
@@ -228,8 +304,13 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     while (oc === server) {
       const stop = new AbortController();
       try {
-        // Both at once, so a failure in either one is caught here.
-        await Promise.all([server.listen(onEvent, stop.signal), reconcile(server)]);
+        await server.listen(
+          (event) => {
+            if (server === oc) onEvent(event);
+          },
+          stop.signal,
+          () => reconcile(server, stop.signal),
+        );
       } catch (err) {
         if (oc === server) console.error('OpenCode event stream dropped:', (err as Error).message);
       }
@@ -269,31 +350,46 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     return ids.map((id) => files.find(id)).filter((f) => f !== null);
   }
 
-  async function send(chatId: string, message: NewMessage) {
+  // Add collaboration and viewer instructions on first use, including for chats created before these tools existed.
+  // Keep each session's original bot prompt and memory intact.
+  const instructed = new Set<string>();
+  async function send(chatId: string, message: NewMessage, from?: string) {
     const chat = row(chatId);
     if (!chat) throw new Error('Chat not found.');
+    const text = from ? `From acobot chat ${from}:\n${message.text}` : message.text;
     const attached = filesOf(message.files);
     const item: Item = {
       id: randomUUID(),
       at: nextAt(),
       kind: 'message',
       by: 'user',
-      text: message.text,
+      text,
       ...(attached.length ? { files: attached.map((f) => ({ id: f.id, name: f.name, size: f.size })) } : {}),
     };
-    apply(chatId, [
-      { type: 'item', item, save: true },
-      { type: 'status', status: 'working' },
-    ]);
+    apply(chatId, [{ type: 'item', item, save: true }]);
+    // A queued message does not answer a pending approval or form.
+    if (chat.status === 'idle') setStatus(chatId, 'working');
     try {
-      if (message.text === `/${COMPACT.name}`)
-        return void (await client().session.compact({ sessionID: chat.sessionId }));
+      if (text === `/${COMPACT.name}`) return void (await client().session.compact({ sessionID: chat.sessionId }));
+      if (!instructed.has(chatId)) {
+        await client().session.instructions.entry.put({
+          sessionID: chat.sessionId,
+          key: 'acobot.chats',
+          value: chatInstructions,
+        });
+        await client().session.instructions.entry.put({
+          sessionID: chat.sessionId,
+          key: 'acobot.viewer',
+          value: VIEWER,
+        });
+        instructed.add(chatId);
+      }
       // Without the list the message still goes, just without skills.
-      const known = message.text.includes('/') ? await skills().catch(() => []) : [];
+      const known = text.includes('/') ? await skills().catch(() => []) : [];
       await client().session.prompt({
         sessionID: chat.sessionId,
-        text: message.text,
-        skills: skillsIn(message.text, new Set(known.map((s) => s.name))),
+        text,
+        skills: skillsIn(text, new Set(known.map((s) => s.name))),
         files: attached.map((f) => ({
           uri: `file://${f.path}`,
           name: f.name,
@@ -301,22 +397,24 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
         })),
       });
     } catch (err) {
-      // A chat deleted while this was waiting has nowhere to put the error. Nothing awaits `send`, so a throw here
-      // would bring the server down.
-      if (!row(chatId)) return;
-      apply(chatId, [
-        {
-          type: 'item',
-          item: {
-            id: randomUUID(),
-            at: nextAt(),
-            kind: 'error',
-            text: `Could not reach OpenCode: ${(err as Error).message}`,
+      // Show delivery errors in the destination and report them to the sending tool too.
+      const current = row(chatId);
+      if (current) {
+        apply(chatId, [
+          {
+            type: 'item',
+            item: {
+              id: randomUUID(),
+              at: nextAt(),
+              kind: 'error',
+              text: `Could not reach OpenCode: ${(err as Error).message}`,
+            },
+            save: true,
           },
-          save: true,
-        },
-        { type: 'status', status: 'idle' },
-      ]);
+          translatorOf(chatId).status(),
+        ]);
+      }
+      if (from) throw err;
     }
   }
 
@@ -366,12 +464,51 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     return setChat(chatId, { title }, false);
   }
 
+  // `body.model` must be one from models(), `body.reasoning` a level of it (or ''), and `body.botId` a bot.
+  // `automationId` is the automation starting it.
+  async function create(body: Required<NewChat>, automationId: string | null = null, from?: string): Promise<Chat> {
+    const bot = bots.get(body.botId)!;
+    // Read first: if the memory cannot be read, no session is left behind.
+    const brief = bots.brief(bot);
+    const session = await client().session.create({
+      location: { directory: opts.home },
+      ...(body.model && { model: refOf(body.model, body.reasoning) }),
+      permissions: rules(body.access, bot),
+    });
+    await client().session.instructions.entry.put({ sessionID: session.id, key: BOT_KEY, value: brief });
+    const now = Date.now();
+    const chat = db
+      .insert(chats)
+      .values({
+        id: randomUUID(),
+        botId: bot.id,
+        sessionId: session.id,
+        title: body.text.split('\n')[0].slice(0, 70) || filesOf(body.files)[0].name,
+        access: body.access,
+        model: body.model,
+        reasoning: body.reasoning,
+        automationId,
+        status: 'working',
+        statusAt: now,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning(chatCols)
+      .get();
+    hub.toAll({ type: 'chat', chat });
+    const delivery = send(chat.id, body, from);
+    // `send` has saved the first message by now. The first line stays the title if this fails.
+    retitle(chat.id).catch((err) => console.error('Could not write a chat title:', err.message));
+    if (from) await delivery;
+    return chat;
+  }
+
   return {
     // Starts following a (new) OpenCode server. The old one, if any, is let go.
     attach(server: Oc) {
       void offered?.close();
       oc = server;
-      offered = server.offer(historyTools(db, chatOf));
+      offered = server.offer(chatTools(db, chatOf, (body, from) => create(body, null, from), send));
       void follow(server);
       // OpenCode looks for skills only once asked, so they are ready by the time someone types a `/`.
       commands().catch(() => {});
@@ -461,44 +598,8 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
       setSetting(db, 'hiddenProviders', JSON.stringify(hidden ? [...rest, id] : rest));
     },
 
-    // `body.model` must be one from models(), `body.reasoning` a level of it (or ''), and `body.botId` a bot.
-    // `automationId` is the automation starting it.
-    async create(body: Required<NewChat>, automationId: string | null = null): Promise<Chat> {
-      const bot = bots.get(body.botId)!;
-      // Read first: if the memory cannot be read, no session is left behind.
-      const brief = bots.brief(bot);
-      const session = await client().session.create({
-        location: { directory: opts.home },
-        model: refOf(body.model, body.reasoning),
-        permissions: rules(body.access, bot),
-      });
-      await client().session.instructions.entry.put({ sessionID: session.id, key: BOT_KEY, value: brief });
-      const now = Date.now();
-      const chat = db
-        .insert(chats)
-        .values({
-          id: randomUUID(),
-          botId: bot.id,
-          sessionId: session.id,
-          title: body.text.split('\n')[0].slice(0, 70) || filesOf(body.files)[0].name,
-          access: body.access,
-          model: body.model,
-          reasoning: body.reasoning,
-          automationId,
-          status: 'working',
-          statusAt: now,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning(chatCols)
-        .get();
-      hub.toAll({ type: 'chat', chat });
-      void send(chat.id, body);
-      // `send` has saved the first message by now. The first line stays the title if this fails.
-      retitle(chat.id).catch((err) => console.error('Could not write a chat title:', err.message));
-      return chat;
-    },
-
+    create,
+    pin: (chatId: string, pinned: boolean) => setChat(chatId, { pinnedAt: pinned ? Date.now() : null }, false),
     send,
     retitle,
     // What can be picked with `/`: acobot's commands, then the skills.
@@ -564,6 +665,22 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
       return true;
     },
 
+    async cancelJob(chatId: string, id: string) {
+      const job = jobOf(chatId, id);
+      if (!job) return false;
+      await client().experimental.job.cancel({ id: job.id });
+      return true;
+    },
+
+    async shellOutput(chatId: string, id: string) {
+      const job = jobOf(chatId, id);
+      if (!job?.shellID) return;
+      const input = { id: job.shellID, location: { directory: opts.home }, limit: 4096 };
+      const { data } = await client().shell.output(input);
+      if (data.size <= data.cursor) return data.output;
+      return (await client().shell.output({ ...input, cursor: data.size - input.limit })).data.output;
+    },
+
     async stop(chatId: string) {
       const chat = row(chatId);
       if (chat) await client().session.interrupt({ sessionID: chat.sessionId });
@@ -586,6 +703,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
         tx.delete(chats).where(eq(chats.id, chatId)).run();
       });
       translators.delete(chatId);
+      instructed.delete(chatId);
       sessions.delete(chat.sessionId);
       pending.delete(chat.sessionId);
       for (const [id, sub] of subagents)

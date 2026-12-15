@@ -1,10 +1,11 @@
-// Lets a bot look things up in its other chats. acobot offers these tools to OpenCode (see runner.attach), and the
+// Lets a bot find and work with other chats. acobot offers these tools to OpenCode (see runner.attach), and the
 // model reaches them as acobot's tools (OpenCode 2.1 has it call them from its execute tool, as tools.acobot.<name>).
-// They only read. The `history` table they search is kept by the triggers in drizzle/0007_history.sql.
+// The `history` table they search is kept by the triggers in drizzle/0007_history.sql.
 import type { ClientMcpTool } from '@opencode/client/mcp';
-import { sql } from 'drizzle-orm';
-import type { Item } from '@acobot/shared';
-import type { Db } from './db.ts';
+import { eq, sql } from 'drizzle-orm';
+import type { Chat, Item, NewChat, NewMessage } from '@acobot/shared';
+import { listChats, type Db } from './db.ts';
+import { chats } from './schema.ts';
 
 const HITS = 10;
 const READ = 20;
@@ -67,48 +68,112 @@ export function readChat(db: Db, chatId: string, around?: string, limit = READ) 
 
 const answer = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });
 
-// `chatOf` names the chat an OpenCode session belongs to, so a search leaves out the chat that is asking.
-export const historyTools = (db: Db, chatOf: (sessionId: string) => string | undefined): ClientMcpTool[] => [
-  {
-    name: 'search_chats',
-    description:
-      'Search your past chats with the user: what was said, and the commands and tools that ran, with their output. Give a few key words, not a sentence. Returns the best match in each chat, best first: the chat id, its title, the matching item id, when it was and a snippet.',
-    inputSchema: {
-      properties: {
-        query: { type: 'string', description: 'Key words, like "cliproxyapi port".' },
-        limit: { type: 'integer', minimum: 1, description: `How many chats, at most. Default ${HITS}.` },
+export const chatInstructions = `Use acobot's list_chats to find chats, start_chat to start a separate conversation, and send_message to continue one. Each message starts a turn there and includes your chat ID.
+For two-way exchanges, choose a chat with the same access. When you need a reply, ask the other chat to send its result back with send_message, then end your turn. The reply resumes this chat. Don't poll. When asked to reply back, send the result to the chat ID in the message and stop.`;
+
+export function chatTools(
+  db: Db,
+  chatOf: (sessionId: string) => string | undefined,
+  create: (body: Required<NewChat>, from: string) => Promise<Chat>,
+  send: (id: string, message: NewMessage, from: string) => Promise<void>,
+): ClientMcpTool[] {
+  const find = (id: string) => db.select().from(chats).where(eq(chats.id, id)).get();
+  function outgoing(session: string | undefined, text: unknown) {
+    const id = session && chatOf(session);
+    const from = id && find(id);
+    if (!from) throw new Error('Calling chat not found.');
+    if (typeof text !== 'string' || !text.trim()) throw new Error('Provide message text.');
+    return { from, message: { text: text.trim(), files: [] } };
+  }
+
+  return [
+    {
+      name: 'search_chats',
+      description:
+        'Search your past chats with the user: what was said, and the commands and tools that ran, with their output. Give a few key words, not a sentence. Returns the best match in each chat, best first: the chat id, its title, the matching item id, when it was and a snippet.',
+      inputSchema: {
+        properties: {
+          query: { type: 'string', description: 'Key words, like "cliproxyapi port".' },
+          limit: { type: 'integer', minimum: 1, description: `How many chats, at most. Default ${HITS}.` },
+        },
+        required: ['query'],
       },
-      required: ['query'],
-    },
-    handler: (args, ctx) =>
-      answer(
-        searchChats(
-          db,
-          String(args.query ?? ''),
-          ctx.sessionID ? chatOf(ctx.sessionID) : undefined,
-          Number(args.limit) || HITS,
+      handler: (args, ctx) =>
+        answer(
+          searchChats(
+            db,
+            String(args.query ?? ''),
+            ctx.sessionID ? chatOf(ctx.sessionID) : undefined,
+            Number(args.limit) || HITS,
+          ),
         ),
-      ),
-  },
-  {
-    name: 'read_chat',
-    description: `Read part of a past chat, in order. Pass the item id from search_chats as "around" to read what happened near it; that item comes whole, other texts are cut at ${CUT} characters. Without "around" you get the end of the chat.`,
-    inputSchema: {
-      properties: {
-        chat: { type: 'string', description: 'The chat id.' },
-        around: { type: 'string', description: 'An item id in that chat.' },
-        limit: { type: 'integer', minimum: 1, description: `How many items, at most. Default ${READ}.` },
+    },
+    {
+      name: 'read_chat',
+      description: `Read part of a past chat, in order. Pass the item id from search_chats as "around" to read what happened near it; that item comes whole, other texts are cut at ${CUT} characters. Without "around" you get the end of the chat.`,
+      inputSchema: {
+        properties: {
+          chat: { type: 'string', description: 'The chat id.' },
+          around: { type: 'string', description: 'An item id in that chat.' },
+          limit: { type: 'integer', minimum: 1, description: `How many items, at most. Default ${READ}.` },
+        },
+        required: ['chat'],
       },
-      required: ['chat'],
-    },
-    handler: (args) =>
-      answer(
-        readChat(
-          db,
-          String(args.chat ?? ''),
-          args.around ? String(args.around) : undefined,
-          Number(args.limit) || READ,
+      handler: (args) =>
+        answer(
+          readChat(
+            db,
+            String(args.chat ?? ''),
+            args.around ? String(args.around) : undefined,
+            Number(args.limit) || READ,
+          ),
         ),
-      ),
-  },
-];
+    },
+    {
+      name: 'list_chats',
+      description: 'List acobot chats newest first, marking the current chat.',
+      inputSchema: { properties: {} },
+      handler: (_, ctx) => {
+        const current = ctx.sessionID && chatOf(ctx.sessionID);
+        return answer(
+          listChats(db).map(({ id, title, status, botId, access }) => ({
+            chat: id,
+            title,
+            status,
+            botId,
+            access,
+            current: id === current,
+          })),
+        );
+      },
+    },
+    {
+      name: 'start_chat',
+      description:
+        'Start a separate acobot chat with this bot and its settings. Returns the new chat ID. Ask for a reply in the first message if needed.',
+      inputSchema: { properties: { text: { type: 'string' } }, required: ['text'] },
+      handler: async (args, ctx) => {
+        const { from, message } = outgoing(ctx.sessionID, args.text);
+        const { botId, model, access, reasoning } = from;
+        const made = await create({ ...message, botId, model, access, reasoning }, from.id);
+        return answer({ chat: made.id });
+      },
+    },
+    {
+      name: 'send_message',
+      description:
+        'Send a message to another acobot chat by ID. Includes your chat ID. Ask first chats cannot send to Full access chats, even to reply.',
+      inputSchema: { properties: { chat: { type: 'string' }, text: { type: 'string' } }, required: ['chat', 'text'] },
+      handler: async (args, ctx) => {
+        const { from, message } = outgoing(ctx.sessionID, args.text);
+        const target = typeof args.chat === 'string' && find(args.chat);
+        if (!target) throw new Error('Chat not found.');
+        if (from.id === target.id) throw new Error('Cannot send to the same chat.');
+        if (from.access === 'ask' && target.access === 'full')
+          throw new Error('Ask first chats cannot message full access chats.');
+        await send(target.id, message, from.id);
+        return answer({ ok: true, canReply: from.access === target.access });
+      },
+    },
+  ];
+}

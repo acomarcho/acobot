@@ -1,7 +1,7 @@
 // Types and constants used by both the web app and the server.
 
-// working: OpenCode is in a turn. needs: it waits for an approval or an answer. idle: nothing going on.
-export type Status = 'working' | 'needs' | 'idle';
+// working: OpenCode is in a turn. background: only jobs are running. needs: it waits for an approval or an answer. idle: nothing going on.
+export type Status = 'working' | 'background' | 'needs' | 'idle';
 
 // ask: OpenCode asks before running commands or changing files. full: it does everything without asking.
 export type Access = 'ask' | 'full';
@@ -34,6 +34,7 @@ export type Chat = {
   // Something new happened since the chat was last open.
   unread: boolean;
   createdAt: number;
+  pinnedAt: number | null;
   updatedAt: number;
   // The automation that started this chat. Null when a person did, or when that automation is deleted.
   automationId: string | null;
@@ -66,6 +67,15 @@ export type Item = { id: string; at: number; parent?: string } & (
       hasOutput?: boolean;
       steps?: number;
       state: 'running' | 'done' | 'failed';
+      job?: {
+        id: string;
+        started: number;
+        sessionID: string;
+        status: 'running' | 'completed' | 'error' | 'cancelled' | 'unknown';
+        childID?: string;
+        shellID?: string;
+      };
+      progress?: string;
       // Set when OpenCode had to ask before running it. The answer goes to `requestId` in `sessionId`, which is the
       // chat's own session or one of its subagents'.
       ask?: { requestId: string; sessionId: string; state: 'pending' | 'once' | 'always' | 'reject' | 'expired' };

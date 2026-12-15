@@ -29,6 +29,7 @@ import {
   Mic,
   Moon,
   Paperclip,
+  Pin,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -157,6 +158,7 @@ function useNow(on: boolean) {
 
 // Busy chats say what they are doing and for how long, instead of the last thing said.
 const BUSY = {
+  background: { label: 'In background', text: '', dot: 'bg-ok animate-pulse' },
   working: { label: 'Working', text: '', dot: 'bg-ok animate-pulse' },
   needs: { label: 'Needs you', text: 'text-warn', dot: 'bg-warn' },
 };
@@ -169,6 +171,23 @@ export function Preview({ chat }: { chat: Chat }) {
     <span className={`tabular-nums ${busy.text}`}>
       {busy.label} · {elapsed(now - chat.statusAt)}
     </span>
+  );
+}
+
+export function PinButton({ chat }: { chat: Chat }) {
+  const pinned = chat.pinnedAt !== null;
+  const label = pinned ? 'Unpin chat' : 'Pin chat';
+  return (
+    <button
+      aria-label={label}
+      title={label}
+      onClick={() =>
+        void request(`/api/chats/${chat.id}/pin`, { pinned: !pinned }).catch((error) => alert(error.message))
+      }
+      className="grid size-9 shrink-0 place-items-center rounded-full hover:bg-muted"
+    >
+      <Pin className={`size-4 ${pinned ? 'fill-current text-accent' : ''}`} />
+    </button>
   );
 }
 
@@ -199,7 +218,7 @@ export const Row = memo(function Row({
         onFocus={(e) => {
           if (e.currentTarget.matches(':focus-visible')) preview(chat);
         }}
-        className={`flex w-full shrink-0 snap-start items-center gap-3 px-2.5 py-2 text-left ${active ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent/60'}`}
+        className={`flex w-full shrink-0 snap-start items-center gap-3 px-2.5 py-2 text-left ${chat.pinnedAt !== null ? 'pr-11' : ''} ${active ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent/60'}`}
       >
         <span className="relative shrink-0">
           <Blob seed={chat.id} />
@@ -239,10 +258,15 @@ export const Row = memo(function Row({
           </span>
         </span>
       </button>
+      {chat.pinnedAt !== null && (
+        <div className="absolute top-1/2 right-1 -translate-y-1/2">
+          <PinButton chat={chat} />
+        </div>
+      )}
       <button
         onClick={() => onDelete(chat)}
         aria-label="Delete chat"
-        className="absolute top-1/2 right-2 grid size-8 -translate-y-1/2 place-items-center rounded-lg text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-bad focus-visible:opacity-100 pointer-coarse:hidden"
+        className={`absolute top-1/2 ${chat.pinnedAt !== null ? 'right-11' : 'right-2'} grid size-8 -translate-y-1/2 place-items-center rounded-lg text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-bad focus-visible:opacity-100 pointer-coarse:hidden`}
       >
         <Trash2 className="size-4" />
       </button>
@@ -398,6 +422,13 @@ const VERB: Record<string, string> = {
   webfetch: 'Opened',
   websearch: 'Searched',
 };
+const JOB_LABEL = {
+  running: 'Running',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+  error: 'Failed',
+  unknown: 'Result unavailable',
+};
 const ASKED: Record<string, string> = {
   once: 'You allowed',
   always: 'You always allow',
@@ -464,8 +495,10 @@ const Step = memo(function Step({ part }: { part: Tool }) {
         ) : (
           <Icon className={`size-3.5 shrink-0 ${part.state === 'failed' ? 'text-bad' : ''}`} />
         )}
-        <span className="shrink-0">{VERB[part.name] ?? part.name}</span>
-        <code className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-foreground/80">{part.detail}</code>
+        <span className="shrink-0">{part.job ? JOB_LABEL[part.job.status] : (VERB[part.name] ?? part.name)}</span>
+        <code className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-foreground/80">
+          {part.progress || part.detail}
+        </code>
         {count > 0 && (
           <span className="shrink-0 text-xs">
             {count} {count === 1 ? 'step' : 'steps'}
@@ -768,6 +801,64 @@ function blocksOf(items: Item[]) {
   return blocks;
 }
 
+function BackgroundTask({ chatId, task, steps }: { chatId: string; task: Tool; steps?: Tool[] }) {
+  const job = task.job!;
+  const now = useNow(true);
+  const [stopping, setStopping] = useState(false);
+  const [output, setOutput] = useState('');
+  const path = '/api/chats/' + chatId + '/jobs/' + encodeURIComponent(task.id);
+  useEffect(() => {
+    if (!job.shellID) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const data = await request<{ output: string }>(path + '/output', undefined, controller.signal);
+        setOutput(data.output.trim().split('\n').at(-1) ?? '');
+      } catch {
+        // Output can disappear before the completion event arrives.
+      }
+      if (!controller.signal.aborted) timer = setTimeout(refresh, 3000);
+    }
+    void refresh();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [path, job.shellID]);
+  const latest = steps?.at(-1);
+  const progress = output || latest?.progress || latest?.detail || task.progress;
+  return (
+    <div className="flex items-center gap-2 text-sm">
+      <div className="min-w-0 flex-1">
+        <div className="truncate" title={task.detail}>
+          {task.detail}
+        </div>
+        <div className="truncate text-xs text-muted-foreground">
+          {elapsed(now - job.started)}
+          {steps?.length ? ' · ' + steps.length + (steps.length === 1 ? ' step' : ' steps') : ''}
+          {progress && <> · {progress}</>}
+        </div>
+      </div>
+      <button
+        type="button"
+        disabled={stopping}
+        aria-label={'Stop ' + task.detail}
+        className="rounded-full border border-border px-3 py-1 text-xs disabled:opacity-50"
+        onClick={() => {
+          setStopping(true);
+          request(path + '/cancel', {}).catch((err) => {
+            setStopping(false);
+            alert(err.message);
+          });
+        }}
+      >
+        {stopping ? 'Stopping…' : 'Stop'}
+      </button>
+    </div>
+  );
+}
+
 // What is in a chat, one section per day.
 export function Messages({
   chat,
@@ -782,12 +873,12 @@ export function Messages({
 }) {
   // A subagent's steps show inside its card, not in the chat's own flow.
   const top = items.filter((item) => !item.parent);
-  const last = top.at(-1);
-  const typing = chat.status === 'working' && !(last?.kind === 'message' && last.by === 'bot' && last.text);
+  const nested = nestedOf(items);
+  const jobs = items.filter((item): item is Tool => item.kind === 'tool' && item.job?.status === 'running');
   return (
     <div className="space-y-2">
       <ChatIdCtx.Provider value={chat.id}>
-        <NestedCtx.Provider value={nestedOf(items)}>
+        <NestedCtx.Provider value={nested}>
           {byDay(top).map((day) => (
             <Day key={dayOf(day[0].at)} at={day[0].at}>
               <Blocks chatId={chat.id} blocks={blocksOf(day)} target={target} />
@@ -795,7 +886,20 @@ export function Messages({
           ))}
         </NestedCtx.Provider>
       </ChatIdCtx.Provider>
-      {typing && !historical && (
+      {!historical && jobs.length > 0 && (
+        <Card>
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <Loader2 className="size-4 animate-spin" />
+              {jobs.length} background {jobs.length === 1 ? 'task' : 'tasks'}
+            </div>
+            {jobs.map((task) => (
+              <BackgroundTask key={task.id} chatId={chat.id} task={task} steps={nested.get(task.id)} />
+            ))}
+          </div>
+        </Card>
+      )}
+      {chat.status === 'working' && !historical && (
         <div className="flex w-fit gap-1 rounded-2xl bg-bubble px-3.5 py-3" aria-label="Working">
           {[0, 150, 300].map((d) => (
             <span
@@ -1244,7 +1348,7 @@ export function Composer({
   const ref = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   // A chat waiting for an answer can be stopped too.
-  const busy = chat !== undefined && chat.status !== 'idle';
+  const busy = chat?.status === 'working' || chat?.status === 'needs';
   const uploading = uploads.some((u) => !u.ref);
   const ready = (text.trim() || uploads.length) && !uploading && !sending;
   const commands = useCommands();

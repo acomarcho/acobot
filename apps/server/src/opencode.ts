@@ -9,12 +9,15 @@ import { createInterface } from 'node:readline';
 export type OcEvent = { type: string; data: Record<string, any> & { sessionID?: string } };
 
 // Which session an event belongs to. Forms carry it inside the form instead of at the top.
-export const sessionOf = (event: OcEvent): string | undefined => event.data?.sessionID ?? event.data?.form?.sessionID;
+export const sessionOf = (event: OcEvent): string | undefined =>
+  event.data?.sessionID ??
+  event.data?.form?.sessionID ??
+  (event.type === 'experimental.job.updated' ? event.data.info?.sessionID : undefined);
 
 export type Opencode = {
   client: OpenCodeClient;
   // Calls `on` for every event until `signal` aborts or the stream ends. Resolves when it ends.
-  listen: (on: (event: OcEvent) => void, signal: AbortSignal) => Promise<void>;
+  listen: (on: (event: OcEvent) => void, signal: AbortSignal, connected?: () => Promise<void>) => Promise<void>;
   // Gives the model tools that run here in acobot, under the name acobot, in sessions started in `home`.
   offer: (tools: ClientMcpTool[]) => ClientMcpConnection;
   // Resolves when the server process exits.
@@ -32,9 +35,10 @@ function connect(url: string, password: string, home: string): Omit<Opencode, 'e
   const client = OpenCode.make({ baseUrl: url, headers });
 
   // Server-sent events: blank-line separated frames, `data:` lines hold JSON, `:` lines are heartbeats.
-  async function listen(on: (event: OcEvent) => void, signal: AbortSignal) {
+  async function listen(on: (event: OcEvent) => void, signal: AbortSignal, connected?: () => Promise<void>) {
     const res = await fetch(`${url}/api/event`, { headers: { ...headers, accept: 'text/event-stream' }, signal });
     if (!res.ok || !res.body) throw new Error(`OpenCode event stream answered ${res.status}`);
+    await connected?.();
     const decoder = new TextDecoder();
     let buffer = '';
     try {

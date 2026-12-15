@@ -85,14 +85,22 @@ function fakeOpencode(name: string, defaultModel = MODELS.default) {
   };
   const oc: Oc = {
     offer: (offered) => ((tools = offered), { close: async () => void (toolsClosed = true) }),
-    listen: (on, signal) =>
-      new Promise<void>((resolve) => {
+    listen: async (on, signal, connected) => {
+      await connected?.();
+      return new Promise<void>((resolve) => {
         listeners.add(on);
         signal.addEventListener('abort', () => (listeners.delete(on), resolve()));
-      }),
+      });
+    },
     client: {
+      message: { list: async () => ({ data: [], cursor: {} }) },
+      shell: {},
+      experimental: { job: { list: async () => [], cancel: async (input: unknown) => call('cancel', input) } },
       session: {
-        create: async (input: any) => (call('create', input), { id: (sessionId = `ses_test_${name}`) }),
+        create: async (input: any) => (
+          call('create', input),
+          { id: (sessionId = `ses_test_${name}_${calls.create.length}`) }
+        ),
         prompt: async (input: any) => call('prompt', input),
         update: async (input: any) => call('update', input),
         switchModel: async (input: any) => call('switchModel', input),
@@ -1313,7 +1321,13 @@ test('a chat starts with its bot: the soul, where its memory lives, then that me
 
   // acobot gets its own memory file, made empty on its first chat, and never sees the coder's.
   await post('/api/chats', { text: 'hi', files: [], access: 'ask', model: MODEL });
-  const plain: string = fake.calls.instructions[1].value;
+  const viewer = fake.calls.instructions.find((call) => call.key === 'acobot.viewer');
+  expect(viewer).toMatchObject({
+    key: 'acobot.viewer',
+    value: expect.stringContaining('![Report](/absolute/path/report.html)'),
+  });
+  expect(viewer?.value).toContain('![Chart](/absolute/path/chart.png)');
+  const plain: string = fake.calls.instructions.filter((call) => call.key === 'acobot.bot')[1].value;
   expect(plain.startsWith(DEFAULT_BOT.prompt)).toBe(true);
   expect(plain).toContain(join(bots, 'acobot', 'MEMORY.md'));
   expect(plain).not.toContain('tabs');
@@ -1473,10 +1487,107 @@ test('deleting an automation keeps the chats it started, which stop saying so', 
   expect((await post(`${AUTOMATIONS_PATH}/${auto.id}/delete`, {})).status).toBe(404);
 });
 
+test('pinning survives reconnect and leaves chat activity alone', async () => {
+  const fake = fakeOpencode('chat');
+  const { base, post } = await boot(fake.oc);
+  const b = await browser(base);
+  const { body: chat } = await post('/api/chats', { text: 'say hi', files: [], model: MODEL });
+  await until(() => b.chats.get(chat.id)?.status === 'idle');
+  const before = b.chats.get(chat.id)!;
+  expect(before.pinnedAt).toBeNull();
+  const path = `/api/chats/${chat.id}/pin`;
+  expect((await post(path, { pinned: 'yes' })).status).toBe(400);
+  expect((await post('/api/chats/missing/pin', { pinned: true })).status).toBe(404);
+  await post(path, { pinned: true });
+  await until(() => b.chats.get(chat.id)?.pinnedAt);
+  const other = await browser(base);
+  await until(() => other.chats.has(chat.id));
+  expect(other.chats.get(chat.id)).toEqual({ ...before, pinnedAt: expect.any(Number) });
+  await post(path, { pinned: false });
+  await until(() => other.chats.get(chat.id)?.pinnedAt === null);
+});
+
+test('a bot starts a chat and gets a reply in its original session and history', async () => {
+  const fake = fakeOpencode('chat');
+  const { base, post, db } = await boot(fake.oc);
+  const b = await browser(base);
+  const { body: a } = await post('/api/chats', { text: 'say hi', files: [], access: 'ask', model: MODEL });
+  await until(() => b.chats.get(a.id)?.status === 'idle');
+  const first = fake.sessionId();
+  expect(
+    fake.calls.instructions.some(({ value }) => value.includes('start_chat') && value.includes('send_message')),
+  ).toBe(true);
+  const task = 'Check the build and send the result back.';
+  const made = await fake.useTool('start_chat', { text: task }, first);
+  const second = fake.sessionId();
+  await until(() => b.chats.has(made.chat));
+  expect(b.chats.get(made.chat)).toMatchObject({ botId: a.botId, model: MODEL, access: 'ask' });
+  expect(fake.calls.prompt[1]).toMatchObject({ sessionID: second, text: expect.stringContaining(a.id) });
+  expect(fake.calls.prompt[1].text).toContain(task);
+  expect(await fake.useTool('list_chats', {}, second)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ chat: a.id }),
+      expect.objectContaining({ chat: made.chat, current: true }),
+    ]),
+  );
+  await fake.useTool('send_message', { chat: a.id, text: 'Build passed.' }, second);
+  await until(() => b.chats.get(a.id)?.status === 'working');
+  const reply = fake.calls.prompt[2];
+  expect(reply.sessionID).toBe(first);
+  expect(reply.text).toContain(made.chat);
+  expect(reply.text).toContain('Build passed.');
+  expect(loadItems(db, a.id).at(-1)).toMatchObject({ kind: 'message', text: reply.text });
+  await expect(fake.useTool('send_message', { chat: a.id, text: 'self' }, first)).rejects.toThrow(/same chat/);
+  await expect(fake.useTool('send_message', { chat: 'gone', text: 'hi' }, first)).rejects.toThrow(/not found/);
+  await expect(fake.useTool('start_chat', { text: ' ' }, first)).rejects.toThrow(/text/);
+  await expect(fake.useTool('start_chat', { text: 'hi' }, 'unknown')).rejects.toThrow(/chat/i);
+  await post(`/api/chats/${a.id}/access`, { access: 'full' });
+  await expect(fake.useTool('send_message', { chat: a.id, text: 'run' }, second)).rejects.toThrow(/full access/i);
+  expect(fake.calls.prompt).toHaveLength(3);
+  expect(await fake.useTool('send_message', { chat: made.chat, text: 'FYI' }, first)).toMatchObject({
+    ok: true,
+    canReply: false,
+  });
+});
+
+test('an incoming message leaves an outstanding approval visible even if delivery fails', async () => {
+  const fake = fakeOpencode('ask-allow');
+  const { base, post, server } = await boot(fake.oc);
+  const b = await browser(base);
+  const { body: a } = await post('/api/chats', { text: 'make a note', files: [], access: 'ask', model: MODEL });
+  await until(() => b.chats.get(a.id)?.status === 'needs');
+  const first = fake.sessionId();
+  await fake.useTool('start_chat', { text: 'Check this' }, first);
+  const reply = () => fake.useTool('send_message', { chat: a.id, text: 'Result' }, fake.sessionId());
+  await reply();
+  expect(server.runner.chat(a.id)?.status).toBe('needs');
+  fake.oc.client.session.prompt = async () => {
+    throw new Error('Session unavailable');
+  };
+  await expect(reply()).rejects.toThrow('Session unavailable');
+  expect(server.runner.chat(a.id)?.status).toBe('needs');
+});
+
+test('chat tools report a failed delivery to the caller', async () => {
+  const fake = fakeOpencode('chat');
+  const { post, base } = await boot(fake.oc);
+  const b = await browser(base);
+  const { body: a } = await post('/api/chats', { text: 'say hi', files: [], model: MODEL });
+  await until(() => b.chats.get(a.id)?.status === 'idle');
+  const first = fake.sessionId();
+  fake.oc.client.session.prompt = async () => {
+    throw new Error('Session unavailable');
+  };
+  await expect(fake.useTool('start_chat', { text: 'Check this' }, first)).rejects.toThrow('Session unavailable');
+  await expect(fake.useTool('send_message', { chat: a.id, text: 'Result' }, fake.sessionId())).rejects.toThrow(
+    'Session unavailable',
+  );
+});
+
 test('a bot can search its other chats, commands and their output too, and read around what it found', async () => {
   const fake = fakeOpencode('tool-full');
   const { base, post, db, server } = await boot(fake.oc);
-  expect(fake.tools()).toEqual(['search_chats', 'read_chat']);
+  expect(fake.tools()).toEqual(['search_chats', 'read_chat', 'list_chats', 'start_chat', 'send_message']);
   const b = await browser(base);
   const { body: chat } = await post('/api/chats', { text: 'list files', files: [], access: 'full', model: MODEL });
   await until(() => b.chats.get(chat.id)?.status === 'idle');
@@ -1558,19 +1669,11 @@ test('chats from before search came in are searchable, by the newest copy of eac
     .insert(botsTable)
     .values({ ...DEFAULT_BOT, createdAt: 0 })
     .run();
-  old
-    .insert(chats)
-    .values({
-      id: 'c1',
-      botId: DEFAULT_BOT.id,
-      sessionId: 'ses_old',
-      title: 'Restart CLIProxyAPI',
-      access: 'full',
-      status: 'idle',
-      createdAt: 0,
-      updatedAt: 0,
-    })
-    .run();
+  // Insert only columns that existed in this old database.
+  old.$client
+    .prepare(`INSERT INTO chats (id, bot_id, session_id, title, access, status, created_at, updated_at)
+    VALUES ('c1', ?, 'ses_old', 'Restart CLIProxyAPI', 'full', 'idle', 0, 0)`)
+    .run(DEFAULT_BOT.id);
   // A command card saved as it started and as it finished, like the runner saves them.
   const card = { id: 'call_1', at: 1, kind: 'tool', name: 'shell', state: 'running', detail: '', output: '' } as const;
   saveItem(old as unknown as Db, 'c1', {
@@ -1590,7 +1693,8 @@ test('chats from before search came in are searchable, by the newest copy of eac
   old.$client.close();
 
   const fake = fakeOpencode('chat');
-  const { base } = await boot(fake.oc, openDb(file));
+  const { base, server } = await boot(fake.oc, openDb(file));
+  expect(server.runner.chat('c1')?.pinnedAt).toBeNull();
   const res = await fetch(base + '/api/search?q=restart+cli');
   expect(res.headers.get('cache-control')).toBe('no-store');
   expect(await res.json()).toMatchObject([{ chatId: 'c1', id: 'm1', at: 0, by: 'user' }]);
@@ -1653,4 +1757,145 @@ test('a model downloaded from Settings is used for dictation, and can be removed
   const removed = await post('/api/voice/models/tiny/delete', {});
   expect(removed.body).toMatchObject({ installed: [], picked: '' });
   expect((await post('/api/voice', {})).status).toBe(409);
+});
+
+test('background review outlives the reply and stays connected after restart', async () => {
+  const fake = fakeOpencode('background');
+  const one = await boot(fake.oc);
+  const b = await browser(one.base);
+  const { body: chat } = await one.post('/api/chats', { text: 'review', files: [], model: MODEL });
+  await b.open(chat.id);
+  await until(() => b.items.has('call_review'));
+  expect(b.chats.get(chat.id)?.status).toBe('background');
+  expect(b.items.get('call_review')).toMatchObject({ state: 'running', job: { id: 'job_review' } });
+  one.server.close();
+  const next = fakeOpencode('chat');
+  const info = {
+    ...recording('background').find((e) => e.type === 'experimental.job.updated').data.info,
+    sessionID: fake.sessionId(),
+  };
+  next.oc.client.experimental.job.list = async () => [info];
+  const two = await boot(next.oc, one.db);
+  const c = await browser(two.base);
+  await c.open(chat.id);
+  next.emit({ type: 'session.tool.input.started', data: { sessionID: 'ses_child', name: 'shell', id: 'check' } });
+  await until(() => c.items.has('check'));
+  expect(c.items.get('check')).toMatchObject({ parent: 'call_review' });
+  expect((await two.post('/api/chats/wrong/jobs/call_review/cancel', {})).status).toBe(404);
+  expect((await two.post('/api/chats/' + chat.id + '/jobs/call_review/cancel', {})).status).toBe(200);
+  expect(next.calls.cancel).toEqual([{ id: 'job_review' }]);
+  next.emit({ type: 'experimental.job.updated', data: { info: { ...info, status: 'cancelled' } } });
+  await until(() => c.chats.get(chat.id)?.status === 'idle');
+  expect(c.items.get('call_review')).toMatchObject({ state: 'failed', job: { status: 'cancelled' } });
+});
+
+test('a resumed reviewer gets a separate card and Stop button after reconnect', async () => {
+  const fake = fakeOpencode('background');
+  const one = await boot(fake.oc);
+  const { body: chat } = await one.post('/api/chats', { text: 'review', files: [], model: MODEL });
+  await until(() => one.server.runner.chat(chat.id)?.status === 'background');
+  one.server.close();
+  const next = fakeOpencode('chat');
+  const started = 1792990826000;
+  const info = {
+    ...recording('background').find((e) => e.type === 'experimental.job.updated').data.info,
+    sessionID: fake.sessionId(),
+    description: 'Review again',
+    time: { started },
+  };
+  next.oc.client.experimental.job.list = async () => [info];
+  next.oc.client.message.list = async () => ({
+    cursor: {},
+    data: [1, -1].map((offset) => ({
+      type: 'synthetic' as const,
+      id: 'msg_' + offset,
+      time: { created: started + offset },
+      text: offset > 0 ? 'New report' : 'First report',
+      metadata: { source: 'subagent', childID: 'ses_child', state: 'completed' },
+    })),
+  });
+  const two = await boot(next.oc, one.db);
+  const c = await browser(two.base);
+  await c.open(chat.id);
+  const path = '/api/chats/' + chat.id + '/jobs/';
+  expect((await two.post(path + 'call_review/cancel', {})).status).toBe(404);
+  const id = 'job:job_review:' + started;
+  expect(c.items.get(id)).toMatchObject({ detail: 'Review again', job: { started, status: 'running' } });
+  await until(() =>
+    loadItems(one.db, chat.id).some((t) => t.id === 'call_review' && t.kind === 'tool' && t.output === 'First report'),
+  );
+  expect((await two.post(path + encodeURIComponent(id) + '/cancel', {})).status).toBe(200);
+  expect(next.calls.cancel).toEqual([{ id: 'job_review' }]);
+});
+
+test('reconnect recovers a missed report and discovers a shell that started offline', async () => {
+  const fake = fakeOpencode('background');
+  const one = await boot(fake.oc);
+  const { body: chat } = await one.post('/api/chats', { text: 'review', files: [], model: MODEL });
+  await until(() => one.server.runner.chat(chat.id)?.status === 'background');
+  one.server.close();
+
+  const next = fakeOpencode('chat');
+  const sessionID = 'ses_child';
+  const info = {
+    kind: 'shell',
+    id: 'sh_test',
+    shellID: 'sh_test',
+    command: 'build',
+    sessionID,
+    status: 'running',
+    time: { started: 42 },
+  } as const;
+  next.oc.client.experimental.job.list = async () => [info];
+  let reads = 0;
+  next.oc.client.message.list = async () => {
+    if (reads++ < 2) throw new Error('Temporary outage');
+    return {
+      cursor: {},
+      data: [
+        {
+          type: 'synthetic',
+          id: 'msg_report',
+          time: { created: 1792990825000 },
+          text: '<background-result kind="subagent">Review complete</background-result>',
+          metadata: { source: 'subagent', childID: 'ses_child', state: 'completed' },
+        },
+      ],
+    };
+  };
+  next.oc.client.shell.output = async ({ cursor }) => ({
+    location: { directory: one.home },
+    data: {
+      output: cursor === 904 ? 'latest line' : 'first lines',
+      cursor: cursor ? 5000 : 4096,
+      size: 5000,
+      truncated: false,
+    },
+  });
+  const two = await boot(next.oc, one.db);
+  const c = await browser(two.base);
+  await c.open(chat.id);
+  expect(c.chats.get(chat.id)?.status).toBe('background');
+  await until(() => c.items.get('call_review')?.kind === 'tool' && reads === 3);
+  expect(loadItems(one.db, chat.id).find((t) => t.id === 'call_review')).toMatchObject({
+    state: 'done',
+    output: 'Review complete',
+  });
+  const output = await fetch(two.base + '/api/chats/' + chat.id + '/jobs/job%3Ash_test%3A42/output');
+  expect(await output.json()).toEqual({ output: 'latest line' });
+  next.emit({ type: 'experimental.job.updated', data: { info: { ...info, status: 'completed' } } });
+  await until(() => c.chats.get(chat.id)?.status === 'idle');
+});
+
+test('a server without the jobs API still streams ordinary replies', async () => {
+  const fake = fakeOpencode('chat');
+  fake.oc.client.experimental.job.list = async () => {
+    throw new Error('Unknown endpoint');
+  };
+  const { base, post } = await boot(fake.oc);
+  const b = await browser(base);
+  const { body: chat } = await post('/api/chats', { text: 'hello', files: [], model: MODEL });
+  await b.open(chat.id);
+  await until(() => b.chats.get(chat.id)?.status === 'idle');
+  expect([...b.items.values()].some((i) => i.kind === 'message' && i.by === 'bot')).toBe(true);
 });
