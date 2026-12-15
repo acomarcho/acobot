@@ -1731,10 +1731,32 @@ export function useStickToBottom(dep: unknown, key?: string | null, follow = tru
   };
 }
 
+export function RegenerateTitle({ chatId }: { chatId: string }) {
+  const { retitle } = useApp();
+  const [titling, setTitling] = useState(false);
+  const regenerate = () => {
+    setTitling(true);
+    retitle(chatId)
+      .catch((err) => alert(err.message))
+      .finally(() => setTitling(false));
+  };
+  return (
+    <button
+      aria-label="Regenerate title"
+      title="Regenerate title"
+      disabled={titling}
+      onClick={regenerate}
+      className="grid size-10 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+    >
+      <RefreshCw className={`size-4 ${titling ? 'animate-spin' : ''}`} />
+    </button>
+  );
+}
+
 // ---------- Details ----------
 
 export function Details({ chat, onClose }: { chat: Chat; onClose: () => void }) {
-  const { feed, retitle } = useApp();
+  const { feed } = useApp();
   const latest = useSyncExternalStore(feed.subscribe, () => feed.tools(chat.id));
   const [history, setHistory] = useState<Item[]>();
   const [error, setError] = useState(false);
@@ -1749,13 +1771,6 @@ export function Details({ chat, onClose }: { chat: Chat; onClose: () => void }) 
   // A subagent's steps show inside its card, not in the activity list.
   const steps = items.filter((i): i is Tool => !i.parent && i.kind === 'tool' && i.name !== 'question');
 
-  const [titling, setTitling] = useState(false);
-  const regenerate = () => {
-    setTitling(true);
-    retitle(chat.id)
-      .catch((err) => alert(err.message))
-      .finally(() => setTitling(false));
-  };
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-14 shrink-0 items-center justify-between px-4">
@@ -1772,13 +1787,6 @@ export function Details({ chat, onClose }: { chat: Chat; onClose: () => void }) 
         <div className="flex flex-col items-center gap-2 pt-2 text-center">
           <Blob seed={chat.id} size={64} />
           <p className="font-medium">{chat.title}</p>
-          <button
-            disabled={titling}
-            onClick={regenerate}
-            className="flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-          >
-            <RefreshCw className={`size-3.5 ${titling ? 'animate-spin' : ''}`} /> Regenerate title
-          </button>
         </div>
         <section>
           <h3 className="mb-1.5 text-xs text-muted-foreground">Activity</h3>

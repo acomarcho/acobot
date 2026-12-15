@@ -24,7 +24,7 @@ import type { Hub } from './hub.ts';
 import type { ClientMcpConnection } from '@opencode/client/mcp';
 import { sessionOf, type Opencode } from './opencode.ts';
 import { chats, events } from './schema.ts';
-import { firstMessages, pendingItems } from './pages.ts';
+import { pendingItems, titleItems } from './pages.ts';
 import { chatTools, chatInstructions } from './history.ts';
 import { createTranslator, nextAt, type Out } from './translate.ts';
 
@@ -444,7 +444,8 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
   // A blank answer keeps the old title.
   async function retitle(chatId: string) {
     const model = row(chatId)?.model;
-    const messages = firstMessages(db, chatId, TITLE_MESSAGES).map((m) => {
+    const messages = titleItems(db, chatId, TITLE_MESSAGES).map((m) => {
+      if (m.kind === 'tool') return `Tool: ${m.name} ${m.detail}`;
       const attached = m.files?.length ? ` [attached: ${m.files.map((f) => f.name).join(', ')}]` : '';
       return `${m.by === 'user' ? 'User' : 'Assistant'}: ${m.text.slice(0, TITLE_MESSAGE_CHARS)}${attached}`;
     });

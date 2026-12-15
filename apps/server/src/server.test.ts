@@ -1054,28 +1054,35 @@ test('a new chat gets a title written by its own model from its first message', 
   expect(fake.calls.generate[0].prompt).toContain('User: say hi');
 });
 
-test('Regenerate title writes it again from the first 5 messages only', async () => {
+test('Regenerate title uses the first 5 messages and intervening tool calls without output', async () => {
   const fake = fakeOpencode('chat');
   const { base, post, db } = await boot(fake.oc);
   const b = await browser(base);
   const { body: chat } = await post('/api/chats', { text: 'say hi', files: [], access: 'ask', model: MODEL });
   await until(() => b.chats.get(chat.id)?.status === 'idle' && b.chats.get(chat.id)?.title === 'Saying Hi');
-  // The recording holds 2 messages. 6 more, with a notice in between that is not a message.
-  saveItem(db, chat.id, { id: 'n', at: Date.now(), kind: 'notice', text: 'Switched to GLM-5.3' });
-  for (let i = 3; i <= 8; i++)
+  // The recording holds 2 messages. Only tools before the fifth belong in the prompt.
+  let at = loadItems(db, chat.id).at(-1)!.at;
+  saveItem(db, chat.id, { id: 'n', at: ++at, kind: 'notice', text: 'Switched to GLM-5.3' });
+  const tool = { kind: 'tool', name: 'shell', state: 'done', output: 'private results' } as const;
+  saveItem(db, chat.id, { ...tool, id: 'early', at: ++at, detail: 'git status' });
+  for (let i = 3; i <= 6; i++)
     saveItem(db, chat.id, {
       id: `m${i}`,
-      at: Date.now() + i,
+      at: ++at,
       kind: 'message',
       by: i % 2 ? 'user' : 'bot',
       text: `msg ${i}`,
     });
+  saveItem(db, chat.id, { ...tool, id: 'late', at: ++at, detail: 'git push' });
   fake.titleReply('Counting Messages');
   const res = await post(`/api/chats/${chat.id}/title`, {});
   expect(res.body.title).toBe('Counting Messages');
   await until(() => b.chats.get(chat.id)?.title === 'Counting Messages');
   const prompt: string = fake.calls.generate.at(-1).prompt;
   expect(prompt.match(/^(User|Assistant): /gm)).toHaveLength(5);
+  expect(prompt).toContain('Tool: shell git status\n\nUser: msg 3');
+  expect(prompt).not.toContain('private results');
+  expect(prompt).not.toContain('git push');
   expect(prompt).toContain('User: msg 5');
   expect(prompt).not.toContain('msg 6');
   expect(prompt).not.toContain('Switched');
