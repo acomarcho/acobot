@@ -75,14 +75,42 @@ export function audioPieces(rate: number, send: (piece: Int16Array) => void) {
 // The page's own microphone has no worklet in it, so this small one sends every block of sound as it is heard.
 const CAPTURE = `
 class Capture extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    // Allow 150 ms for sound still in the phone's microphone pipeline.
+    this.until = Infinity;
+    this.port.onmessage = () => { this.until = currentTime + 0.15; };
+  }
   process(inputs) {
     const channel = inputs[0] && inputs[0][0];
     if (channel) this.port.postMessage(channel.slice(0));
+    if (currentTime >= this.until) {
+      this.port.postMessage(null);
+      return false;
+    }
     return true;
   }
 }
 registerProcessor('capture', Capture);
 `;
+
+// The end marker arrives on the same port, after every queued audio block.
+export function finishCapture(port: MessagePort) {
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      port.removeEventListener('message', onBlock);
+      resolve();
+    };
+    const onBlock = (event: MessageEvent) => {
+      if (event.data === null) done();
+    };
+    // A suspended audio context may never run another block.
+    const timer = setTimeout(done, 750);
+    port.addEventListener('message', onBlock);
+    port.postMessage('stop');
+  });
+}
 
 const microphone = async (): Promise<string> => {
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia)
@@ -104,6 +132,7 @@ export function useVoice() {
   const [seconds, setSeconds] = useState(0);
   const peak = useRef(0);
   const take = useRef<string | null>(null);
+  const stopping = useRef(false);
   const context = useRef<AudioContext | null>(null);
   const media = useRef<MediaStream | null>(null);
   const node = useRef<AudioWorkletNode | null>(null);
@@ -137,13 +166,18 @@ export function useVoice() {
 
   const stop = async (): Promise<string> => {
     const id = take.current;
-    if (!id) return '';
+    const worklet = node.current;
+    if (!id || !worklet || stopping.current) return '';
+    stopping.current = true;
+    setState('finishing');
+    await finishCapture(worklet.port);
+    if (take.current !== id || node.current !== worklet) return '';
     // What is left over is less than one piece, so it would never be sent on its own.
     audio.current?.drain(true);
-    take.current = null;
-    setState('finishing');
     release();
     await queue.current;
+    if (take.current !== id) return '';
+    take.current = null;
     try {
       return (await request<{ text: string }>(`${VOICE_PATH}/${id}/stop`, {})).text;
     } catch (err) {
@@ -169,7 +203,10 @@ export function useVoice() {
         if (data.over && take.current === id) void stop();
       })
       .catch((err: Error) => {
-        if (take.current === id) fail(err.message);
+        if (take.current !== id) return;
+        // Still ask for the words already received if the final upload failed.
+        if (stopping.current) setError(err.message);
+        else fail(err.message);
       });
   };
 
@@ -183,7 +220,8 @@ export function useVoice() {
   };
 
   const start = async () => {
-    if (state !== 'off' && state !== 'finishing') return;
+    if (state !== 'off') return;
+    stopping.current = false;
     setError('');
     setText('');
     setSeconds(0);
@@ -203,8 +241,8 @@ export function useVoice() {
       const pieces = audioPieces(ctx.sampleRate, send);
       audio.current = pieces;
       source.connect(worklet);
-      worklet.port.onmessage = (event: MessageEvent<Float32Array>) => {
-        if (audio.current !== pieces) return;
+      worklet.port.onmessage = (event: MessageEvent<Float32Array | null>) => {
+        if (audio.current !== pieces || !event.data) return;
         peak.current = Math.max(peak.current, meterLevel(event.data));
         pieces.push(event.data);
         if (take.current) pieces.drain();
