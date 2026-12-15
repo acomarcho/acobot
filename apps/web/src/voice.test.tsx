@@ -2,7 +2,28 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test } from 'vite-plus/test';
 import { Recording } from './ui';
-import { resample, toInt16 } from './voice';
+import { audioPieces, meterLevel, resample, toInt16 } from './voice';
+
+test('phone audio captured during startup and the final short block keep their timing', () => {
+  const sent: Int16Array[] = [];
+  const pieces = audioPieces(48000, (piece) => sent.push(piece));
+  const sound = Float32Array.from({ length: 48000 + 96 }, (_, i) => Math.sin(i / 10));
+  for (let i = 0; i < sound.length; i += 128) {
+    pieces.push(sound.subarray(i, i + 128));
+    if (i > 16000) pieces.drain();
+  }
+  pieces.drain(true);
+  expect(sent.map((piece) => piece.length)).toEqual([4000, 4000, 4000, 4000, 32]);
+  expect(Int16Array.from(sent.flatMap((piece) => [...piece]))).toEqual(toInt16(resample(sound, 48000, 16000)));
+});
+
+test('the meter responds to quiet speech, louder speech and silence', () => {
+  expect(meterLevel(new Float32Array(128))).toBe(0);
+  const quiet = meterLevel(new Float32Array([0.01, -0.01]));
+  expect(quiet).toBeGreaterThan(0);
+  expect(meterLevel(new Float32Array([0.1, -0.1]))).toBeGreaterThan(quiet);
+  expect(meterLevel(new Float32Array([1, -1]))).toBe(1);
+});
 
 test('a sound louder than the top is cut off at the top, not wrapped around to the bottom', () => {
   const samples = toInt16(new Float32Array([0, 0.5, -0.5, 1, -1, 2, -2]));
@@ -22,7 +43,9 @@ test('a sound at another rate keeps its length in time', () => {
 });
 
 test('the box while it records shows cancel, the words so far, how long, and stop', () => {
-  const html = renderToStaticMarkup(<Recording seconds={65} text="one two" onCancel={() => {}} onStop={() => {}} />);
+  const html = renderToStaticMarkup(
+    <Recording seconds={65} text="one two" peak={{ current: 0 }} onCancel={() => {}} onStop={() => {}} />,
+  );
   expect(html).toContain('aria-label="Cancel dictation"');
   expect(html).toContain('aria-label="Stop dictation"');
   expect(html).toContain('one two');

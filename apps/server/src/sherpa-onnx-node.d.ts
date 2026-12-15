@@ -3,7 +3,7 @@ declare module 'sherpa-onnx-node' {
   export type OfflineStream = {
     acceptWaveform(input: { sampleRate: number; samples: Float32Array }): void;
   };
-  export type SpeechSegment = { samples: Float32Array };
+  export type SpeechSegment = { start: number; samples: Float32Array };
   export class OfflineRecognizer {
     constructor(config: unknown);
     createStream(): OfflineStream;

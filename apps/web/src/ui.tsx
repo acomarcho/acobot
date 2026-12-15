@@ -1602,7 +1602,13 @@ export function Composer({
         </p>
       )}
       {dictating ? (
-        <Recording seconds={voice.seconds} text={voice.text} onCancel={voice.cancel} onStop={() => void finish()} />
+        <Recording
+          seconds={voice.seconds}
+          text={voice.text}
+          peak={voice.peak}
+          onCancel={voice.cancel}
+          onStop={() => void finish()}
+        />
       ) : (
         <>
           <PendingUploads
@@ -1738,15 +1744,26 @@ export function Composer({
 export function Recording({
   seconds,
   text,
+  peak,
   onCancel,
   onStop,
 }: {
   seconds: number;
   text: string;
+  peak: { current: number };
   onCancel: () => void;
   onStop: () => void;
 }) {
   const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  const [levels, setLevels] = useState(() => Array<number>(48).fill(0));
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const level = peak.current;
+      peak.current = 0;
+      setLevels((previous) => [...previous.slice(1), level]);
+    }, 50);
+    return () => clearInterval(timer);
+  }, [peak]);
   return (
     <div className="flex min-h-9 items-center gap-2 px-1">
       <button
@@ -1760,11 +1777,11 @@ export function Recording({
       <div className="min-w-0 flex-1">
         {text && <p className="truncate text-xs text-muted-foreground">{text}</p>}
         <div aria-hidden className="flex h-4 items-center gap-[2px] overflow-hidden">
-          {Array.from({ length: 48 }, (_, i) => (
+          {levels.map((level, i) => (
             <i
               key={i}
-              className="w-[2px] shrink-0 rounded-full bg-foreground/70"
-              style={{ height: `${3 + ((i * 7) % 14)}px` }}
+              className="w-[2px] rounded-full bg-foreground/70 transition-[height] duration-50"
+              style={{ height: `${2 + level * 14}px` }}
             />
           ))}
         </div>
