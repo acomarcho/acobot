@@ -165,6 +165,29 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     return saved ? c.json(saved) : c.json({ error: 'Bot not found.' }, 404);
   });
 
+  app.post('/api/bots/:id/memory/preview', async (c) => {
+    const bot = bots.get(c.req.param('id'));
+    if (!bot) return c.json({ error: 'Bot not found.' }, 404);
+    const engine = (await c.req.json().catch(() => null))?.engine;
+    if (engine !== 'claude' && engine !== 'opencode') return c.json({ error: 'Unknown engine.' }, 400);
+    const before = bots.readMemory(bot);
+    if (!before.trim()) return c.json({ before, after: before });
+    const { default: model, error } = await runner.models(engine);
+    if (!model) return c.json({ error: error || 'Choose a default model first.' }, 503);
+    return c.json({ before, after: await runner.consolidate(engine, model, before) });
+  });
+
+  app.post('/api/bots/:id/memory', async (c) => {
+    const bot = bots.get(c.req.param('id'));
+    if (!bot) return c.json({ error: 'Bot not found.' }, 404);
+    const { before, after } = (await c.req.json().catch(() => null)) ?? {};
+    if (typeof before !== 'string' || !before.trim() || typeof after !== 'string' || !after.trim())
+      return c.json({ error: 'Needs the original and revised memory.' }, 400);
+    if (!bots.saveMemory(bot, before, after))
+      return c.json({ error: 'Memory changed. Discard this preview and consolidate again.' }, 409);
+    return c.json({ ok: true });
+  });
+
   app.post('/api/chats/:id/messages', async (c) => {
     const message = readMessage(await c.req.json().catch(() => ({})), known);
     if (!message) return c.json({ error: 'Needs words or files.' }, 400);

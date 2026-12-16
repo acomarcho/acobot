@@ -1,7 +1,7 @@
 import type { Bot, NewBot } from '@acobot/shared';
 import { asc, eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Db } from './db.ts';
 import { bots } from './schema.ts';
@@ -16,6 +16,7 @@ Your past chats with the user are kept too. When the user mentions something tha
 
 // The bots, kept in the database, and their memory: one file per bot, `<dir>/<id>/MEMORY.md`.
 export function openBots(db: Db, dir: string) {
+  const readMemory = (bot: Bot) => (existsSync(bot.memory) ? readFileSync(bot.memory, 'utf8') : '');
   const memoryOf = (id: string) => join(dir, id, 'MEMORY.md');
   const withMemory = ({ id, name, prompt }: typeof bots.$inferSelect): Bot => ({
     id,
@@ -24,6 +25,19 @@ export function openBots(db: Db, dir: string) {
     memory: memoryOf(id),
   });
   return {
+    readMemory,
+    // A chat can edit the file while the user reviews the diff.
+    saveMemory(bot: Bot, before: string, after: string) {
+      const temp = `${bot.memory}.${randomUUID()}`;
+      try {
+        writeFileSync(temp, after, { mode: 0o600 });
+        if (readMemory(bot) !== before) return false;
+        renameSync(temp, bot.memory);
+        return true;
+      } finally {
+        rmSync(temp, { force: true });
+      }
+    },
     list: () => db.select().from(bots).orderBy(asc(bots.createdAt)).all().map(withMemory),
     // The bot, or null if `id` is not one.
     get(id: unknown): Bot | null {
