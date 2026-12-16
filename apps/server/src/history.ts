@@ -3,7 +3,7 @@
 // The `history` table they search is kept by the triggers in drizzle/0007_history.sql.
 import type { ClientMcpTool } from '@opencode/client/mcp';
 import { eq, sql } from 'drizzle-orm';
-import type { Chat, Item, NewChat, NewMessage } from '@acobot/shared';
+import { CHAT_TITLE_MAX, type Chat, type Item, type NewChat, type NewMessage } from '@acobot/shared';
 import { listChats, type Db } from './db.ts';
 import { chats } from './schema.ts';
 import { readAutomationFields, type Automations } from './automations.ts';
@@ -70,6 +70,7 @@ export function readChat(db: Db, chatId: string, around?: string, limit = READ) 
 const answer = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });
 
 export const chatInstructions = `Use acobot's list_chats to find chats, start_chat to start a separate conversation, and send_message to continue one. Each message starts a turn there and includes your chat ID.
+Use rename_chat when asked to rename a chat. Omit the chat ID for this conversation.
 For two-way exchanges, choose a chat with the same access. When you need a reply, ask the other chat to send its result back with send_message, then end your turn. The reply resumes this chat. Don't poll. When asked to reply back, send the result to the chat ID in the message and stop.
 For recurring chats in acobot's Automations tab, use acobot's list_automations, create_automation, edit_automation and delete_automation.`;
 
@@ -93,11 +94,17 @@ function automationFields(args: Record<string, unknown>) {
   return parsed;
 }
 
+export function readChatTitle(value: unknown) {
+  const title = typeof value === 'string' ? value.trim() : '';
+  return title.length <= CHAT_TITLE_MAX && !/[\r\n]/.test(title) ? title : '';
+}
+
 export function chatTools(
   db: Db,
   chatOf: (sessionId: string) => string | undefined,
   create: (body: Required<NewChat>, from: string) => Promise<Chat>,
   send: (id: string, message: NewMessage, from: string) => Promise<void>,
+  rename: (id: string, title: string) => Chat | undefined,
   automations: Automations,
 ): ClientMcpTool[] {
   const find = (id: string) => db.select().from(chats).where(eq(chats.id, id)).get();
@@ -180,6 +187,28 @@ export function chatTools(
             current: id === current,
           })),
         );
+      },
+    },
+    {
+      name: 'rename_chat',
+      description: `Set a chat's title to one line of up to ${CHAT_TITLE_MAX} characters. Defaults to this chat. Ask first chats cannot rename Full access chats.`,
+      inputSchema: {
+        properties: {
+          title: { type: 'string' },
+          chat: { type: 'string', description: 'Another chat ID from list_chats.' },
+        },
+        required: ['title'],
+      },
+      handler: (args, ctx) => {
+        const from = caller(ctx.sessionID);
+        const target = args.chat === undefined ? from : typeof args.chat === 'string' && find(args.chat);
+        if (!target) throw new Error('Chat not found.');
+        if (from.access === 'ask' && target.access === 'full')
+          throw new Error('Ask first chats cannot rename full access chats.');
+        const title = readChatTitle(args.title);
+        if (!title) throw new Error(`Provide a one-line title of up to ${CHAT_TITLE_MAX} characters.`);
+        rename(target.id, title);
+        return answer({ chat: target.id, title });
       },
     },
     {

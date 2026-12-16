@@ -1,6 +1,7 @@
 import {
   ACCESS,
   AUTOMATIONS_PATH,
+  CHAT_TITLE_MAX,
   DECISIONS,
   FILE_MAX_BYTES,
   FILES_PATH,
@@ -29,6 +30,7 @@ import { sql } from 'drizzle-orm';
 import { activity, opening, page, searchMessages, toolDetails } from './pages.ts';
 import { openFiles } from './files.ts';
 import { createHub } from './hub.ts';
+import { readChatTitle } from './history.ts';
 import { createRunner, levelOf } from './runner.ts';
 import { findShown, SHOWN_MAX_BYTES } from './shown.ts';
 import { openVoice, type Voice } from './voice.ts';
@@ -208,6 +210,13 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
   app.post('/api/chats/:id/delete', async (c) => {
     const ok = await runner.remove(c.req.param('id'));
     return ok ? c.json({ ok }) : c.json({ error: 'Chat not found.' }, 404);
+  });
+
+  app.post('/api/chats/:id/rename', async (c) => {
+    const title = readChatTitle((await c.req.json().catch(() => null))?.title);
+    if (!title) return c.json({ error: `Provide a one-line title of up to ${CHAT_TITLE_MAX} characters.` }, 400);
+    const chat = runner.rename(c.req.param('id'), title);
+    return chat ? c.json(chat) : c.json({ error: 'Chat not found.' }, 404);
   });
 
   app.post('/api/chats/:id/title', async (c) => {

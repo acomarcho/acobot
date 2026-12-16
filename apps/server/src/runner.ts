@@ -1,4 +1,5 @@
 import {
+  CHAT_TITLE_MAX,
   reasoningName,
   type Access,
   type Engine,
@@ -198,7 +199,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
   }
   const automations = openAutomations(db, hub, create);
   const tools = (lookup: typeof chatOf) =>
-    chatTools(db, lookup, (body, from) => create(body, null, from), send, automations);
+    chatTools(db, lookup, (body, from) => create(body, null, from), send, rename, automations);
   const claude = createClaude(opts.home, {
     emit: apply,
     interrupted,
@@ -505,10 +506,29 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     }
   }
 
-  // Asks the chat's own model for a title from the first messages, and saves it, so titles work on any provider the
+  // Only the most recent request may write a title. A manual edit supersedes all outstanding suggestions.
+  const pendingTitles = new Map<string, Promise<string>>();
+  function rename(chatId: string, title: string) {
+    pendingTitles.delete(chatId);
+    return setChat(chatId, { title }, false);
+  }
+
+  async function retitle(chatId: string) {
+    const request = suggestTitle(chatId);
+    pendingTitles.set(chatId, request);
+    try {
+      const title = await request;
+      if (title && pendingTitles.get(chatId) === request) return rename(chatId, title);
+      return db.select(chatCols).from(chats).where(eq(chats.id, chatId)).get();
+    } finally {
+      if (pendingTitles.get(chatId) === request) pendingTitles.delete(chatId);
+    }
+  }
+
+  // Asks the chat's own model for a title from the first messages, so titles work on any provider the
   // chat itself works on. Chats from before models could be picked have none, and get OpenCode's default.
   // A blank answer keeps the old title.
-  async function retitle(chatId: string) {
+  async function suggestTitle(chatId: string) {
     const chat = row(chatId);
     const model = chat?.model;
     const messages = titleItems(db, chatId, TITLE_MESSAGES).map((m) => {
@@ -526,14 +546,12 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
             })
           ).text;
     // Models sometimes wrap the title in quotes or add lines after it.
-    const title = text
+    return text
       .trim()
       .split('\n')[0]
       .replace(/^["'*]+|["'*.]+$/g, '')
       .trim()
-      .slice(0, 70);
-    if (!title) return db.select(chatCols).from(chats).where(eq(chats.id, chatId)).get();
-    return setChat(chatId, { title }, false);
+      .slice(0, CHAT_TITLE_MAX);
   }
 
   // `body.model` must be one from models(), `body.reasoning` a level of it (or ''), and `body.botId` a bot.
@@ -562,7 +580,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
         engine,
         brief: engine === 'claude' ? brief : null,
         sessionId: session.id,
-        title: body.text.split('\n')[0].slice(0, 70) || filesOf(body.files)[0].name,
+        title: body.text.split('\n')[0].slice(0, CHAT_TITLE_MAX) || filesOf(body.files)[0].name,
         access: body.access,
         model: body.model,
         reasoning: body.reasoning,
@@ -697,6 +715,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     pin: (chatId: string, pinned: boolean) => setChat(chatId, { pinnedAt: pinned ? Date.now() : null }, false),
     send,
     retitle,
+    rename,
     // What can be picked with `/`: acobot's commands, then the skills.
     commands,
 

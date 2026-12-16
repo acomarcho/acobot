@@ -1,5 +1,6 @@
 import {
   ACCESS,
+  CHAT_TITLE_MAX,
   ENGINES,
   type Engine,
   reasoningName,
@@ -31,6 +32,7 @@ import {
   Mic,
   Moon,
   Paperclip,
+  Pencil,
   Pin,
   RefreshCw,
   Search,
@@ -1850,25 +1852,113 @@ export function useStickToBottom(dep: unknown, key?: string | null, follow = tru
   };
 }
 
-export function RegenerateTitle({ chatId }: { chatId: string }) {
-  const { retitle } = useApp();
+function RenameDialog({ chat, onClose }: { chat: Chat; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const [title, setTitle] = useState(chat.title);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  useLayoutEffect(() => {
+    dialog.current?.showModal();
+    input.current?.select();
+  }, []);
+  const save = async () => {
+    setSaving(true);
+    try {
+      await request(`/api/chats/${chat.id}/rename`, { title: title.trim() });
+      dialog.current?.close();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <dialog
+      ref={dialog}
+      onClose={onClose}
+      aria-label="Rename chat"
+      onClick={(e) => e.target === dialog.current && dialog.current.close()}
+      className="m-auto w-[min(26rem,calc(100%-2rem))] rounded-2xl bg-card text-foreground shadow-xl backdrop:bg-black/50"
+    >
+      <form
+        className="p-5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <label className="block font-semibold">
+          Rename chat
+          <input
+            ref={input}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            maxLength={CHAT_TITLE_MAX}
+            enterKeyHint="done"
+            className="mt-4 block h-11 w-full rounded-lg border border-border bg-background px-3 text-base font-normal outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
+          />
+        </label>
+        {error && (
+          <p role="alert" className="mt-2 text-sm text-bad">
+            {error}
+          </p>
+        )}
+        <div className="mt-5 flex items-center gap-2">
+          <span className="mr-auto text-xs tabular-nums text-muted-foreground">
+            {title.length}/{CHAT_TITLE_MAX}
+          </span>
+          <button
+            type="button"
+            onClick={() => dialog.current?.close()}
+            className="h-10 rounded-lg px-4 text-sm hover:bg-muted"
+          >
+            Cancel
+          </button>
+          <button
+            disabled={saving || !title.trim() || title.trim().length > CHAT_TITLE_MAX}
+            className="h-10 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-40"
+          >
+            {saving ? 'Saving…' : 'Save'}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+export function ChatTitle({ chat }: { chat: Chat }) {
+  const [editing, setEditing] = useState(false);
   const [titling, setTitling] = useState(false);
   const regenerate = () => {
     setTitling(true);
-    retitle(chatId)
+    // The socket delivers title changes in order. A late HTTP response could undo a newer edit.
+    request(`/api/chats/${chat.id}/title`, {})
       .catch((err) => alert(err.message))
       .finally(() => setTitling(false));
   };
   return (
-    <button
-      aria-label="Regenerate title"
-      title="Regenerate title"
-      disabled={titling}
-      onClick={regenerate}
-      className="grid size-10 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-    >
-      <RefreshCw className={`size-4 ${titling ? 'animate-spin' : ''}`} />
-    </button>
+    <>
+      <button
+        onClick={() => setEditing(true)}
+        aria-label={`Rename chat: ${chat.title}`}
+        title="Rename chat"
+        className="flex h-10 min-w-10 items-center gap-2 rounded-lg px-1 font-medium hover:bg-muted"
+      >
+        <span className="truncate">{chat.title}</span>
+        <Pencil className="size-3.5 shrink-0 text-muted-foreground" />
+      </button>
+      {editing && <RenameDialog chat={chat} onClose={() => setEditing(false)} />}
+      <button
+        aria-label="Regenerate title"
+        title="Regenerate title"
+        disabled={titling}
+        onClick={regenerate}
+        className="grid size-10 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+      >
+        <RefreshCw className={`size-4 ${titling ? 'animate-spin' : ''}`} />
+      </button>
+    </>
   );
 }
 

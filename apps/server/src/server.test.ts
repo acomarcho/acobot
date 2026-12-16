@@ -63,7 +63,7 @@ function fakeOpencode(name: string, defaultModel = MODELS.default) {
   const listeners = new Set<(e: OcEvent) => void>();
   let sessionId = '';
   // What the title model answers next, or an error it fails with.
-  let titleReply: string | Error = '"Saying Hi"\n';
+  let titleReply: string | Error | Promise<string> = '"Saying Hi"\n';
   // What removing a session fails with, if anything.
   let removeError: Error | null = null;
   // The skills this server finds, so a test can add one or take one away while acobot runs.
@@ -149,7 +149,7 @@ function fakeOpencode(name: string, defaultModel = MODELS.default) {
         text: async (input: any) => {
           call('generate', input);
           if (titleReply instanceof Error) throw titleReply;
-          return { text: titleReply };
+          return { text: await titleReply };
         },
       },
     } as any,
@@ -161,7 +161,7 @@ function fakeOpencode(name: string, defaultModel = MODELS.default) {
     emit(event: OcEvent) {
       for (const on of listeners) on(event);
     },
-    titleReply: (reply: string | Error) => (titleReply = reply),
+    titleReply: (reply: typeof titleReply) => (titleReply = reply),
     skills: (list: typeof SKILLS) => (skillsFound = list),
     removeFails: (err: Error) => (removeError = err),
     tools: () => tools.map((t) => t.name),
@@ -1054,6 +1054,49 @@ test('a new chat gets a title written by its own model from its first message', 
   expect(fake.calls.generate[0].prompt).toContain('User: say hi');
 });
 
+test('renaming a chat updates other clients and wins over a late generated title', async () => {
+  const fake = fakeOpencode('chat');
+  const { base, post } = await boot(fake.oc);
+  const b = await browser(base);
+  const { body: chat } = await post('/api/chats', { text: 'say hi', files: [], model: MODEL });
+  await until(() => b.chats.get(chat.id)?.status === 'idle');
+  const before = b.chats.get(chat.id)!;
+  const path = `/api/chats/${chat.id}/rename`;
+  for (const title of ['  ', 'two\nlines', 'a'.repeat(71), 42]) expect((await post(path, { title })).status).toBe(400);
+  expect((await post('/api/chats/missing/rename', { title: 'Test' })).status).toBe(404);
+  let finish!: (title: string) => void;
+  fake.titleReply(new Promise<string>((resolve) => (finish = resolve)));
+  const generation = post(`/api/chats/${chat.id}/title`, {});
+  await until(() => fake.calls.generate.length === 2);
+  const title = 'Build #42 — Ready.';
+  expect((await post(path, { title: `  ${title} ` })).body).toEqual({ ...before, title });
+  finish('Late suggestion');
+  expect((await generation).body.title).toBe(title);
+  await until(() => b.chats.get(chat.id)?.title === title);
+  const reopened = await browser(base);
+  await until(() => reopened.chats.get(chat.id)?.title === title);
+  expect(fake.calls.generate).toHaveLength(2);
+});
+
+test('OpenCode can rename this chat or another accessible chat without sending a message', async () => {
+  const fake = fakeOpencode('chat');
+  const { post, server } = await boot(fake.oc);
+  const create = (access: Chat['access']) => post('/api/chats', { text: 'say hi', files: [], access, model: MODEL });
+  const { body: a } = await create('ask');
+  const first = fake.sessionId();
+  const { body: b } = await create('full');
+  const second = fake.sessionId();
+  const rename = (session: string, title: string, chat?: string) =>
+    fake.useTool('rename_chat', { title, chat }, session);
+  expect(await rename(first, 'My chat')).toEqual({ chat: a.id, title: 'My chat' });
+  await expect(rename(first, 'Blocked', b.id)).rejects.toThrow(/full access/i);
+  await expect(rename(first, ' ')).rejects.toThrow(/title/i);
+  await expect(rename('unknown', 'Blocked')).rejects.toThrow(/chat/i);
+  await rename(second, 'Build logs', a.id);
+  expect(server.runner.chat(a.id)?.title).toBe('Build logs');
+  expect(fake.calls.prompt).toHaveLength(2);
+});
+
 test('Regenerate title uses the first 5 messages and intervening tool calls without output', async () => {
   const fake = fakeOpencode('chat');
   const { base, post, db } = await boot(fake.oc);
@@ -1633,6 +1676,7 @@ test('a bot can search its other chats, commands and their output too, and read 
     'search_chats',
     'read_chat',
     'list_chats',
+    'rename_chat',
     'start_chat',
     'send_message',
     'list_automations',
