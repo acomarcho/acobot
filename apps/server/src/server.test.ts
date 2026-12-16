@@ -1367,6 +1367,8 @@ test('memory consolidation only saves the reviewed change, never over a newer me
   expect(readFileSync(file, 'utf8')).toBe(newer);
   fake.titleReply('Please share the file.');
   expect((await preview()).status).toBe(502);
+  fake.titleReply('<memory>- Prefers spaces.</memory>\n<memory>- Uses Linux.</memory>');
+  expect((await preview()).status).toBe(502);
   expect((await post(path, { before: newer, after: '' })).status).toBe(400);
   fake.titleReply(`<memory>${after}- Uses Linux.\n</memory>`);
   const next = await preview();

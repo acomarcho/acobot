@@ -652,8 +652,9 @@ ${memory}`;
         engine === 'claude'
           ? await claudeText(model, instructions, prompt)
           : (await client().generate.text({ model: refOf(model), prompt: `${instructions}\n\n${prompt}` })).text;
-      const revised = text.match(/<memory>([\s\S]*?)<\/memory>/)?.[1].trim();
-      if (!revised) throw new Error('The model did not return a complete memory. Try again.');
+      const revised = text.match(/<memory>(.*)<\/memory>/s)?.[1].trim();
+      if (!revised || /<\/?memory>/.test(revised))
+        throw new Error('The model did not return a single complete memory. Try again.');
       return revised === memory.trim() ? memory : revised + '\n';
     },
     refreshWakes,
