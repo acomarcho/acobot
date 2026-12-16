@@ -19,6 +19,7 @@ import {
 import { and, eq } from 'drizzle-orm';
 import { createClaude, discoverClaude, claudeTitle } from './claude.ts';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { relative } from 'node:path';
 import type { Bots } from './bots.ts';
 import { chatCols, getSetting, saveItem, setSetting, type Db } from './db.ts';
@@ -221,8 +222,8 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
   const pending = new Map<string, string>();
   // A session belongs to the same chat until deletion. Avoid looking it up for every streamed word.
   const sessions = new Map<string, string>();
-  function chatOf(sessionId: string) {
-    const known = sessions.get(sessionId) ?? subagents.get(sessionId)?.chat;
+  function chatOf(sessionId: string, includeChildren = true) {
+    const known = sessions.get(sessionId) ?? (includeChildren ? subagents.get(sessionId)?.chat : undefined);
     if (known) return known;
     const id = db
       .select({ id: chats.id })
@@ -231,6 +232,38 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
       .get()?.id;
     if (id) sessions.set(sessionId, id);
     return id;
+  }
+
+  // OpenCode has no automation change event. Share one snapshot across browsers, separate
+  // from execution status: scheduling a prompt isn't chat activity or an unread reply.
+  let wakes: Record<string, number> = {};
+  let reading: Oc | undefined;
+  async function refreshWakes() {
+    const server = oc;
+    if (!server || reading === server || !hub.connected()) return;
+    reading = server;
+    let list;
+    try {
+      list = await server.client.experimental.automation.list({}, { signal: AbortSignal.timeout(3000) });
+    } catch {
+      // The experimental endpoint can be unavailable. Retry at the next check.
+    } finally {
+      if (reading === server) reading = undefined;
+    }
+    if (!list || server !== oc) return;
+    const next: Record<string, number> = {};
+    const now = Date.now();
+    for (const { action, status, nextDueAt, expires } of list) {
+      if (status !== 'active' || !nextDueAt || nextDueAt <= now || (expires && expires <= nextDueAt)) continue;
+      // sessionID is the creator. Only the target session will receive the prompt.
+      if (action.type !== 'prompt' || !action.to.session) continue;
+      const id = chatOf(action.to.session, false);
+      if (id) next[id] = Math.min(next[id] ?? Infinity, nextDueAt);
+    }
+    if (!isDeepStrictEqual(wakes, next)) {
+      wakes = next;
+      hub.toAll({ type: 'wakes', wakes });
+    }
   }
 
   function onEvent(event: Parameters<Parameters<Oc['listen']>[0]>[0]) {
@@ -601,10 +634,13 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
   }
 
   return {
+    wakes: () => wakes,
+    refreshWakes,
     // Starts following a (new) OpenCode server. The old one, if any, is let go.
     attach(server: Oc) {
       void offered?.close();
       oc = server;
+      void refreshWakes();
       offered = server.offer(tools(chatOf));
       void follow(server);
       // OpenCode looks for skills only once asked, so they are ready by the time someone types a `/`.

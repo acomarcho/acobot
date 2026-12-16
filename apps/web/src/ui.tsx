@@ -167,8 +167,18 @@ const BUSY = {
   needs: { label: 'Needs you', text: 'text-warn', dot: 'bg-warn' },
 };
 
-export function Preview({ chat }: { chat: Chat }) {
-  const now = useNow(chat.status !== 'idle');
+export function Preview({ chat, wake }: { chat: Chat; wake?: number }) {
+  const now = useNow(chat.status !== 'idle' || !!wake);
+  if (chat.status === 'idle' && wake && wake > now)
+    return (
+      <span className="flex flex-wrap gap-x-1 text-accent">
+        <span>
+          <Clock className="mr-1 inline size-3.5" />
+          Wakes {shortDate.format(wake)},
+        </span>
+        <span>{clock(wake)}</span>
+      </span>
+    );
   if (chat.status === 'idle') return <>{chat.preview.replace(/[*`#>]/g, '')}</>;
   const busy = BUSY[chat.status];
   return (
@@ -199,12 +209,14 @@ export function PinButton({ chat }: { chat: Chat }) {
 // sideways and snaps open or shut, so the browser does the dragging.
 export const Row = memo(function Row({
   chat,
+  wake,
   active,
   onClick,
   onDelete,
   preview,
 }: {
   chat: Chat;
+  wake?: number;
   active: boolean;
   onClick: (id: string) => void;
   onDelete: (chat: Chat) => void;
@@ -254,7 +266,7 @@ export const Row = memo(function Row({
           </span>
           <span className="flex items-center gap-2">
             <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
-              <Preview chat={chat} />
+              <Preview chat={chat} wake={wake} />
             </span>
             {chat.unread && (
               <span className="size-2 shrink-0 rounded-full bg-accent group-hover:invisible" aria-label="Unread" />

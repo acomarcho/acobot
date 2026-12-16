@@ -30,6 +30,7 @@ type State = {
   ready: boolean;
   online: boolean;
   chats: Chat[];
+  wakes: Record<string, number>;
   // Newest first.
   automations: Automation[];
   // How many minutes the server's clock is ahead of UTC. Automations run on that clock.
@@ -42,6 +43,7 @@ const START: State = {
   ready: false,
   online: false,
   chats: [],
+  wakes: {},
   automations: [],
   utcOffset: 0,
 };
@@ -57,9 +59,12 @@ function reduce(state: State, action: Action): State {
         ready: true,
         online: true,
         chats: action.chats,
+        wakes: action.wakes,
         automations: action.automations,
         utcOffset: action.utcOffset,
       };
+    case 'wakes':
+      return { ...state, wakes: action.wakes };
     case 'offline':
       return { ...state, online: false };
     case 'chat': {

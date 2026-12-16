@@ -449,9 +449,11 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
         hub.send(ws, {
           type: 'hello',
           chats: listChats(db),
+          wakes: runner.wakes(),
           automations: automations.list(),
           utcOffset: -new Date().getTimezoneOffset(),
         });
+        void runner.refreshWakes();
       },
       // A real open subscribes and checks the last event in the same turn. A preview neither
       // changes the subscription nor clears the unread badge.
@@ -495,11 +497,17 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
 export function startServer(port: number, deps: Deps) {
   const { app, runner, automations } = createApp(deps);
   const check = setInterval(() => void automations.tick(Date.now()), CHECK_MS);
+  const wakes = setInterval(() => void runner.refreshWakes(), 5000);
   const websocket = { server: new WebSocketServer({ noServer: true }) };
   return new Promise<{ port: number; runner: typeof runner; automations: typeof automations; close: () => void }>(
     (resolve) => {
       const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1', websocket }, (info) =>
-        resolve({ port: info.port, runner, automations, close: () => (clearInterval(check), server.close()) }),
+        resolve({
+          port: info.port,
+          runner,
+          automations,
+          close: () => (clearInterval(check), clearInterval(wakes), server.close()),
+        }),
       );
     },
   );

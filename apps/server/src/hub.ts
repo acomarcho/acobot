@@ -8,6 +8,7 @@ export function createHub() {
   const send = (socket: Socket, event: ServerEvent) => socket.send(JSON.stringify(event));
   return {
     send,
+    connected: () => sockets.size > 0,
     add: (socket: Socket) => sockets.set(socket, null),
     remove: (socket: Socket) => sockets.delete(socket),
     open: (socket: Socket, chatId: string | null) => sockets.set(socket, chatId),

@@ -25,7 +25,7 @@ export const Route = createFileRoute('/')({
 // Grok Bot layout: chat list on the left, conversation in the middle, details on the right.
 // On phones the list is its own screen and a chat opens full screen.
 function Home() {
-  const { chats, automations, feed } = useApp();
+  const { chats, wakes, automations, feed } = useApp();
   const { c: open, d, t: tab, m: target } = Route.useSearch();
   const nav = Route.useNavigate();
   const go = useCallback((id?: string) => void nav({ search: { c: id, t: tab } }), [nav, tab]);
@@ -99,7 +99,15 @@ function Home() {
 
   const { pinned, recent } = chatSections(chats);
   const row = (x: Chat) => (
-    <Row key={x.id} chat={x} active={x.id === open} onClick={go} preview={feed.preview} onDelete={setDeleting} />
+    <Row
+      key={x.id}
+      chat={x}
+      wake={wakes[x.id]}
+      active={x.id === open}
+      onClick={go}
+      preview={feed.preview}
+      onDelete={setDeleting}
+    />
   );
 
   return (
