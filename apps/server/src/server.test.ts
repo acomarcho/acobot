@@ -19,7 +19,7 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { join } from 'node:path';
 import type { ClientMcpTool } from '@opencode/client/mcp';
-import { afterEach, expect, test } from 'vite-plus/test';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { WebSocket } from 'ws';
 import { nextRun } from './automations.ts';
 import { DEFAULT_BOT, DEFAULT_BOTS, loadItems, openDb, saveItem, setSetting, type Db } from './db.ts';
@@ -1341,7 +1341,11 @@ Answer in French.`;
 
 test('memory consolidation only saves the reviewed change, never over a newer memory', async () => {
   const fake = fakeOpencode('chat');
-  const { post, bots, db } = await boot(fake.oc);
+  const list = vi.spyOn(fake.oc.client.model, 'list');
+  const { post, bots, db, home } = await boot(fake.oc);
+  // generate.text uses a different location than the picker. Start it before the first preview.
+  const directory = join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'opencode');
+  expect(list).toHaveBeenCalledWith({ location: { directory } });
   setSetting(db, 'defaultModel', MODEL);
   const path = '/api/bots/acobot/memory';
   const preview = () => post(path + '/preview', { engine: 'opencode' });
@@ -1355,6 +1359,7 @@ test('memory consolidation only saves the reviewed change, never over a newer me
   fake.titleReply(`<memory>${after}</memory>`);
   const review = await preview();
   expect(review.body).toEqual({ before, after });
+  expect(fake.calls.generate).toHaveLength(1);
   expect(fake.calls.generate[0]).toMatchObject({
     prompt: expect.stringContaining(before),
     model: { providerID: 'opencode-go' },

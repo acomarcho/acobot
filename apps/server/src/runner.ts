@@ -20,7 +20,7 @@ import { and, eq } from 'drizzle-orm';
 import { createClaude, discoverClaude, claudeText } from './claude.ts';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { relative } from 'node:path';
+import { join, relative } from 'node:path';
 import type { Bots } from './bots.ts';
 import { chatCols, getSetting, saveItem, setSetting, type Db } from './db.ts';
 import type { Files } from './files.ts';
@@ -662,6 +662,12 @@ ${memory}`;
     attach(server: Oc) {
       void offered?.close();
       oc = server;
+      // OpenCode 2 loads generate.text models in its config directory, separately from the chat picker.
+      // Start that catalog now so the first title or memory preview isn't what starts loading it.
+      const directory = join(process.env.XDG_CONFIG_HOME || join(opts.home, '.config'), 'opencode');
+      void server.client.model
+        .list({ location: { directory } })
+        .catch((err) => console.error('Could not load generation models:', err));
       void refreshWakes();
       offered = server.offer(tools(chatOf));
       void follow(server);
