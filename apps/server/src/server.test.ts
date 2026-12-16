@@ -1339,28 +1339,13 @@ Answer in French.`;
   expect(general('Buddy').name).toBe('Buddy');
 });
 
-test('one memory preview recovers when OpenCode initially cannot find the selected model', async () => {
-  const fake = fakeOpencode('chat');
-  const { post, bots, db } = await boot(fake.oc);
-  setSetting(db, 'defaultModel', MODEL);
-  mkdirSync(join(bots, 'acobot'), { recursive: true });
-  writeFileSync(join(bots, 'acobot', 'MEMORY.md'), '- Keep it short.\n- Prefers brief answers.\n');
-  const generate = vi.spyOn(fake.oc.client.generate, 'text');
-  const missing = Object.assign(new Error(`Model not found: ${MODEL}`), { _tag: 'ModelNotFoundError' });
-  generate.mockRejectedValueOnce(missing);
-  fake.titleReply('<memory>- Prefers brief answers.</memory>');
-  const preview = () => post('/api/bots/acobot/memory/preview', { engine: 'opencode' });
-  expect((await preview()).body.after).toBe('- Prefers brief answers.\n');
-  expect(generate).toHaveBeenCalledTimes(2);
-  expect(generate.mock.calls[1]).toEqual(generate.mock.calls[0]);
-  generate.mockRejectedValue(missing);
-  expect(await preview()).toEqual({ status: 502, body: { error: missing.message } });
-  expect(generate).toHaveBeenCalledTimes(4);
-});
-
 test('memory consolidation only saves the reviewed change, never over a newer memory', async () => {
   const fake = fakeOpencode('chat');
-  const { post, bots, db } = await boot(fake.oc);
+  const list = vi.spyOn(fake.oc.client.model, 'list');
+  const { post, bots, db, home } = await boot(fake.oc);
+  // generate.text uses a different location than the picker. Start it before the first preview.
+  const directory = join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'opencode');
+  expect(list).toHaveBeenCalledWith({ location: { directory } });
   setSetting(db, 'defaultModel', MODEL);
   const path = '/api/bots/acobot/memory';
   const preview = () => post(path + '/preview', { engine: 'opencode' });
@@ -1374,6 +1359,7 @@ test('memory consolidation only saves the reviewed change, never over a newer me
   fake.titleReply(`<memory>${after}</memory>`);
   const review = await preview();
   expect(review.body).toEqual({ before, after });
+  expect(fake.calls.generate).toHaveLength(1);
   expect(fake.calls.generate[0]).toMatchObject({
     prompt: expect.stringContaining(before),
     model: { providerID: 'opencode-go' },
