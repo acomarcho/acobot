@@ -95,7 +95,10 @@ function fakeOpencode(name: string, defaultModel = MODELS.default) {
     client: {
       message: { list: async () => ({ data: [], cursor: {} }) },
       shell: {},
-      experimental: { job: { list: async () => [], cancel: async (input: unknown) => call('cancel', input) } },
+      experimental: {
+        automation: { list: async () => [] },
+        job: { list: async () => [], cancel: async (input: unknown) => call('cancel', input) },
+      },
       session: {
         create: async (input: any) => (
           call('create', input),
@@ -203,6 +206,7 @@ async function browser(base: string) {
   closers.push(() => ws.close());
   const state = {
     chats: new Map<string, Chat>(),
+    wakes: new Map<string, number>(),
     items: new Map<string, Item>(),
     automations: new Map<string, Automation>(),
     utcOffset: null as number | null,
@@ -210,6 +214,10 @@ async function browser(base: string) {
   ws.on('message', (raw) => {
     const e = JSON.parse(String(raw)) as ServerEvent;
     if (e.type === 'hello') e.chats.forEach((c) => state.chats.set(c.id, c));
+    if (e.type === 'hello' || e.type === 'wakes') {
+      state.wakes.clear();
+      for (const [id, due] of Object.entries(e.wakes)) state.wakes.set(id, due);
+    }
     if (e.type === 'hello') e.automations.forEach((a) => state.automations.set(a.id, a));
     if (e.type === 'hello') state.utcOffset = e.utcOffset;
     if (e.type === 'automation') state.automations.set(e.automation.id, e.automation);
@@ -1570,6 +1578,57 @@ test('deleting an automation keeps the chats it started, which stop saying so', 
   await until(() => !b.automations.has(auto.id) && b.chats.get(chat.id)?.automationId === null);
   expect(db.select().from(chats).where(eq(chats.id, chat.id)).get()?.automationId).toBeNull();
   expect((await post(`${AUTOMATIONS_PATH}/${auto.id}/delete`, {})).status).toBe(404);
+});
+
+test('scheduled wakes follow the earliest active prompt target across refresh, firing and cancellation', async () => {
+  const fake = fakeOpencode('chat');
+  const { base, post, server } = await boot(fake.oc);
+  const b = await browser(base);
+  const { body: chat } = await post('/api/chats', { text: 'say hi', files: [], model: MODEL });
+  await until(() => b.chats.get(chat.id)?.status === 'idle');
+  const before = b.chats.get(chat.id);
+  const session = fake.calls.prompt[0].sessionID;
+  const due = Date.now() + 300_000;
+  const prompt = { type: 'prompt', prompt: 'check', to: { session } } as const;
+  const wake = {
+    id: 'aut_test',
+    name: 'Check build',
+    directory: '/',
+    projectID: 'test',
+    sessionID: 'ses_creator',
+    action: prompt,
+    status: 'active',
+    nextDueAt: due,
+    runCount: 0,
+    time: { created: 1, updated: 1 },
+    trigger: { type: 'at', at: new Date(due).toISOString() },
+    tz: 'UTC',
+  } as const;
+  const other = { ...wake, sessionID: session, nextDueAt: due - 1000 };
+  const list = fake.oc.client.experimental.automation;
+  const later = { ...wake, id: 'aut_later', nextDueAt: due + 600_000 };
+  list.list = async () => [
+    later,
+    wake,
+    { ...other, status: 'done' },
+    { ...other, status: 'paused' },
+    { ...other, action: { ...prompt, to: { session: 'ses_other' } } },
+    { ...other, action: { ...prompt, to: { subagent: 'general' } }, trigger: { type: 'every', every: '1 hour' } },
+    { ...other, action: { type: 'code', code: 'return 1' } },
+    { ...other, nextDueAt: undefined },
+    { ...other, expires: Date.now() - 1 },
+  ];
+  await server.runner.refreshWakes();
+  await until(() => b.wakes.get(chat.id) === due);
+  const refreshed = await browser(base);
+  await until(() => refreshed.wakes.get(chat.id) === due);
+  list.list = async () => [later, { ...wake, status: 'done', lastOutcome: 'fired' }];
+  await server.runner.refreshWakes();
+  await until(() => refreshed.wakes.get(chat.id) === later.nextDueAt);
+  list.list = async () => [];
+  await server.runner.refreshWakes();
+  await until(() => !b.wakes.size && !refreshed.wakes.size);
+  expect(b.chats.get(chat.id)).toEqual(before);
 });
 
 test('pinning survives reconnect and leaves chat activity alone', async () => {

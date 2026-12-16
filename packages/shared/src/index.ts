@@ -194,7 +194,8 @@ export function matcher(query: string) {
 // What the server pushes over the WebSocket. `item` carries the whole item, so getting it twice is harmless.
 // `utcOffset` is how many minutes the server machine's clock is ahead of UTC right now (420 for UTC+7).
 export type ServerEvent =
-  | { type: 'hello'; chats: Chat[]; automations: Automation[]; utcOffset: number }
+  | { type: 'hello'; chats: Chat[]; wakes: Record<string, number>; automations: Automation[]; utcOffset: number }
+  | { type: 'wakes'; wakes: Record<string, number> }
   // An automation was made or changed, or has just run (so it runs next at another time).
   | { type: 'automation'; automation: Automation }
   | { type: 'automation-gone'; id: string }
