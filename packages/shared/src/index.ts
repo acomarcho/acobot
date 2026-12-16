@@ -14,6 +14,7 @@ export const ACCESS: { id: Access; name: string; hint: string }[] = [
 export type Engine = 'opencode' | 'claude';
 export const ENGINES = { opencode: 'OpenCode', claude: 'Claude Code' } as const;
 
+export const CHAT_TITLE_MAX = 70;
 export type Chat = {
   engine: Engine;
   pending?: string[] | null;

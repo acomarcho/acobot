@@ -143,10 +143,6 @@ export function useAppState() {
     const chat = await request<Chat>(`/api/chats/${chatId}/reasoning`, { reasoning });
     dispatch({ type: 'chat', chat });
   };
-  const retitle = async (chatId: string) => {
-    const chat = await request<Chat>(`/api/chats/${chatId}/title`, {});
-    dispatch({ type: 'chat', chat });
-  };
   const deleteChat = async (chatId: string) => {
     await request(`/api/chats/${chatId}/delete`, {});
     dispatch({ type: 'deleted', id: chatId });
@@ -181,7 +177,6 @@ export function useAppState() {
     setAccess,
     setModel,
     setReasoning,
-    retitle,
     deleteChat,
     answer,
     answerForm,

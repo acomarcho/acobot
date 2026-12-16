@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from '@tanstack/react-router';
-import { ArrowLeft, PanelRight, Plus, Search, Settings } from 'lucide-react';
+import { ArrowDownToLine, ArrowLeft, PanelRight, Plus, Search, Settings } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChatSearch } from '../search';
 import { Timeline } from '../timeline';
@@ -7,7 +7,7 @@ import { chatSections, useApp } from '../store';
 import type { Chat } from '@acobot/shared';
 import { Automations } from '../automations';
 import { draftRows, dropDraft, useDrafts } from '../drafts';
-import { Blob, Composer, DeleteDialog, Details, DraftRow, PinButton, RegenerateTitle, Row, ThemeButton } from '../ui';
+import { Blob, ChatTitle, Composer, DeleteDialog, Details, DraftRow, PinButton, Row, ThemeButton } from '../ui';
 
 // `?c=` is the chat on screen, or `new` for a chat not started yet. `?d=` says which of those (`new` when the
 // address has none). `?t=automations` shows the Automations tab in the sidebar instead of the chats.
@@ -204,7 +204,7 @@ function Home() {
 
       {open ? (
         <main className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-2 pt-[env(safe-area-inset-top)] md:px-4">
+          <header className="flex h-14 shrink-0 items-center border-b border-border px-2 pt-[env(safe-area-inset-top)] md:gap-2 md:px-4">
             <button
               onClick={() => go()}
               aria-label="Back"
@@ -212,15 +212,21 @@ function Home() {
             >
               <ArrowLeft className="size-5" />
             </button>
-            <Blob seed={chat?.id} size={24} />
+            <span className="mr-1 hidden min-[375px]:block md:mr-0">
+              <Blob seed={chat?.id} size={24} />
+            </span>
             <div className="flex min-w-0 flex-1 items-center">
-              <span className="truncate font-medium">{chat?.title ?? 'acobot'}</span>
-              {chat && <RegenerateTitle key={chat.id} chatId={chat.id} />}
+              {chat ? <ChatTitle key={chat.id} chat={chat} /> : <span className="font-medium">acobot</span>}
             </div>
             {chat && <PinButton chat={chat} />}
             {target && chat && (
-              <button className="text-xs font-medium text-accent" onClick={latest}>
-                Jump to latest
+              <button
+                className="grid size-10 shrink-0 place-items-center text-xs font-medium text-accent md:w-auto"
+                onClick={latest}
+                aria-label="Jump to latest"
+              >
+                <ArrowDownToLine className="size-4 md:hidden" />
+                <span className="hidden md:block">Jump to latest</span>
               </button>
             )}
             <button

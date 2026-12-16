@@ -239,6 +239,10 @@ test('Claude can start, read and message a chat and manage its own automations',
   const { chat } = await call('start_chat', { text: 'Check the build' });
   await vi.waitFor(() => expect(runner.chat(chat)?.status).toBe('idle'));
   expect(await call('list_chats')).toContainEqual(expect.objectContaining({ chat }));
+  await call('rename_chat', { title: 'Build owner' });
+  await call('rename_chat', { chat, title: 'Build results' });
+  expect(runner.chat(first)?.title).toBe('Build owner');
+  expect(runner.chat(chat)?.title).toBe('Build results');
   await call('send_message', { chat, text: 'Check again' });
   await vi.waitFor(() => expect(runner.chat(chat)?.status).toBe('idle'));
   expect((await call('read_chat', { chat })).items.at(-1).text).toContain('Check again');
