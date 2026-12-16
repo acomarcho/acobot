@@ -1339,6 +1339,41 @@ Answer in French.`;
   expect(general('Buddy').name).toBe('Buddy');
 });
 
+test('memory consolidation only saves the reviewed change, never over a newer memory', async () => {
+  const fake = fakeOpencode('chat');
+  const { post, bots, db } = await boot(fake.oc);
+  setSetting(db, 'defaultModel', MODEL);
+  const path = '/api/bots/acobot/memory';
+  const preview = () => post(path + '/preview', { engine: 'opencode' });
+  expect((await preview()).body).toEqual({ before: '', after: '' });
+  expect(fake.calls.generate).toBeUndefined();
+  const file = join(bots, 'acobot', 'MEMORY.md');
+  mkdirSync(join(bots, 'acobot'), { recursive: true });
+  const before = '- Prefers short answers.\n- Keep replies brief.\n- Used tabs, now prefers spaces.\n';
+  const after = '- Prefers short answers.\n- Prefers spaces.\n';
+  writeFileSync(file, before);
+  fake.titleReply(`<memory>${after}</memory>`);
+  const review = await preview();
+  expect(review.body).toEqual({ before, after });
+  expect(fake.calls.generate[0]).toMatchObject({
+    prompt: expect.stringContaining(before),
+    model: { providerID: 'opencode-go' },
+  });
+  expect(fake.calls.create).toBeUndefined();
+  expect(readFileSync(file, 'utf8')).toBe(before);
+  const newer = before + '- Uses Linux.\n';
+  writeFileSync(file, newer);
+  expect((await post(path, review.body)).status).toBe(409);
+  expect(readFileSync(file, 'utf8')).toBe(newer);
+  fake.titleReply('Please share the file.');
+  expect((await preview()).status).toBe(502);
+  expect((await post(path, { before: newer, after: '' })).status).toBe(400);
+  fake.titleReply(`<memory>${after}- Uses Linux.\n</memory>`);
+  const next = await preview();
+  expect((await post(path, next.body)).status).toBe(200);
+  expect(readFileSync(file, 'utf8')).toBe(after + '- Uses Linux.\n');
+});
+
 test('a chat starts with its bot: the soul, where its memory lives, then that memory, and each bot has its own', async () => {
   const fake = fakeOpencode('chat');
   const { post, bots } = await boot(fake.oc);

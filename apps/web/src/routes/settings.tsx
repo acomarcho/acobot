@@ -9,6 +9,7 @@ import {
   type VoiceModels,
 } from '@acobot/shared';
 import { createFileRoute, Link } from '@tanstack/react-router';
+import { diffLines } from 'diff';
 import { ArrowLeft, Bot as BotIcon, Check, ChevronRight, Plus } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { request, useBots, useModels, useProviders } from '../store';
@@ -27,6 +28,85 @@ function Section({ title, hint, children }: { title: string; hint: string; child
 }
 
 const field = 'w-full rounded-lg border border-border bg-background px-3 py-2 text-base outline-none md:text-sm';
+
+type Review = { before: string; after: string };
+
+function Memory({ bot, engine }: { bot: Bot; engine: Engine }) {
+  const [review, setReview] = useState<Review>();
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const path = `/api/bots/${bot.id}/memory`;
+  const run = async () => {
+    setBusy(true);
+    setNotice('');
+    try {
+      if (review) {
+        await request(path, review);
+        setReview(undefined);
+        setNotice('Memory updated for new chats.');
+      } else {
+        const next = await request<Review>(path + '/preview', { engine });
+        if (!next.before.trim()) setNotice('No memories yet.');
+        else if (next.before === next.after) setNotice('No changes suggested.');
+        else setReview(next);
+      }
+    } catch (err) {
+      setNotice((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-2 border-t border-border px-3 py-3 text-sm">
+      <p className="text-xs break-words text-muted-foreground">
+        {review
+          ? 'Review changes: − original, + proposed. Unmarked lines stay.'
+          : `Preview a cleanup of ${bot.memory} with the default ${ENGINES[engine]} model.`}
+      </p>
+      {review && (
+        <div className="max-h-[45vh] overflow-y-auto rounded-lg border border-border bg-background font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
+          {diffLines(review.before, review.after).map(({ added, removed, value }, i) => (
+            <div key={i} className={added ? 'bg-green-500/15' : removed ? 'bg-red-500/15' : ''}>
+              {value
+                .replace(/\n$/, '')
+                .split('\n')
+                .map((line, j) => (
+                  <div key={j} className="flex gap-2 px-2 py-0.5">
+                    <span>{added ? '+' : removed ? '−' : ' '}</span>
+                    <span>{line}</span>
+                  </div>
+                ))}
+            </div>
+          ))}
+        </div>
+      )}
+      {notice && <p role="status">{notice}</p>}
+      <div className="flex gap-2">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={run}
+          className="rounded-lg border border-border px-3 py-1.5 hover:bg-muted disabled:opacity-50"
+        >
+          {review ? (busy ? 'Applying…' : 'Apply changes') : busy ? 'Consolidating…' : 'Consolidate memory'}
+        </button>
+        {review && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setReview(undefined);
+              setNotice('');
+            }}
+            className="rounded-lg px-3 py-1.5 hover:bg-muted"
+          >
+            Discard
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
 
 // A bot opened for changes, or a new one when there is no `bot`.
 function BotForm({
@@ -68,11 +148,9 @@ function BotForm({
         onChange={(e) => setPrompt(e.target.value)}
         className={`${field} resize-y`}
       />
-      <p className="text-xs text-muted-foreground">
-        {bot
-          ? `It remembers things in ${bot.memory}. Changes apply from its next chat.`
-          : 'It gets a memory of its own, kept apart from the other bots.'}
-      </p>
+      {!bot && (
+        <p className="text-xs text-muted-foreground">It gets a memory of its own, kept apart from the other bots.</p>
+      )}
       <div className="flex justify-end gap-2">
         <button type="button" onClick={onClose} className="rounded-lg px-3 py-1.5 text-sm hover:bg-muted">
           Cancel
@@ -88,7 +166,7 @@ function BotForm({
   );
 }
 
-function Bots() {
+function Bots({ engine }: { engine: Engine }) {
   const { bots, save } = useBots();
   // The bot open for changes, `new` for one being added, or none.
   const [open, setOpen] = useState<string>();
@@ -99,7 +177,10 @@ function Bots() {
     <div className="overflow-hidden rounded-xl border border-border bg-card">
       {bots.map((b) =>
         open === b.id ? (
-          <BotForm key={b.id} bot={b} onSave={(next) => save(next, b.id)} onClose={close} />
+          <div key={b.id} className="border-border not-first:border-t">
+            <BotForm bot={b} onSave={(next) => save(next, b.id)} onClose={close} />
+            <Memory bot={b} engine={engine} />
+          </div>
         ) : (
           <button key={b.id} type="button" onClick={() => setOpen(b.id)} className={row}>
             <BotIcon className="size-4 shrink-0 text-muted-foreground" />
@@ -398,7 +479,7 @@ function Settings() {
         <h1 className="font-semibold">Settings</h1>
       </header>
       <Section title="Bots" hint="Each bot has its own prompt and its own memory. Pick one when you start a chat.">
-        <Bots />
+        <Bots engine={engine} />
       </Section>
       <div className="mx-auto max-w-xl px-4 pt-4">
         <div role="group" aria-label="Engine settings" className="flex rounded-xl bg-muted p-1">
