@@ -19,7 +19,7 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { join } from 'node:path';
 import type { ClientMcpTool } from '@opencode/client/mcp';
-import { afterEach, expect, test } from 'vite-plus/test';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { WebSocket } from 'ws';
 import { nextRun } from './automations.ts';
 import { DEFAULT_BOT, DEFAULT_BOTS, loadItems, openDb, saveItem, setSetting, type Db } from './db.ts';
@@ -1337,6 +1337,25 @@ Answer in French.`;
   });
   // A name the user picked stays.
   expect(general('Buddy').name).toBe('Buddy');
+});
+
+test('one memory preview recovers when OpenCode initially cannot find the selected model', async () => {
+  const fake = fakeOpencode('chat');
+  const { post, bots, db } = await boot(fake.oc);
+  setSetting(db, 'defaultModel', MODEL);
+  mkdirSync(join(bots, 'acobot'), { recursive: true });
+  writeFileSync(join(bots, 'acobot', 'MEMORY.md'), '- Keep it short.\n- Prefers brief answers.\n');
+  const generate = vi.spyOn(fake.oc.client.generate, 'text');
+  const missing = Object.assign(new Error(`Model not found: ${MODEL}`), { _tag: 'ModelNotFoundError' });
+  generate.mockRejectedValueOnce(missing);
+  fake.titleReply('<memory>- Prefers brief answers.</memory>');
+  const preview = () => post('/api/bots/acobot/memory/preview', { engine: 'opencode' });
+  expect((await preview()).body.after).toBe('- Prefers brief answers.\n');
+  expect(generate).toHaveBeenCalledTimes(2);
+  expect(generate.mock.calls[1]).toEqual(generate.mock.calls[0]);
+  generate.mockRejectedValue(missing);
+  expect(await preview()).toEqual({ status: 502, body: { error: missing.message } });
+  expect(generate).toHaveBeenCalledTimes(4);
 });
 
 test('memory consolidation only saves the reviewed change, never over a newer memory', async () => {
