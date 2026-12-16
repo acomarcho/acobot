@@ -1786,9 +1786,10 @@ export function Recording({
   const [levels, setLevels] = useState(() => Array<number>(48).fill(0));
   // As many bars as the box has room for, recounted when it resizes.
   useEffect(() => {
-    const el = wave.current!;
-    const observer = new ResizeObserver(() => setLevels((previous) => fitWave(previous, el.clientWidth)));
-    observer.observe(el);
+    const observer = new ResizeObserver(([entry]) =>
+      setLevels((previous) => fitWave(previous, entry.contentRect.width)),
+    );
+    observer.observe(wave.current!);
     return () => observer.disconnect();
   }, []);
   useEffect(() => {
