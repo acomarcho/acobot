@@ -1754,6 +1754,16 @@ export function Composer({
   );
 }
 
+// The levels that fit `width` px of 2px bars with 2px gaps. The newest stay on the right: a wider box gets silence
+// on the left, a narrower one drops the oldest.
+export function fitWave(levels: number[], width: number) {
+  const count = Math.floor((width + 2) / 4);
+  return [
+    ...Array<number>(Math.max(0, count - levels.length)).fill(0),
+    ...levels.slice(Math.max(0, levels.length - count)),
+  ];
+}
+
 // The box while it records: cancel, the words so far over the waves, how long it has been, and stop. It takes the
 // text and the pills away, so the whole box is the take.
 export function Recording({
@@ -1772,7 +1782,16 @@ export function Recording({
   onStop: () => void;
 }) {
   const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  const wave = useRef<HTMLDivElement>(null);
   const [levels, setLevels] = useState(() => Array<number>(48).fill(0));
+  // As many bars as the box has room for, recounted when it resizes.
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) =>
+      setLevels((previous) => fitWave(previous, entry.contentRect.width)),
+    );
+    observer.observe(wave.current!);
+    return () => observer.disconnect();
+  }, []);
   useEffect(() => {
     const timer = setInterval(() => {
       const level = peak.current;
@@ -1793,7 +1812,7 @@ export function Recording({
       </button>
       <div className="min-w-0 flex-1">
         {text && <p className="truncate text-xs text-muted-foreground">{text}</p>}
-        <div aria-hidden className="flex h-4 items-center gap-[2px] overflow-hidden">
+        <div ref={wave} aria-hidden className="flex h-4 items-center gap-[2px] overflow-hidden">
           {levels.map((level, i) => (
             <i
               key={i}

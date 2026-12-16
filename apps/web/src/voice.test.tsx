@@ -1,7 +1,7 @@
 // Voice input in the page: the shape the server takes, and the box while it records.
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test } from 'vite-plus/test';
-import { Recording } from './ui';
+import { fitWave, Recording } from './ui';
 import { audioPieces, finishCapture, meterLevel, resample, toInt16 } from './voice';
 
 test('stop waits for queued microphone samples before sending the final short piece', async () => {
@@ -73,6 +73,19 @@ test('the box while it records shows cancel, the words so far, how long, and sto
   expect(html).toContain('aria-label="Stop dictation"');
   expect(html).toContain('one two');
   expect(html).toContain('1:05');
+});
+
+test('the waves fill the width they get, keeping the newest level on the right', () => {
+  // 2px bars with 2px gaps: a wide desktop box holds hundreds, a phone box a few dozen.
+  const wide = fitWave([0.1, 0.2, 0.3], 1200);
+  expect(wide).toHaveLength(300);
+  expect(wide.slice(-3)).toEqual([0.1, 0.2, 0.3]);
+  expect(wide[0]).toBe(0);
+  expect(fitWave([0.1, 0.2, 0.3], 250)).toHaveLength(63);
+  // Getting narrower drops the oldest levels, never the newest.
+  expect(fitWave([0.1, 0.2, 0.3, 0.4], 10)).toEqual([0.2, 0.3, 0.4]);
+  // A hidden box (no width) has no bars.
+  expect(fitWave([0.1, 0.2], 0)).toEqual([]);
 });
 
 test('stop gives feedback and prevents a second tap while dictation finishes', () => {
