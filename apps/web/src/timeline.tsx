@@ -166,7 +166,7 @@ function Window({ chat, latest, target, jump, markers }: TimelineProps & { lates
   return (
     <div className="flex min-h-0 flex-1">
       <div ref={ref} onScroll={scrolled} onWheel={onWheel} className="min-h-0 flex-1 overflow-y-auto scroll-thin">
-        <div className="mx-auto max-w-3xl px-3 py-4 md:px-6">
+        <div className="px-3 py-4 md:px-6">
           {error && (
             <p role="alert" className="p-2 text-sm text-bad">
               Could not load messages.{' '}

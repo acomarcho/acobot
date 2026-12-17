@@ -699,7 +699,7 @@ function FormCard({ chatId, form }: { chatId: string; form: Extract<Item, { kind
   );
 }
 
-const bubbleWidth = 'max-w-[85%] sm:max-w-xl';
+const bubbleWidth = 'max-w-[85%] sm:max-w-[max(36rem,90%)]';
 
 export function FileChips({ files, mine }: { files: FileRef[]; mine?: boolean }) {
   return (
