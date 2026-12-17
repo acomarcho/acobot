@@ -285,11 +285,11 @@ function JumpRail({
     if (gap) return jump();
     const el = viewport.current!;
     const destination = el.scrollHeight - el.clientHeight;
-    // Only resume following if the reader completed the jump. The reply can grow during the animation.
+    // During the animation replies can grow or estimated heights can shrink.
     el.addEventListener(
       'scrollend',
       () => {
-        if (!el.isConnected || el.scrollTop < destination - 2) return;
+        if (!el.isConnected || el.scrollTop < Math.min(destination, el.scrollHeight - el.clientHeight) - 2) return;
         if (target) jump();
         else el.scrollTop = el.scrollHeight;
       },
