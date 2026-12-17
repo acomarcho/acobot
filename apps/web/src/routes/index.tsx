@@ -262,7 +262,7 @@ function Home() {
               <p className="font-medium">acobot</p>
             </div>
           )}
-          <div className="mx-auto w-full max-w-3xl px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-6">
+          <div className="px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-6">
             {(chat || open === 'new') && (
               <Composer
                 key={boxId}
