@@ -255,7 +255,12 @@ function Home() {
             )}
           </header>
           {chat ? (
-            <Timeline key={chat.id} chat={chat} target={target} />
+            <Timeline
+              key={chat.id}
+              chat={chat}
+              target={target}
+              jump={(m) => void nav({ search: { c: open, t: tab, m }, replace: true })}
+            />
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-3">
               <Blob size={64} />

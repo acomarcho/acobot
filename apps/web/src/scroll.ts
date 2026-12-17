@@ -7,3 +7,8 @@ export function follows(was: boolean, top: number, lastTop: number, fromBottom: 
   if (top < lastTop && fromBottom >= 2) return false;
   return was;
 }
+
+export function markerWindow<T>(markers: T[], active: number, count: number) {
+  const start = Math.max(0, Math.min(active - Math.floor(count / 2), markers.length - count));
+  return markers.slice(start, start + count);
+}

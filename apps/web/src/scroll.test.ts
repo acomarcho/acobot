@@ -1,5 +1,14 @@
 import { expect, test } from 'vite-plus/test';
-import { follows } from './scroll';
+import { follows, markerWindow } from './scroll';
+
+test('jump window follows the reader and clamps at both ends, including shorter touch lists', () => {
+  const turns = Array.from({ length: 200 }, (_, i) => i + 1);
+  expect(markerWindow(turns, 0, 31)).toEqual(turns.slice(0, 31));
+  expect(markerWindow(turns, 99, 31)).toEqual(turns.slice(84, 115));
+  expect(markerWindow(turns, 199, 31)).toEqual(turns.slice(169));
+  expect(markerWindow(turns, 99, 5)).toEqual([98, 99, 100, 101, 102]);
+  expect(markerWindow([1, 2], 1, 31)).toEqual([1, 2]);
+});
 // A chat's scroll box the way useStickToBottom drives it: new text makes the page taller and, while following,
 // jumps to the bottom (remembering where it landed). The reader's scrolls come in as scroll events.
 function scrollBox(height = 120_000, view = 560) {

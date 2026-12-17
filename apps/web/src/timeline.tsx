@@ -1,18 +1,43 @@
-import type { Chat, ChatPage } from '@acobot/shared';
-import { memo, useEffectEvent, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { Chat, ChatPage, UserMarker } from '@acobot/shared';
+import { ArrowDown } from 'lucide-react';
+import {
+  memo,
+  type RefObject,
+  useEffectEvent,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import { markerWindow } from './scroll';
 import { request, useApp } from './store';
 import { Messages, useStickToBottom } from './ui';
 import { mergeItems } from './feed';
 
-function usePage(id: string) {
-  const { feed } = useApp();
-  return useSyncExternalStore(feed.subscribe, () => feed.read(id));
-}
+type TimelineProps = { chat: Chat; target?: string; jump: (target?: string) => void };
 
-export const Timeline = memo(function Timeline({ chat, target }: { chat: Chat; target?: string }) {
-  const page = usePage(chat.id);
+export const Timeline = memo(function Timeline(props: TimelineProps) {
+  const { chat, target } = props;
+  const { feed, online } = useApp();
+  const page = useSyncExternalStore(feed.subscribe, () => feed.read(chat.id));
+  const [older, setOlder] = useState<UserMarker[]>([]);
+  const before = page?.before;
+  useEffect(() => {
+    if (!online || before == null) return;
+    const controller = new AbortController();
+    request<UserMarker[]>(`/api/chats/${chat.id}/markers`, undefined, controller.signal).then(
+      (rows) => setOlder(rows.filter((row) => row.at < before)),
+      () => {},
+    );
+    return () => controller.abort();
+  }, [chat.id, before, online]);
   if (!page) return <div className="flex-1" />;
-  return <Window key={target} chat={chat} latest={page} target={target} />;
+  const markers = before == null ? [] : older.slice();
+  for (const item of page.items) {
+    if (!item.parent && item.kind === 'message' && item.by === 'user') markers.push(item);
+  }
+  return <Window key={target} {...props} latest={page} markers={markers} />;
 });
 
 // Start with a screenful of recent rows. Keep the rest ready for scrolling up.
@@ -21,9 +46,19 @@ function cutBefore(page: ChatPage, count: number, end = Infinity) {
   return roots.length > count ? roots[roots.length - count].at : 0;
 }
 
+// Offscreen answers have estimated heights. Align again after the browser paints the newly visible rows.
+function alignMessage(message: Element) {
+  const align = () => message.scrollIntoView({ block: 'start' });
+  align();
+  let frame = requestAnimationFrame(() => {
+    frame = requestAnimationFrame(align);
+  });
+  return () => cancelAnimationFrame(frame);
+}
+
 // Search opens a window around a single message. Keep receiving the latest page independently,
 // so Jump to latest never has to fetch the messages in between.
-function Window({ chat, latest, target }: { chat: Chat; latest: ChatPage; target?: string }) {
+function Window({ chat, latest, target, jump, markers }: TimelineProps & { latest: ChatPage; markers: UserMarker[] }) {
   const path = '/api/chats/' + chat.id + '/items?';
   const at = target ? Number(target.split(':', 1)[0]) : undefined;
   const [distant] = useState(() => at !== undefined && latest.before !== null && at < latest.before);
@@ -61,11 +96,7 @@ function Window({ chat, latest, target }: { chat: Chat; latest: ChatPage; target
   useLayoutEffect(() => {
     if (!target || waiting) return;
     const match = ref.current?.querySelector('[data-match]');
-    if (!match) return;
-    match.scrollIntoView({ block: 'start' });
-    // Offscreen markdown uses an estimated height until the first layout near the match.
-    const frame = requestAnimationFrame(() => match.scrollIntoView({ block: 'start' }));
-    return () => cancelAnimationFrame(frame);
+    if (match) return alignMessage(match);
   }, [ref, target, waiting]);
   const remember = () => {
     const el = ref.current;
@@ -133,42 +164,174 @@ function Window({ chat, latest, target }: { chat: Chat; latest: ChatPage; target
   );
   const more = 'mx-auto block rounded-full px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted';
   return (
-    <div ref={ref} onScroll={scrolled} onWheel={onWheel} className="min-h-0 flex-1 overflow-y-auto scroll-thin">
-      <div className="mx-auto max-w-3xl px-3 py-4 md:px-6">
-        {error && (
-          <p role="alert" className="p-2 text-sm text-bad">
-            Could not load messages.{' '}
-            {waiting && (
-              <button
-                className="underline"
-                onClick={() => {
-                  setError(false);
-                  setRetry(retry + 1);
-                }}
-              >
-                Retry
-              </button>
-            )}
-          </p>
-        )}
-        {waiting ? (
-          !error && <p className="text-sm text-muted-foreground">Loading message…</p>
-        ) : (
-          <>
-            {(before !== null || cut > 0) && (
-              <button ref={top} disabled={loading} onClick={() => void extend('before')} className={more}>
-                Earlier messages
-              </button>
-            )}
-            <Messages chat={chat} items={items} target={target} historical={gap} />
-            {gap && (
-              <button className={more} onClick={() => void extend('after')} disabled={loading}>
-                Show newer messages
-              </button>
-            )}
-          </>
+    <div className="flex min-h-0 flex-1">
+      <div ref={ref} onScroll={scrolled} onWheel={onWheel} className="min-h-0 flex-1 overflow-y-auto scroll-thin">
+        <div className="mx-auto max-w-3xl px-3 py-4 md:px-6">
+          {error && (
+            <p role="alert" className="p-2 text-sm text-bad">
+              Could not load messages.{' '}
+              {waiting && (
+                <button
+                  className="underline"
+                  onClick={() => {
+                    setError(false);
+                    setRetry(retry + 1);
+                  }}
+                >
+                  Retry
+                </button>
+              )}
+            </p>
+          )}
+          {waiting ? (
+            !error && <p className="text-sm text-muted-foreground">Loading message…</p>
+          ) : (
+            <>
+              {(before !== null || cut > 0) && (
+                <button ref={top} disabled={loading} onClick={() => void extend('before')} className={more}>
+                  Earlier messages
+                </button>
+              )}
+              <Messages chat={chat} items={items} target={target} historical={gap} />
+              {gap && (
+                <button className={more} onClick={() => void extend('after')} disabled={loading}>
+                  Show newer messages
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+      {!waiting && (
+        <JumpRail
+          viewport={ref}
+          markers={markers}
+          jump={jump}
+          pause={pause}
+          gap={gap}
+          target={target}
+          first={cut || before || 0}
+        />
+      )}
+    </div>
+  );
+}
+
+function JumpRail({
+  viewport,
+  markers,
+  jump,
+  pause,
+  gap,
+  target,
+  first,
+}: {
+  viewport: RefObject<HTMLDivElement | null>;
+  markers: UserMarker[];
+  jump: TimelineProps['jump'];
+  pause: () => void;
+  gap: boolean;
+  target?: string;
+  first: number;
+}) {
+  const [position, setPosition] = useState(first);
+  const [bottom, setBottom] = useState(true);
+  const [count, setCount] = useState(31);
+  useLayoutEffect(() => {
+    const el = viewport.current!;
+    const measure = () => {
+      const end = el.scrollHeight - el.scrollTop - el.clientHeight <= 2;
+      setBottom(end);
+      if (end && !gap) {
+        setPosition(Infinity);
+        return;
+      }
+      // The page can start halfway through a long answer, before any user bubble is mounted.
+      const line = el.getBoundingClientRect().top + 56;
+      let at = first;
+      for (const bubble of el.querySelectorAll<HTMLElement>('[data-user-at]')) {
+        if (bubble.getBoundingClientRect().top > line) break;
+        at = Number(bubble.dataset.userAt);
+      }
+      setPosition(at);
+    };
+    const resize = new ResizeObserver(() => {
+      const step = matchMedia('(pointer: coarse), (max-width: 767px)').matches ? 40 : 16;
+      setCount(Math.max(0, Math.min(31, Math.floor((el.clientHeight - 48) / step))));
+      measure();
+    });
+    resize.observe(el);
+    resize.observe(el.firstElementChild!);
+    measure();
+    el.addEventListener('scroll', measure);
+    return () => {
+      resize.disconnect();
+      el.removeEventListener('scroll', measure);
+    };
+  }, [viewport, first, gap]);
+
+  const active = Math.max(
+    0,
+    markers.findLastIndex((m) => m.at <= position),
+  );
+  function pick(marker: UserMarker) {
+    const bubble = viewport.current?.querySelector(`[data-user-at="${marker.at}"]`);
+    if (!bubble) return jump(marker.at + ':' + marker.id);
+    pause();
+    alignMessage(bubble);
+  }
+  function latest() {
+    if (gap) return jump();
+    const el = viewport.current!;
+    const destination = el.scrollHeight - el.clientHeight;
+    // Only resume following if the reader completed the jump. The reply can grow during the animation.
+    el.addEventListener(
+      'scrollend',
+      () => {
+        if (!el.isConnected || el.scrollTop < destination - 2) return;
+        if (target) jump();
+        else el.scrollTop = el.scrollHeight;
+      },
+      { once: true },
+    );
+    el.scrollTo({
+      top: el.scrollHeight,
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+    });
+  }
+  return (
+    <nav aria-label="Chat navigation" className="flex w-10 shrink-0 flex-col items-center pb-1">
+      <div className="flex min-h-0 flex-1 flex-col justify-center">
+        {markerWindow(markers, active, count).map((marker) => {
+          const current = marker === markers[active];
+          const preview = marker.text.slice(0, 120) || 'Attachment';
+          return (
+            <button
+              key={marker.id}
+              title={preview}
+              aria-label={`Jump to: ${preview}`}
+              aria-current={current || undefined}
+              className="group grid h-10 w-10 place-items-center md:h-4 pointer-coarse:h-10"
+              onClick={() => pick(marker)}
+            >
+              <span
+                className={`h-0.5 rounded-full group-hover:bg-foreground ${current ? 'w-5 bg-foreground' : 'w-2.5 bg-muted-foreground/40'}`}
+              />
+            </button>
+          );
+        })}
+      </div>
+      <div className="h-10">
+        {(!bottom || gap) && (
+          <button
+            aria-label="Scroll to bottom"
+            onClick={latest}
+            className="grid size-10 place-items-center rounded-full border border-border bg-background hover:bg-muted"
+          >
+            <ArrowDown className="size-4" />
+          </button>
         )}
       </div>
-    </div>
+    </nav>
   );
 }
