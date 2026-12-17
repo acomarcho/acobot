@@ -134,7 +134,7 @@ function Window({ chat, latest, target }: { chat: Chat; latest: ChatPage; target
   const more = 'mx-auto block rounded-full px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted';
   return (
     <div ref={ref} onScroll={scrolled} onWheel={onWheel} className="min-h-0 flex-1 overflow-y-auto scroll-thin">
-      <div className="mx-auto max-w-3xl px-3 py-4 md:px-6">
+      <div className="px-3 py-4 md:px-6">
         {error && (
           <p role="alert" className="p-2 text-sm text-bad">
             Could not load messages.{' '}
