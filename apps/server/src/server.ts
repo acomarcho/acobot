@@ -27,7 +27,7 @@ import { CHECK_MS, readAutomationFields } from './automations.ts';
 import { openBots, type Bots } from './bots.ts';
 import { DEFAULT_BOT, getSetting, listChats, setSetting, type Db } from './db.ts';
 import { sql } from 'drizzle-orm';
-import { activity, opening, page, searchMessages, toolDetails } from './pages.ts';
+import { activity, opening, page, searchMessages, toolDetails, userMarkers } from './pages.ts';
 import { openFiles } from './files.ts';
 import { createHub } from './hub.ts';
 import { readChatTitle } from './history.ts';
@@ -260,6 +260,7 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     }
     return c.json({ error: 'Expected a message time.' }, 400);
   });
+  app.get('/api/chats/:id/markers', (c) => c.json(userMarkers(db, c.req.param('id'))));
   app.get('/api/chats/:id/activity', (c) => c.json(activity(db, c.req.param('id'))));
   app.get('/api/chats/:id/tools/:item', (c) => {
     const details = toolDetails(db, c.req.param('id'), c.req.param('item'));

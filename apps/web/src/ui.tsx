@@ -984,6 +984,7 @@ const Bubble = memo(function Bubble({
   return (
     <div
       data-match={match || undefined}
+      data-user-at={mine ? item.at : undefined}
       className={`min-w-0 scroll-mt-12 rounded-2xl ${match ? 'bg-accent/10 ring-2 ring-accent/70' : ''} ${mine ? 'flex flex-col items-end gap-1.5' : ''} ${mine && !first ? 'pt-2' : ''}`}
     >
       {mine && item.files && <FileChips files={item.files} mine />}

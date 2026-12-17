@@ -173,6 +173,7 @@ export type NewAutomation = Schedule & {
 // `nextAt` is the moment it runs next, or null while it is paused.
 export type Automation = NewAutomation & { id: string; nextAt: number | null };
 
+export type UserMarker = { id: string; at: number; text: string };
 export type ChatPage = { items: Item[]; before: number | null; after: number | null };
 export type Tool = Extract<Item, { kind: 'tool' }>;
 export type ToolDetails = { output: string; children: Tool[] };

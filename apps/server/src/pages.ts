@@ -7,6 +7,7 @@ import {
   type MessageHit,
   type Tool,
   type ToolDetails,
+  type UserMarker,
 } from '@acobot/shared';
 import { sql } from 'drizzle-orm';
 import type { Db } from './db.ts';
@@ -18,6 +19,11 @@ function unpack({ brief, steps }: Row): Item {
   const item = JSON.parse(brief);
   if (steps) item.steps = steps;
   return item;
+}
+
+export function userMarkers(db: Db, chatId: string) {
+  return db.all<UserMarker>(sql`select id, at, substr(brief ->> 'text', 1, 120) as text from chat_items
+    where chat_id=${chatId} and parent is null and kind='message' and brief ->> 'by'='user' order by at`);
 }
 
 export function activity(db: Db, chatId: string) {

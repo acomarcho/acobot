@@ -3,7 +3,16 @@ import { eq } from 'drizzle-orm';
 import { expect, onTestFinished, test } from 'vite-plus/test';
 import { openDb, saveItem, loadItems } from './db.ts';
 import { chats, events } from './schema.ts';
-import { activity, opening, page, pendingItems, searchMessages, titleItems, toolDetails } from './pages.ts';
+import {
+  activity,
+  opening,
+  page,
+  pendingItems,
+  searchMessages,
+  titleItems,
+  toolDetails,
+  userMarkers,
+} from './pages.ts';
 
 function fixture() {
   const db = openDb(':memory:');
@@ -26,6 +35,19 @@ const message = (at: number, text = 'line ' + at): Item => ({
   at,
   by: at % 2 ? 'bot' : 'user',
   text,
+});
+
+test('jump markers cover earlier user turns even when the entire opening page is tools', () => {
+  const { db, save } = fixture();
+  for (let at = 1; at <= 400; at++) save(message(at));
+  save(message(402, 'other chat'), 'b');
+  save(message(200, 'x'.repeat(500)));
+  for (let at = 401; at <= 460; at++) save({ ...card, at, id: 'tool' + at, state: 'done' });
+  expect(opening(db, 'a', []).items.every((i) => i.kind === 'tool')).toBe(true);
+  const markers = userMarkers(db, 'a');
+  expect(markers).toHaveLength(200);
+  expect(markers[99]).toEqual({ at: 200, id: 'msg:200', text: 'x'.repeat(120) });
+  expect(markers.at(-1)?.at).toBe(400);
 });
 
 test('pages, adjacent search windows and reconnects keep the same ordered rows as replay', () => {
