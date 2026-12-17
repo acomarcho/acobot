@@ -275,10 +275,11 @@ function JumpRail({
     markers.findLastIndex((m) => m.at <= position),
   );
   function pick(marker: UserMarker) {
-    const bubble = viewport.current?.querySelector(`[data-user-at="${marker.at}"]`);
+    const el = viewport.current!;
+    const bubble = el.querySelector(`[data-user-at="${marker.at}"]`);
     if (!bubble) return jump(marker.at + ':' + marker.id);
-    pause();
     alignMessage(bubble);
+    if (el.scrollHeight - el.scrollTop - el.clientHeight > 2) pause();
   }
   function latest() {
     if (gap) return jump();
