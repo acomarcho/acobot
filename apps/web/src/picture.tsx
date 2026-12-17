@@ -16,7 +16,7 @@ export function Picture({ src, alt = '', className }: { src: string; alt?: strin
         type="button"
         onClick={() => setOpen(true)}
         aria-label={alt ? `View ${alt}` : 'View image'}
-        className="block w-full"
+        className="block w-full max-w-3xl"
       >
         <img src={src} alt={alt} className={`cursor-zoom-in ${className}`} />
       </button>

@@ -703,7 +703,7 @@ const bubbleWidth = 'max-w-[85%] sm:max-w-[max(36rem,90%)]';
 
 export function FileChips({ files, mine }: { files: FileRef[]; mine?: boolean }) {
   return (
-    <div className={`flex w-full flex-wrap gap-1.5 ${bubbleWidth} ${mine ? 'justify-end' : ''}`}>
+    <div className={`flex w-full flex-wrap items-start gap-1.5 ${bubbleWidth} ${mine ? 'justify-end' : ''}`}>
       {files.map((f) =>
         isImage(f.name) ? (
           <Picture key={f.id} src={fileUrl(f.id)} alt={f.name} className="w-full rounded-xl" />
