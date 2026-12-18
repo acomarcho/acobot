@@ -223,9 +223,10 @@ test('a restart expires pending prompts and explains the interruption', async ()
 });
 
 test('Claude can start, read and message a chat and manage its own automations', async () => {
-  const { start, runner, automations } = serve(async function* () {
+  const { start, runner, automations, post } = serve(async function* () {
     yield done;
   });
+  await post('settings', { engine: 'claude', defaultModel: 'haiku' });
   const first = await start();
   await vi.waitFor(() => expect(runner.chat(first)?.status).toBe('idle'));
   const tools = vi.mocked(createSdkMcpServer).mock.calls.at(-1)![0].tools!;
@@ -236,7 +237,9 @@ test('Claude can start, read and message a chat and manage its own automations',
     if (reply.type !== 'text') throw new Error('Expected a text reply');
     return JSON.parse(reply.text);
   }
-  const { chat } = await call('start_chat', { text: 'Check the build' });
+  const { chat } = await call('start_chat', { text: 'Check the build', model: 'sonnet', reasoning: 'high' });
+  expect(runner.chat(chat)).toMatchObject({ engine: 'claude', model: 'sonnet', reasoning: 'high' });
+  await expect(call('start_chat', { text: 'Review', engine: 'opencode' })).rejects.toThrow(/OpenCode is not running/);
   await vi.waitFor(() => expect(runner.chat(chat)?.status).toBe('idle'));
   expect(await call('list_chats')).toContainEqual(expect.objectContaining({ chat }));
   await call('rename_chat', { title: 'Build owner' });
@@ -247,7 +250,7 @@ test('Claude can start, read and message a chat and manage its own automations',
   await vi.waitFor(() => expect(runner.chat(chat)?.status).toBe('idle'));
   expect((await call('read_chat', { chat })).items.at(-1).text).toContain('Check again');
   const job = await call('create_automation', { text: 'Report', time: '09:00', days: [0] });
-  expect(job).toMatchObject({ engine: 'claude', model: 'sonnet', access: 'ask' });
+  expect(job).toMatchObject({ engine: 'claude', model: 'haiku', access: 'ask' });
   expect(await call('list_automations')).toEqual([job]);
   await call('edit_automation', { id: job.id, on: false });
   expect(automations.find(job.id)?.nextAt).toBeNull();

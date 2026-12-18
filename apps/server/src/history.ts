@@ -3,7 +3,7 @@
 // The `history` table they search is kept by the triggers in drizzle/0007_history.sql.
 import type { ClientMcpTool } from '@opencode/client/mcp';
 import { eq, sql } from 'drizzle-orm';
-import { CHAT_TITLE_MAX, type Chat, type Item, type NewChat, type NewMessage } from '@acobot/shared';
+import { CHAT_TITLE_MAX, type Chat, type Item, type NewMessage } from '@acobot/shared';
 import { listChats, type Db } from './db.ts';
 import { chats } from './schema.ts';
 import { readAutomationFields, type Automations } from './automations.ts';
@@ -102,7 +102,11 @@ export function readChatTitle(value: unknown) {
 export function chatTools(
   db: Db,
   chatOf: (sessionId: string) => string | undefined,
-  create: (body: Required<NewChat>, from: string) => Promise<Chat>,
+  create: (
+    message: NewMessage,
+    from: Pick<Chat, 'id' | 'engine' | 'access' | 'botId'>,
+    args: Record<string, unknown>,
+  ) => Promise<Chat>,
   send: (id: string, message: NewMessage, from: string) => Promise<void>,
   rename: (id: string, title: string) => Chat | undefined,
   automations: Automations,
@@ -214,12 +218,23 @@ export function chatTools(
     {
       name: 'start_chat',
       description:
-        'Start a separate acobot chat with this bot and its settings. Returns the new chat ID. Ask for a reply in the first message if needed.',
-      inputSchema: { properties: { text: { type: 'string' } }, required: ['text'] },
+        'Start a separate acobot chat with this bot and access. Returns the new chat ID. Ask for a reply in the first message if needed.',
+      inputSchema: {
+        properties: {
+          text: { type: 'string' },
+          engine: {
+            type: 'string',
+            enum: ['opencode', 'claude'],
+            description: 'Defaults to the current chat’s engine.',
+          },
+          model: { type: 'string', description: 'Model ID for that engine. Omit to use its default from Settings.' },
+          reasoning: { type: 'string', description: 'Reasoning level supported by the model. Omit for its default.' },
+        },
+        required: ['text'],
+      },
       handler: async (args, ctx) => {
         const { from, message } = outgoing(ctx.sessionID, args.text);
-        const { engine, botId, model, access, reasoning } = from;
-        const made = await create({ ...message, engine, botId, model, access, reasoning }, from.id);
+        const made = await create(message, from, args);
         return answer({ chat: made.id });
       },
     },

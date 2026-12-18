@@ -22,6 +22,7 @@ import type { ClientMcpTool } from '@opencode/client/mcp';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { WebSocket } from 'ws';
 import { nextRun } from './automations.ts';
+import * as claude from './claude.ts';
 import { DEFAULT_BOT, DEFAULT_BOTS, loadItems, openDb, saveItem, setSetting, type Db } from './db.ts';
 import type { OcEvent } from './opencode.ts';
 import { DECLINED, rulesOf, skillsIn, type Oc } from './runner.ts';
@@ -1693,6 +1694,45 @@ test('pinning survives reconnect and leaves chat activity alone', async () => {
   await until(() => other.chats.get(chat.id)?.pinnedAt === null);
 });
 
+test('start_chat switches from OpenCode to the saved Claude model and keeps access', async ({ onTestFinished }) => {
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  const create = claude.createClaude;
+  const send = vi.fn();
+  vi.spyOn(claude, 'createClaude').mockImplementationOnce((...args) => ({ ...create(...args), send }));
+  vi.spyOn(claude, 'claudeText').mockResolvedValueOnce('Review');
+  vi.spyOn(claude, 'discoverClaude').mockResolvedValueOnce({
+    commands: [],
+    models: ['sonnet', 'haiku'].map((id) => ({ id, name: id, group: 'Claude Code', levels: [], context: 200000 })),
+  });
+  const fake = fakeOpencode('chat');
+  const { post, db } = await boot(fake.oc);
+  setSetting(db, 'claudeModel', 'haiku');
+  setSetting(db, 'defaultAccess', 'full');
+  const { body: parent } = await post('/api/chats', { text: 'hi', model: MODEL, access: 'ask' });
+  const { chat } = await fake.useTool('start_chat', { text: 'Review', engine: 'claude' }, fake.sessionId());
+  expect(send.mock.calls[0]?.[0]).toMatchObject({
+    id: chat,
+    engine: 'claude',
+    model: 'haiku',
+    access: 'ask',
+    botId: parent.botId,
+  });
+});
+
+test('start_chat rejects unsupported choices before creating a session', async () => {
+  const fake = fakeOpencode('chat');
+  const { post } = await boot(fake.oc);
+  await post('/api/chats', { text: 'hi', model: MODEL });
+  const session = fake.sessionId();
+  const start = (args: object) => fake.useTool('start_chat', { text: 'Review', ...args }, session);
+  await expect(start({ engine: 'other' })).rejects.toThrow(/engine/i);
+  await expect(start({ model: 'haiku' })).rejects.toThrow(/model/i);
+  await expect(start({ model: MODEL, reasoning: 'unknown' })).rejects.toThrow(/reasoning/i);
+  expect(fake.calls.create).toHaveLength(1);
+});
+
 test('a bot starts a chat and gets a reply in its original session and history', async () => {
   const fake = fakeOpencode('chat');
   const { base, post, db } = await boot(fake.oc);
@@ -1704,10 +1744,11 @@ test('a bot starts a chat and gets a reply in its original session and history',
     fake.calls.instructions.some(({ value }) => value.includes('start_chat') && value.includes('send_message')),
   ).toBe(true);
   const task = 'Check the build and send the result back.';
+  await post('/api/settings', { defaultModel: 'opencode/big-pickle' });
   const made = await fake.useTool('start_chat', { text: task }, first);
   const second = fake.sessionId();
   await until(() => b.chats.has(made.chat));
-  expect(b.chats.get(made.chat)).toMatchObject({ botId: a.botId, model: MODEL, access: 'ask' });
+  expect(b.chats.get(made.chat)).toMatchObject({ botId: a.botId, model: 'opencode/big-pickle', access: 'ask' });
   expect(fake.calls.prompt[1]).toMatchObject({ sessionID: second, text: expect.stringContaining(a.id) });
   expect(fake.calls.prompt[1].text).toContain(task);
   expect(await fake.useTool('list_chats', {}, second)).toEqual(
