@@ -199,17 +199,21 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     setStatus(id, 'idle', []);
   }
   const automations = openAutomations(db, hub, create);
+  async function chatModels(engine: unknown) {
+    if (engine !== 'opencode' && engine !== 'claude') throw new Error('Unknown engine.');
+    const { models, default: fallback, error } = await runner.models(engine);
+    if (error) throw new Error(error);
+    return { engine, models, default: fallback } as const;
+  }
   const tools = (lookup: typeof chatOf) =>
     chatTools(
       db,
       lookup,
+      chatModels,
       async (message, from, args) => {
-        const engine = args.engine ?? from.engine;
-        if (engine !== 'opencode' && engine !== 'claude') throw new Error('Unknown engine.');
-        const { models, default: fallback, error } = await runner.models(engine);
-        if (error) throw new Error(error);
+        const { engine, models, default: fallback } = await chatModels(args.engine ?? from.engine);
         const model = models.find((m) => m.id === (args.model ?? fallback));
-        if (!model) throw new Error(`Choose an available ${engine} model.`);
+        if (!model) throw new Error(`Choose an available ${engine} model from list_models.`);
         const reasoning = levelOf(model, args.reasoning);
         if (reasoning === undefined) throw new Error(`Unsupported reasoning level for ${model.id}.`);
         return create(

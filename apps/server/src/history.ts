@@ -3,7 +3,7 @@
 // The `history` table they search is kept by the triggers in drizzle/0007_history.sql.
 import type { ClientMcpTool } from '@opencode/client/mcp';
 import { eq, sql } from 'drizzle-orm';
-import { CHAT_TITLE_MAX, type Chat, type Item, type NewMessage } from '@acobot/shared';
+import { CHAT_TITLE_MAX, type Chat, type Engine, type Item, type Model, type NewMessage } from '@acobot/shared';
 import { listChats, type Db } from './db.ts';
 import { chats } from './schema.ts';
 import { readAutomationFields, type Automations } from './automations.ts';
@@ -74,6 +74,11 @@ Use rename_chat when asked to rename a chat. Omit the chat ID for this conversat
 For two-way exchanges, choose a chat with the same access. When you need a reply, ask the other chat to send its result back with send_message, then end your turn. The reply resumes this chat. Don't poll. When asked to reply back, send the result to the chat ID in the message and stop.
 For recurring chats in acobot's Automations tab, use acobot's list_automations, create_automation, edit_automation and delete_automation.`;
 
+const engineField = {
+  type: 'string',
+  enum: ['opencode', 'claude'],
+  description: 'Defaults to the current chat’s engine.',
+};
 const automationId = { type: 'string', description: 'The id from list_automations.' };
 const fields = {
   name: { type: 'string', description: 'Blank uses the first line of the message.' },
@@ -102,6 +107,7 @@ export function readChatTitle(value: unknown) {
 export function chatTools(
   db: Db,
   chatOf: (sessionId: string) => string | undefined,
+  chatModels: (engine: unknown) => Promise<{ engine: Engine; models: Model[]; default: string }>,
   create: (
     message: NewMessage,
     from: Pick<Chat, 'id' | 'engine' | 'access' | 'botId'>,
@@ -216,18 +222,31 @@ export function chatTools(
       },
     },
     {
+      name: 'list_models',
+      description: 'List model IDs, names, supported reasoning levels and the default model for start_chat.',
+      inputSchema: { properties: { engine: engineField } },
+      handler: async (args, ctx) => {
+        const from = caller(ctx.sessionID);
+        const { engine, models, default: fallback } = await chatModels(args.engine ?? from.engine);
+        return answer({
+          engine,
+          default: fallback,
+          models: models.map(({ id, name, levels }) => ({ id, name, levels })),
+        });
+      },
+    },
+    {
       name: 'start_chat',
       description:
         'Start a separate acobot chat with this bot and access. Returns the new chat ID. Ask for a reply in the first message if needed.',
       inputSchema: {
         properties: {
           text: { type: 'string' },
-          engine: {
+          engine: engineField,
+          model: {
             type: 'string',
-            enum: ['opencode', 'claude'],
-            description: 'Defaults to the current chat’s engine.',
+            description: 'ID from list_models for that engine. Omit to use its default from Settings.',
           },
-          model: { type: 'string', description: 'Model ID for that engine. Omit to use its default from Settings.' },
           reasoning: { type: 'string', description: 'Reasoning level supported by the model. Omit for its default.' },
         },
         required: ['text'],

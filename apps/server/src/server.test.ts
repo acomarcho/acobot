@@ -1702,7 +1702,7 @@ test('start_chat switches from OpenCode to the saved Claude model and keeps acce
   const send = vi.fn();
   vi.spyOn(claude, 'createClaude').mockImplementationOnce((...args) => ({ ...create(...args), send }));
   vi.spyOn(claude, 'claudeText').mockResolvedValueOnce('Review');
-  vi.spyOn(claude, 'discoverClaude').mockResolvedValueOnce({
+  vi.spyOn(claude, 'discoverClaude').mockResolvedValue({
     commands: [],
     models: ['sonnet', 'haiku'].map((id) => ({ id, name: id, group: 'Claude Code', levels: [], context: 200000 })),
   });
@@ -1711,6 +1711,8 @@ test('start_chat switches from OpenCode to the saved Claude model and keeps acce
   setSetting(db, 'claudeModel', 'haiku');
   setSetting(db, 'defaultAccess', 'full');
   const { body: parent } = await post('/api/chats', { text: 'hi', model: MODEL, access: 'ask' });
+  const choices = await fake.useTool('list_models', { engine: 'claude' }, fake.sessionId());
+  expect(choices).toMatchObject({ engine: 'claude', default: 'haiku' });
   const { chat } = await fake.useTool('start_chat', { text: 'Review', engine: 'claude' }, fake.sessionId());
   expect(send.mock.calls[0]?.[0]).toMatchObject({
     id: chat,
@@ -1745,6 +1747,10 @@ test('a bot starts a chat and gets a reply in its original session and history',
   ).toBe(true);
   const task = 'Check the build and send the result back.';
   await post('/api/settings', { defaultModel: 'opencode/big-pickle' });
+  const choices = await fake.useTool('list_models', {}, first);
+  expect(choices).toMatchObject({ engine: 'opencode', default: 'opencode/big-pickle' });
+  expect(choices.models).toContainEqual(expect.objectContaining({ id: MODEL }));
+  expect(choices.models).not.toContainEqual(expect.objectContaining({ id: 'openai/gpt-6-astra-fast' }));
   const made = await fake.useTool('start_chat', { text: task }, first);
   const second = fake.sessionId();
   await until(() => b.chats.has(made.chat));
@@ -1819,6 +1825,7 @@ test('a bot can search its other chats, commands and their output too, and read 
     'read_chat',
     'list_chats',
     'rename_chat',
+    'list_models',
     'start_chat',
     'send_message',
     'list_automations',

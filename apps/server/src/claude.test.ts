@@ -237,7 +237,20 @@ test('Claude can start, read and message a chat and manage its own automations',
     if (reply.type !== 'text') throw new Error('Expected a text reply');
     return JSON.parse(reply.text);
   }
-  const { chat } = await call('start_chat', { text: 'Check the build', model: 'sonnet', reasoning: 'high' });
+  const choices = await call('list_models');
+  expect(choices).toMatchObject({
+    engine: 'claude',
+    default: 'haiku',
+    models: [
+      { id: 'sonnet', levels: ['high'] },
+      { id: 'haiku', levels: [] },
+    ],
+  });
+  const { chat } = await call('start_chat', {
+    text: 'Check the build',
+    model: choices.models[0].id,
+    reasoning: 'high',
+  });
   expect(runner.chat(chat)).toMatchObject({ engine: 'claude', model: 'sonnet', reasoning: 'high' });
   await expect(call('start_chat', { text: 'Review', engine: 'opencode' })).rejects.toThrow(/OpenCode is not running/);
   await vi.waitFor(() => expect(runner.chat(chat)?.status).toBe('idle'));
