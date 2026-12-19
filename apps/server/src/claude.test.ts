@@ -262,6 +262,10 @@ test('Claude can start, read and message a chat and manage its own automations',
   await call('send_message', { chat, text: 'Check again' });
   await vi.waitFor(() => expect(runner.chat(chat)?.status).toBe('idle'));
   expect((await call('read_chat', { chat })).items.at(-1).text).toContain('Check again');
+  const { chat: spare } = await call('start_chat', { text: 'Throwaway' });
+  await vi.waitFor(() => expect(runner.chat(spare)?.status).toBe('idle'));
+  expect(await call('delete_chat', { chat: spare })).toEqual({ chat: spare, deleted: true });
+  expect(runner.chat(spare)).toBeUndefined();
   const job = await call('create_automation', { text: 'Report', time: '09:00', days: [0] });
   expect(job).toMatchObject({ engine: 'claude', model: 'haiku', access: 'ask' });
   expect(await call('list_automations')).toEqual([job]);

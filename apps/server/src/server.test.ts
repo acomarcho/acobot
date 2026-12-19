@@ -261,6 +261,25 @@ test('paired agents use the destination memory and reply to the original chat wi
   ).rejects.toThrow(/not linked/);
 });
 
+test('paired agents delete a remote chat only with matching access', async () => {
+  const { vm, work } = await linked();
+  const b = await browser(vm.base + vm.remote);
+  await vm.post('/api/chats', { text: 'Clean up', access: 'ask', model: MODEL });
+  const session = vm.engine.sessionId();
+  const { chat } = await vm.engine.useTool('start_chat', { text: 'Old remote task', machine: 'work' }, session);
+  const [, id] = chat.split(':');
+  await until(() => b.chats.get(id)?.status === 'idle');
+  const { body: kept } = await vm.post(vm.remote + '/api/chats', { text: 'Keep', access: 'full', model: MODEL });
+  const remove = (target: string) => vm.engine.useTool('delete_chat', { chat: target }, session);
+  await expect(remove(`${work.id}:${kept.id}`)).rejects.toThrow(/matching access/);
+  await expect(remove(`${work.id}:gone`)).rejects.toThrow(/not found/i);
+  await expect(remove(`unknown:${id}`)).rejects.toThrow(/not linked/);
+  expect(await remove(`work:${id}`)).toEqual({ chat: `${work.id}:${id}`, deleted: true });
+  await until(() => !b.chats.has(id));
+  expect(work.server.runner.chat(id)).toBeUndefined();
+  expect(work.server.runner.chat(kept.id)).toBeDefined();
+});
+
 test('paired browser streams, searches and uploads on the owner only and preserves preview isolation', async () => {
   const { vm, work } = await linked();
   const base = vm.base + vm.remote;
@@ -1250,6 +1269,29 @@ test('OpenCode can rename this chat or another accessible chat without sending a
   expect(fake.calls.prompt).toHaveLength(2);
 });
 
+test('OpenCode can delete another accessible chat, even a busy one, but not its own', async () => {
+  const fake = fakeOpencode('ask-allow');
+  const { base, post, server, db } = await boot(fake.oc);
+  const b = await browser(base);
+  const create = (access: Chat['access']) =>
+    post('/api/chats', { text: 'make a note', files: [], access, model: MODEL });
+  // Only the first chat plays the recording, so it is the one left waiting on an approval.
+  const { body: busy } = await create('ask');
+  await until(() => b.chats.get(busy.id)?.status === 'needs');
+  const { body: a } = await create('ask');
+  const first = fake.sessionId();
+  const { body: full } = await create('full');
+  const remove = (session: string, chat?: string) => fake.useTool('delete_chat', { chat }, session);
+  await expect(remove(first, full.id)).rejects.toThrow(/full access/i);
+  await expect(remove(first, a.id)).rejects.toThrow(/this chat/i);
+  await expect(remove(first, 'gone')).rejects.toThrow(/not found/i);
+  expect(await remove(first, busy.id)).toEqual({ chat: busy.id, deleted: true });
+  await until(() => !b.chats.has(busy.id));
+  expect(server.runner.chat(busy.id)).toBeUndefined();
+  expect(loadItems(db, busy.id)).toEqual([]);
+  expect(server.runner.chat(full.id)).toBeDefined();
+});
+
 test('Regenerate title uses the first 5 messages and intervening tool calls without output', async () => {
   const fake = fakeOpencode('chat');
   const { base, post, db } = await boot(fake.oc);
@@ -1970,6 +2012,7 @@ test('a bot can search its other chats, commands and their output too, and read 
     'list_machines',
     'list_chats',
     'rename_chat',
+    'delete_chat',
     'list_models',
     'start_chat',
     'send_message',

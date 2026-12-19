@@ -219,7 +219,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     );
   };
   const tools = (lookup: typeof chatOf) =>
-    chatTools(db, lookup, chatModels, startFrom, send, rename, automations, opts.machines);
+    chatTools(db, lookup, chatModels, startFrom, send, rename, (id) => runner.remove(id), automations, opts.machines);
   const claude = createClaude(opts.home, {
     emit: apply,
     interrupted,
