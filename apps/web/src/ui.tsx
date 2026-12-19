@@ -69,6 +69,7 @@ import { request, useApp, useBots, useModels } from './store';
 import { follows } from './scroll';
 import { components as shownComponents, shownPlugins } from './shown';
 import { fileUrl, isImage, uploadFile } from './upload';
+import { useOwner } from './machines';
 import { useVoice } from './voice';
 import { tokens } from './usage';
 
@@ -208,6 +209,7 @@ export function PinButton({ chat }: { chat: Chat }) {
 // With a mouse, a trash button shows on hover. On a touch screen, swiping the row left shows Delete: the row scrolls
 // sideways and snaps open or shut, so the browser does the dragging.
 export const Row = memo(function Row({
+  machine,
   chat,
   wake,
   active,
@@ -215,6 +217,7 @@ export const Row = memo(function Row({
   onDelete,
   preview,
 }: {
+  machine?: string;
   chat: Chat;
   wake?: number;
   active: boolean;
@@ -266,6 +269,7 @@ export const Row = memo(function Row({
           </span>
           <span className="flex items-center gap-2">
             <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
+              {machine && <span className="font-medium text-foreground">{machine} · </span>}
               <Preview chat={chat} wake={wake} />
             </span>
             {chat.unread && (
@@ -299,12 +303,14 @@ export const Row = memo(function Row({
 
 // A chat someone began and has not sent yet. Opening it brings back what was typed; its button throws it away.
 export function DraftRow({
+  machine,
   draft,
   active,
   onClick,
   onDiscard,
 }: {
   draft: Draft;
+  machine?: string;
   active: boolean;
   onClick: () => void;
   onDiscard: () => void;
@@ -322,7 +328,7 @@ export function DraftRow({
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium">{title}</span>
           <span className="block truncate text-xs text-muted-foreground">
-            Not sent yet{attached > 0 && ` · ${attached} attached`}
+            {machine && `${machine} · `}Not sent yet{attached > 0 && ` · ${attached} attached`}
           </span>
         </span>
       </button>
@@ -702,15 +708,16 @@ function FormCard({ chatId, form }: { chatId: string; form: Extract<Item, { kind
 const bubbleWidth = 'max-w-[85%] sm:max-w-[max(36rem,90%)]';
 
 export function FileChips({ files, mine }: { files: FileRef[]; mine?: boolean }) {
+  const owner = useOwner();
   return (
     <div className={`flex w-full flex-wrap items-start gap-1.5 ${bubbleWidth} ${mine ? 'justify-end' : ''}`}>
       {files.map((f) =>
         isImage(f.name) ? (
-          <Picture key={f.id} src={fileUrl(f.id)} alt={f.name} className="w-full rounded-xl" />
+          <Picture key={f.id} src={fileUrl(f.id, owner)} alt={f.name} className="w-full rounded-xl" />
         ) : (
           <a
             key={f.id}
-            href={fileUrl(f.id)}
+            href={fileUrl(f.id, owner)}
             className="flex max-w-60 items-center gap-2 rounded-xl bg-muted px-3 py-2 text-sm"
           >
             <FileIcon className="size-4 shrink-0" />
@@ -1366,6 +1373,7 @@ const RemoveUpload = ({ name, className, onClick }: { name: string; className: s
 // What is attached to the message being written: an image shows as a thumbnail, the way it will in the message,
 // and other files by name. A file still uploading keeps its name and a spinner.
 export function PendingUploads({ uploads, onRemove }: { uploads: Draft['uploads']; onRemove: (key: string) => void }) {
+  const owner = useOwner();
   if (!uploads.length) return null;
   return (
     <div className="flex flex-wrap items-center gap-1.5 px-1.5 pt-1 pb-1.5">
@@ -1373,7 +1381,7 @@ export function PendingUploads({ uploads, onRemove }: { uploads: Draft['uploads'
         u.ref && isImage(u.name) ? (
           <span key={u.key} className="relative">
             <Picture
-              src={fileUrl(u.ref.id)}
+              src={fileUrl(u.ref.id, owner)}
               alt={u.name}
               className="size-16 rounded-lg border border-border object-cover"
             />
@@ -1422,6 +1430,7 @@ export function Composer({
   onReply?: () => void;
 }) {
   const { createChat, sendMessage, setAccess, setModel, setReasoning, stop } = useApp();
+  const owner = useOwner();
   // What was typed here and has not been sent yet. It outlives this screen.
   const draft = useDraft(draftId);
   const engine = chat?.engine ?? draft.engine ?? 'opencode';
@@ -1447,7 +1456,7 @@ export function Composer({
     chat?.status === 'working' || chat?.status === 'needs' || (engine === 'claude' && chat?.status === 'background');
   const uploading = uploads.some((u) => !u.ref);
   const ready = (text.trim() || uploads.length) && !uploading && !sending;
-  const commands = useCommands(engine);
+  const commands = useCommands(engine, owner);
   // The take being recorded, if any, and where in the draft its words go when it stops.
   const voice = useVoice();
   const into = useRef(0);
@@ -1487,7 +1496,7 @@ export function Composer({
   // kept inside it rather than pointing at nothing.
   const active = menu ? Math.min(lit, menu.items.length - 1) : 0;
   // Prime the selected engine before the first slash.
-  useEffect(() => primeCommands(engine), [engine]);
+  useEffect(() => primeCommands(engine, owner), [engine, owner]);
   // Every time a `/` is typed it asks again, so a skill written a moment ago is in it. While the ask keeps failing it
   // keeps asking, so a thread that lost its one request fills in on its own instead of staying empty.
   useEffect(() => {
@@ -1495,7 +1504,7 @@ export function Composer({
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const ask = (wait: number) => {
-      void refreshCommands(engine).then((landed) => {
+      void refreshCommands(engine, owner).then((landed) => {
         if (!landed && !stopped) timer = setTimeout(() => ask(Math.min(wait * 2, MENU_RETRY_MAX_MS)), wait);
       });
     };
@@ -1504,7 +1513,7 @@ export function Composer({
       stopped = true;
       clearTimeout(timer);
     };
-  }, [picking, engine]);
+  }, [picking, engine, owner]);
   const edited = () => {
     edit({ text: ref.current!.value });
     setCaret(ref.current!.selectionStart);
@@ -1533,7 +1542,7 @@ export function Composer({
     for (const file of files ?? []) {
       const key = crypto.randomUUID();
       edit({ uploads: [...draftOf(draftId).uploads, { key, name: file.name }] });
-      uploadFile(file)
+      uploadFile(file, owner)
         .then((ref) => edit({ uploads: draftOf(draftId).uploads.map((x) => (x.key === key ? { ...x, ref } : x)) }))
         .catch((err) => {
           alert(err.message);
@@ -1554,15 +1563,18 @@ export function Composer({
         await sendMessage(chat.id, body);
       } else
         id = (
-          await createChat({
-            ...body,
-            access,
-            engine,
-            botId: draft.botId,
-            // Name the model once one (or a level) is picked; until then the chat starts on the server's default,
-            // even when the list could not be loaded.
-            ...(draft.model || draft.reasoning ? { model, reasoning: draft.reasoning } : {}),
-          })
+          await createChat(
+            {
+              ...body,
+              access,
+              engine,
+              botId: draft.botId,
+              // Name the model once one (or a level) is picked; until then the chat starts on the server's default,
+              // even when the list could not be loaded.
+              ...(draft.model || draft.reasoning ? { model, reasoning: draft.reasoning } : {}),
+            },
+            owner,
+          )
         ).id;
       // The server took the message. Take its words and files out of the box, and keep what was typed or attached
       // while the request was in flight: that belongs to the next message. For a new chat, the next message goes to

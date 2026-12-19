@@ -28,6 +28,8 @@ import type { OcEvent } from './opencode.ts';
 import { DECLINED, rulesOf, skillsIn, type Oc } from './runner.ts';
 import { automations, bots as botsTable, chats } from './schema.ts';
 import { startServer } from './server.ts';
+import { openMachines, type Machines } from './machines.ts';
+import { randomUUID } from 'node:crypto';
 import { openVoice, type Engine, type Model, type Voice } from './voice.ts';
 import { SHOWN_MAX_BYTES } from './shown.ts';
 import { recording } from './fixtures/recording.ts';
@@ -183,14 +185,14 @@ const closers: (() => void)[] = [];
 afterEach(() => closers.splice(0).forEach((close) => close()));
 
 // `attach: false` leaves OpenCode away, the way it is while it is still starting.
-async function boot(oc: Oc, db: Db = openDb(':memory:'), attach = true, voice?: Voice) {
+async function boot(oc: Oc, db: Db = openDb(':memory:'), attach = true, voice?: Voice, machines?: Machines) {
   // The home folder, with acobot's data in it like on a real machine.
   const home = mkdtempSync(join(WORK + '-'));
   closers.push(() => rmSync(home, { recursive: true, force: true }));
   const uploads = join(home, '.acobot', 'uploads');
   const bots = join(home, '.acobot', 'bots');
   const models = join(home, '.acobot', 'models');
-  const server = await startServer(0, { db, home, uploads, bots, models, voice });
+  const server = await startServer(0, { db, home, uploads, bots, models, voice, machines });
   closers.push(server.close);
   if (attach) server.runner.attach(oc);
   const base = `http://127.0.0.1:${server.port}`;
@@ -200,6 +202,148 @@ async function boot(oc: Oc, db: Db = openDb(':memory:'), attach = true, voice?: 
   };
   return { base, post, db, server, home, uploads, bots };
 }
+
+// Two restored pairs. Replace SSH with a symlink between the private Unix sockets; the
+// servers, databases, WebSockets, file storage, tools and engine recordings are real.
+async function linked(name = 'chat') {
+  const root = mkdtempSync(WORK + '-');
+  closers.push(() => rmSync(root, { recursive: true, force: true }));
+  const a = { host: 'vm', id: randomUUID(), dir: join(root, 'a') };
+  const b = { host: 'work', id: randomUUID(), dir: join(root, 'b') };
+  async function start(here: typeof a, there: typeof a, recording: string) {
+    mkdirSync(here.dir);
+    writeFileSync(join(here.dir, 'machines.json'), JSON.stringify({ id: here.id, peers: [there] }));
+    const machines = openMachines(here.dir, 5375, (_, local, remote, signal) => {
+      symlinkSync(remote, local);
+      signal.addEventListener('abort', () => rmSync(local, { force: true }));
+    });
+    const engine = fakeOpencode(recording);
+    const server = await boot(engine.oc, openDb(':memory:'), true, undefined, machines);
+    return { ...server, engine, id: here.id, remote: `/api/remote/${there.id}` };
+  }
+  const vm = await start(a, b, 'chat');
+  const work = await start(b, a, name);
+  return { vm, work };
+}
+
+test('paired agents use the destination memory and reply to the original chat without a browser', async () => {
+  const { vm, work } = await linked();
+  const { body: source } = await vm.post('/api/chats', { text: 'Check', access: 'ask', model: MODEL });
+  const session = vm.engine.sessionId();
+  expect(await vm.engine.useTool('list_machines', {}, session)).toEqual([{ id: work.id, host: 'work' }]);
+  expect(await vm.engine.useTool('list_models', { machine: 'work' }, session)).toMatchObject({
+    engine: 'opencode',
+    default: DEFAULT_MODEL,
+  });
+  expect(await (await fetch(vm.base + '/api/machines/status')).json()).toEqual([
+    { id: work.id, host: 'work', online: true },
+  ]);
+  const { chat } = await vm.engine.useTool('start_chat', { text: 'Inspect remote', machine: 'work' }, session);
+  const [owner, id] = chat.split(':');
+  expect(owner).toBe(work.id);
+  expect(vm.server.runner.chat(id)).toBeUndefined();
+  expect(work.server.runner.chat(id)).toMatchObject({ access: 'ask', model: DEFAULT_MODEL });
+  expect(work.engine.calls.instructions.some((x) => x.value.includes(work.bots))).toBe(true);
+  expect(await vm.engine.useTool('list_chats', { machine: owner }, session)).toContainEqual(
+    expect.objectContaining({ chat }),
+  );
+  const back = `${vm.id}:${source.id}`;
+  expect(JSON.stringify(loadItems(work.db, id))).toContain(back);
+  await work.engine.useTool('send_message', { chat: back, text: 'Job completed' }, work.engine.sessionId());
+  expect(JSON.stringify(loadItems(vm.db, source.id))).toContain(`From acobot chat ${chat}:`);
+  await vm.post(`/api/chats/${source.id}/access`, { access: 'full' });
+  await expect(
+    work.engine.useTool('send_message', { chat: back, text: 'Refuse me' }, work.engine.sessionId()),
+  ).rejects.toThrow(/matching access/);
+  expect(JSON.stringify(loadItems(vm.db, source.id))).not.toContain('Refuse me');
+  await expect(
+    vm.engine.useTool('start_chat', { machine: 'unknown', text: 'No local fallback' }, session),
+  ).rejects.toThrow(/not linked/);
+});
+
+test('paired browser streams, searches and uploads on the owner only and preserves preview isolation', async () => {
+  const { vm, work } = await linked();
+  const base = vm.base + vm.remote;
+  const b = await browser(base);
+  const file = (await (
+    await fetch(base + '/api/files', { method: 'POST', body: 'sample bytes', headers: { 'x-file-name': 'note.txt' } })
+  ).json()) as FileRef;
+  expect(await (await fetch(base + '/api/files/' + file.id)).text()).toBe('sample bytes');
+  expect((await fetch(vm.base + '/api/files/' + file.id)).status).toBe(404);
+  const { body: made } = await vm.post(vm.remote + '/api/chats', {
+    text: 'machinefixture',
+    files: [file.id],
+    model: MODEL,
+  });
+  await until(() => b.chats.get(made.id)?.status === 'idle');
+  await b.open(made.id);
+  expect([...b.items.values()]).toContainEqual(expect.objectContaining({ text: 'machinefixture' }));
+  expect(await (await fetch(base + '/api/search?q=machinefixture')).json()).toContainEqual(
+    expect.objectContaining({ chatId: made.id }),
+  );
+  expect(await (await fetch(vm.base + '/api/search?q=machinefixture')).json()).toEqual([]);
+  const html = join(work.home, 'shown.html');
+  writeFileSync(html, '<!doctype html><p>Machine preview</p>');
+  const shown = await fetch(base + '/api/shown?path=' + encodeURIComponent(html));
+  expect(shown.headers.get('content-security-policy')).toContain('sandbox');
+  expect(await shown.text()).toContain('Machine preview');
+  expect(vm.server.runner.chat(made.id)).toBeUndefined();
+});
+
+test('paired browser approvals resume only the owner and opening a finished chat clears its unread flag', async () => {
+  const { vm, work } = await linked('ask-allow');
+  const b = await browser(vm.base + vm.remote);
+  const { body: chat } = await vm.post(vm.remote + '/api/chats', {
+    text: 'make a note',
+    files: [],
+    access: 'ask',
+    model: MODEL,
+  });
+  await until(() => b.chats.get(chat.id)?.status === 'needs');
+  expect(b.chats.get(chat.id)?.unread).toBe(true);
+  await b.open(chat.id);
+  await until(() => b.chats.get(chat.id)?.unread === false);
+  const card = [...b.items.values()].find((i) => i.kind === 'tool' && i.ask) as Extract<Item, { kind: 'tool' }>;
+  expect(card.ask?.state).toBe('pending');
+  await vm.post(`${vm.remote}/api/chats/${chat.id}/asks/${card.ask!.requestId}`, { decision: 'once' });
+  expect(work.engine.calls.reply[0]).toMatchObject({ sessionID: work.engine.sessionId(), decision: 'once' });
+  expect(vm.engine.calls.reply).toBeUndefined();
+  await until(() => b.chats.get(chat.id)?.status === 'idle');
+  expect((b.items.get(card.id) as typeof card).ask?.state).toBe('once');
+});
+
+test('paired browser stop interrupts only the target session and streams the result', async () => {
+  const { vm, work } = await linked('interrupt');
+  const b = await browser(vm.base + vm.remote);
+  const { body: chat } = await vm.post(vm.remote + '/api/chats', {
+    text: 'sleep',
+    files: [],
+    access: 'full',
+    model: MODEL,
+  });
+  await b.open(chat.id);
+  await until(() => [...b.items.values()].some((i) => i.kind === 'tool'));
+  await vm.post(`${vm.remote}/api/chats/${chat.id}/stop`, {});
+  expect(work.engine.calls.interrupt[0]).toEqual({ sessionID: work.engine.sessionId() });
+  expect(vm.engine.calls.interrupt).toBeUndefined();
+  await until(() => b.chats.get(chat.id)?.status === 'idle');
+  expect(kinds(b.items).at(-1)).toBe('notice');
+});
+
+test('machine links reject administration, indirect access, browser sender forgery and use after disconnect', async () => {
+  const { vm, work } = await linked();
+  for (const path of ['/api/providers', '/api/machines', '/api/remote/' + vm.id + '/api/chats', '/peer/chats']) {
+    expect((await fetch(vm.base + vm.remote + path)).status).toBe(403);
+  }
+  expect((await vm.post('/peer/message', {})).status).toBe(403);
+  expect((await vm.post('/api/machines/accept', {})).status).toBe(403);
+  expect((await vm.post('/api/machines/pair', { host: '-oStrictHostKeyChecking=no' })).status).toBeGreaterThanOrEqual(
+    400,
+  );
+  expect((await vm.post(`/api/machines/${work.id}/disconnect`, {})).body).toEqual([]);
+  expect((await fetch(vm.base + vm.remote + '/api/health')).ok).toBe(false);
+  expect((await fetch(work.base + work.remote + '/api/health')).ok).toBe(false);
+});
 
 // A browser: keeps the chat list and the items of the chat it has open, like the web app does.
 async function browser(base: string) {
@@ -1823,6 +1967,7 @@ test('a bot can search its other chats, commands and their output too, and read 
   expect(fake.tools()).toEqual([
     'search_chats',
     'read_chat',
+    'list_machines',
     'list_chats',
     'rename_chat',
     'list_models',

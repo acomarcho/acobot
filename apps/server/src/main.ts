@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb } from './db.ts';
 import { startOpencode } from './opencode.ts';
 import { startServer } from './server.ts';
+import { openMachines } from './machines.ts';
 
 const home = realpathSync(homedir());
 // ACOBOT_PORT and ACOBOT_DB let a second copy (for example one being developed) run next to the one in use.
@@ -18,7 +19,9 @@ const bin = process.env.OPENCODE_BIN ?? join(home, '.opencode', 'bin', 'opencode
 const built = fileURLToPath(new URL('../../web/dist', import.meta.url));
 const web = existsSync(join(built, 'index.html')) ? built : undefined;
 
-const { port, runner } = await startServer(Number(process.env.ACOBOT_PORT) || SERVER_PORT, {
+const requested = Number(process.env.ACOBOT_PORT) || SERVER_PORT;
+const { port, runner, close } = await startServer(requested, {
+  machines: openMachines(join(home, '.acobot', `links-${requested}`), requested),
   db: openDb(dbFile),
   home,
   uploads,
@@ -34,6 +37,7 @@ let current: Awaited<ReturnType<typeof startOpencode>> | undefined;
 for (const signal of ['SIGINT', 'SIGTERM'] as const)
   process.on(signal, () => {
     stopping = true;
+    close();
     current?.stop();
     process.exit(0);
   });

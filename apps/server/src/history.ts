@@ -7,6 +7,8 @@ import { CHAT_TITLE_MAX, type Chat, type Engine, type Item, type Model, type New
 import { listChats, type Db } from './db.ts';
 import { chats } from './schema.ts';
 import { readAutomationFields, type Automations } from './automations.ts';
+import type { Machines } from './machines.ts';
+import { z } from 'zod';
 
 const HITS = 10;
 const READ = 20;
@@ -70,6 +72,7 @@ export function readChat(db: Db, chatId: string, around?: string, limit = READ) 
 const answer = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });
 
 export const chatInstructions = `Use acobot's list_chats to find chats, start_chat to start a separate conversation, and send_message to continue one. Each message starts a turn there and includes your chat ID.
+For another machine use list_machines, then pass machine to start_chat or list_chats. Always keep the full machine:chat address when replying with send_message.
 Use rename_chat when asked to rename a chat. Omit the chat ID for this conversation.
 For two-way exchanges, choose a chat with the same access. When you need a reply, ask the other chat to send its result back with send_message, then end your turn. The reply resumes this chat. Don't poll. When asked to reply back, send the result to the chat ID in the message and stop.
 For recurring chats in acobot's Automations tab, use acobot's list_automations, create_automation, edit_automation and delete_automation.`;
@@ -78,6 +81,10 @@ const engineField = {
   type: 'string',
   enum: ['opencode', 'claude'],
   description: 'Defaults to the current chat’s engine.',
+};
+const machineField = {
+  type: 'string',
+  description: 'Remote machine ID or SSH alias from list_machines. Omit for local.',
 };
 const automationId = { type: 'string', description: 'The id from list_automations.' };
 const fields = {
@@ -116,7 +123,14 @@ export function chatTools(
   send: (id: string, message: NewMessage, from: string) => Promise<void>,
   rename: (id: string, title: string) => Chat | undefined,
   automations: Automations,
+  machines?: Machines,
 ): ClientMcpTool[] {
+  function remote(name: unknown) {
+    const target = machines?.list().find((m) => m.id === name || m.host === name);
+    if (!target || !machines) throw new Error('Machine not linked.');
+    const call = machines.call;
+    return { id: target.id, call: (route: string, body?: unknown) => call(target.id, route, body) };
+  }
   const find = (id: string) => db.select().from(chats).where(eq(chats.id, id)).get();
   function caller(session: string | undefined) {
     const id = session && chatOf(session);
@@ -182,10 +196,21 @@ export function chatTools(
         ),
     },
     {
+      name: 'list_machines',
+      description: 'List directly paired machines for remote chats.',
+      inputSchema: { properties: {} },
+      handler: () => answer(machines?.list() ?? []),
+    },
+    {
       name: 'list_chats',
       description: 'List acobot chats newest first, marking the current chat.',
-      inputSchema: { properties: {} },
-      handler: (_, ctx) => {
+      inputSchema: { properties: { machine: machineField } },
+      handler: async (args, ctx) => {
+        if (args.machine !== undefined) {
+          const target = remote(args.machine);
+          const rows = z.array(z.looseObject({ chat: z.string() })).parse(await target.call('chats'));
+          return answer(rows.map((row) => ({ ...row, chat: `${target.id}:${row.chat}` })));
+        }
         const current = ctx.sessionID && chatOf(ctx.sessionID);
         return answer(
           listChats(db).map(({ id, title, status, botId, access }) => ({
@@ -224,10 +249,12 @@ export function chatTools(
     {
       name: 'list_models',
       description: 'List model IDs, names, supported reasoning levels and the default model for start_chat.',
-      inputSchema: { properties: { engine: engineField } },
+      inputSchema: { properties: { engine: engineField, machine: machineField } },
       handler: async (args, ctx) => {
         const from = caller(ctx.sessionID);
-        const { engine, models, default: fallback } = await chatModels(args.engine ?? from.engine);
+        const chosen = args.engine ?? from.engine;
+        if (args.machine !== undefined) return answer(await remote(args.machine).call('models', { engine: chosen }));
+        const { engine, models, default: fallback } = await chatModels(chosen);
         return answer({
           engine,
           default: fallback,
@@ -241,6 +268,7 @@ export function chatTools(
         'Start a separate acobot chat with this bot and access. Returns the new chat ID. Ask for a reply in the first message if needed.',
       inputSchema: {
         properties: {
+          machine: machineField,
           text: { type: 'string' },
           engine: engineField,
           model: {
@@ -253,6 +281,20 @@ export function chatTools(
       },
       handler: async (args, ctx) => {
         const { from, message } = outgoing(ctx.sessionID, args.text);
+        if (args.machine !== undefined) {
+          const target = remote(args.machine);
+          const made = z.object({ chat: z.string() }).parse(
+            await target.call('message', {
+              from: from.id,
+              access: from.access,
+              text: message.text,
+              engine: args.engine ?? from.engine,
+              model: args.model,
+              reasoning: args.reasoning,
+            }),
+          );
+          return answer({ chat: `${target.id}:${made.chat}` });
+        }
         const made = await create(message, from, args);
         return answer({ chat: made.id });
       },
@@ -264,6 +306,12 @@ export function chatTools(
       inputSchema: { properties: { chat: { type: 'string' }, text: { type: 'string' } }, required: ['chat', 'text'] },
       handler: async (args, ctx) => {
         const { from, message } = outgoing(ctx.sessionID, args.text);
+        if (typeof args.chat === 'string' && args.chat.includes(':')) {
+          const [machine, chat] = args.chat.split(':');
+          return answer(
+            await remote(machine).call('message', { chat, from: from.id, access: from.access, text: message.text }),
+          );
+        }
         const target = typeof args.chat === 'string' && find(args.chat);
         if (!target) throw new Error('Chat not found.');
         if (from.id === target.id) throw new Error('Cannot send to the same chat.');

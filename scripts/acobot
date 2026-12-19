@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+url="http://127.0.0.1:${ACOBOT_PORT:-5375}/api/machines"
+usage() {
+  echo 'Usage: acobot machines list|status|pair --ssh HOST [--back HOST] [--port PORT]|disconnect ID' >&2
+  exit 2
+}
+[[ ${1:-} == machines ]] || usage
+case "${2:-}" in
+  list) curl -fsS "$url" ;;
+  status) curl -fsS "$url/status" ;;
+  pair)
+    shift 2
+    host='' back='' port=${ACOBOT_PORT:-5375}
+    while (($#)); do
+      [[ $# -ge 2 ]] || usage
+      case "$1" in
+        --ssh) host=$2 ;;
+        --back) back=$2 ;;
+        --port) port=$2 ;;
+        *) usage ;;
+      esac
+      shift 2
+    done
+    [[ $host =~ ^[a-zA-Z0-9._@-]+$ && $back =~ ^[a-zA-Z0-9._@-]*$ && $port =~ ^[0-9]+$ ]] || usage
+    curl --fail-with-body -sS "$url/pair" -d "{\"host\":\"$host\",\"back\":\"$back\",\"port\":$port}" ;;
+  disconnect)
+    [[ ${3:-} =~ ^[0-9a-f-]{36}$ ]] || usage
+    curl --fail-with-body -sS "$url/$3/disconnect" -d '{}' ;;
+  *) usage ;;
+esac
+echo

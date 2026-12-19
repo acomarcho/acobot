@@ -12,7 +12,8 @@ import { createFileRoute, Link } from '@tanstack/react-router';
 import { diffLines } from 'diff';
 import { ArrowLeft, Bot as BotIcon, Check, ChevronRight, Plus } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { request, useBots, useModels, useProviders } from '../store';
+import { request, useApp, useBots, useModels, useProviders } from '../store';
+import type { Machine } from '@acobot/shared';
 import { ModelPicker, SearchBox, Toggle } from '../ui';
 
 export const Route = createFileRoute('/settings')({ component: Settings });
@@ -465,6 +466,84 @@ function Dictation() {
   );
 }
 
+function Machines() {
+  const { machines, setMachines, connected } = useApp();
+  const [host, setHost] = useState('');
+  const [back, setBack] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function change(id?: string) {
+    setBusy(true);
+    setError('');
+    try {
+      setMachines(
+        await request<Machine[]>(
+          '/api/machines/' + (id ? `${id}/disconnect` : 'pair'),
+          id ? {} : { host: host.trim(), back: back.trim() },
+        ),
+      );
+      setHost('');
+      setBack('');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Section
+      title="Machines"
+      hint="Pair trusted Acobot installations. Each side can read chats and run commands on the other. SSH must work both ways without a password."
+    >
+      {machines.map((m) => (
+        <div key={m.id} className="mb-2 flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-sm">
+          <div className="min-w-0 flex-1 truncate">
+            {m.host}
+            <div className="text-xs text-muted-foreground">{connected.includes(m.id) ? 'Connected' : 'Offline'}</div>
+          </div>
+          <button disabled={busy} onClick={() => void change(m.id)} className="text-bad">
+            Disconnect
+          </button>
+        </div>
+      ))}
+      <form
+        className="flex flex-col gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void change();
+        }}
+      >
+        <input
+          aria-label="SSH host"
+          required
+          value={host}
+          onChange={(e) => setHost(e.target.value)}
+          className={field}
+          placeholder="SSH host, e.g. work-laptop"
+        />
+        <input
+          aria-label="Return SSH host"
+          value={back}
+          onChange={(e) => setBack(e.target.value)}
+          className={field}
+          placeholder="SSH name of this computer (defaults to hostname)"
+        />
+        <button
+          disabled={busy || !host.trim()}
+          className="self-start rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50"
+        >
+          {busy ? 'Updating…' : 'Pair machine'}
+        </button>
+        {error && (
+          <p role="alert" className="text-sm break-words text-bad">
+            {error}
+          </p>
+        )}
+      </form>
+    </Section>
+  );
+}
+
 function Settings() {
   const [engine, setEngine] = useState<Engine>('opencode');
   const { models, setDefault, reload } = useModels(engine);
@@ -478,6 +557,7 @@ function Settings() {
         </Link>
         <h1 className="font-semibold">Settings</h1>
       </header>
+      <Machines />
       <Section title="Bots" hint="Each bot has its own prompt and its own memory. Pick one when you start a chat.">
         <Bots engine={engine} />
       </Section>

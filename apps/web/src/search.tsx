@@ -1,7 +1,8 @@
 import { matcher, searchWord, type Chat, type MessageHit } from '@acobot/shared';
 import { ArrowUpRight, MessageSquare, Search, X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { request, useBots } from './store';
+import { request, useApp, useBots } from './store';
+import { endpoint, ownerOf, scoped } from './machines';
 
 type Result = { chat: Chat; hit?: MessageHit };
 export function results(chats: Chat[], bot: string, query: string, hits: MessageHit[]): Result[] {
@@ -50,6 +51,10 @@ export function ChatSearch({
   pick: (chat: string, target?: string) => void;
 }) {
   const { bots } = useBots();
+  const { connected, machines } = useApp();
+  const owners = ['', ...connected.filter(Boolean)].join(',');
+  const names = new Map(bots.map((b) => [b.id, b.name]));
+  for (const chat of chats) if (!names.has(chat.botId)) names.set(chat.botId, chat.botId);
   const modal = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -66,20 +71,31 @@ export function ChatSearch({
     if (!q) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      request<MessageHit[]>(url, undefined, controller.signal).then(
-        (hits) => {
-          if (!controller.signal.aborted) setFound({ url, hits });
-        },
-        () => {
-          if (!controller.signal.aborted) setFound({ url, hits: null });
-        },
-      );
+      const hits: MessageHit[] = [];
+      const ids = owners.split(',');
+      let pending = ids.length,
+        success = false;
+      for (const owner of ids) {
+        void request<MessageHit[]>(endpoint(owner, url), undefined, controller.signal)
+          .then(
+            (rows) => {
+              success = true;
+              hits.push(...rows.map((row) => ({ ...row, chatId: scoped(owner, row.chatId) })));
+            },
+            () => {},
+          )
+          .finally(() => {
+            pending--;
+            if (!controller.signal.aborted && (success || !pending))
+              setFound({ url, hits: success ? [...hits].sort((a, b) => b.at - a.at) : null });
+          });
+      }
     }, 45);
     return () => {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [q, url]);
+  }, [q, url, owners]);
   const hits = found?.url === url ? found.hits : undefined;
   const rows = useMemo(() => results(chats, bot, q, hits ?? []), [chats, bot, q, hits]);
   // Moving the selection should never tokenize all the snippets again.
@@ -168,9 +184,9 @@ export function ChatSearch({
           }}
         >
           <option value="">All bots</option>
-          {bots.map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.name}
+          {[...names].map(([id, name]) => (
+            <option key={id} value={id}>
+              {name}
             </option>
           ))}
         </select>
@@ -201,7 +217,10 @@ export function ChatSearch({
             )}
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-2">
-                <span className="flex-1 truncate font-medium">{labels[i].title}</span>
+                <span className="flex-1 truncate font-medium">
+                  {machines.length > 0 && `${machines.find((m) => m.id === ownerOf(chat.id))?.host ?? 'Local'} · `}
+                  {labels[i].title}
+                </span>
                 <span className="text-xs text-muted-foreground">{labels[i].date}</span>
               </span>
               {hit && (
