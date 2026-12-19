@@ -8,6 +8,7 @@ import {
   type Chat,
   type Decision,
   type Models,
+  type Machine,
   type NewAutomation,
   type NewBot,
   type NewChat,
@@ -17,6 +18,7 @@ import {
   type Settings,
 } from '@acobot/shared';
 import { createFeed } from './feed';
+import { chatPath, endpoint, forOwner, ownedChat, ownerOf, qualify, scoped, useOwner } from './machines';
 import { useSyncExternalStore, createContext, useContext, useEffect, useReducer, useState } from 'react';
 
 // The chat list is already in activity order. Only the pinned section uses pin time.
@@ -29,6 +31,7 @@ type State = {
   // False until the server has sent the chats.
   ready: boolean;
   online: boolean;
+  connected: string[];
   chats: Chat[];
   wakes: Record<string, number>;
   // Newest first.
@@ -37,11 +40,12 @@ type State = {
   utcOffset: number;
 };
 
-type Action = Exclude<ServerEvent, { chatId: string }> | { type: 'offline' };
+type Action = (Exclude<ServerEvent, { chatId: string }> | { type: 'offline' }) & { owner?: string };
 
 const START: State = {
   ready: false,
   online: false,
+  connected: [],
   chats: [],
   wakes: {},
   automations: [],
@@ -52,22 +56,36 @@ const upsert = <T extends { id: string }>(list: T[], next: T) =>
   list.some((x) => x.id === next.id) ? list.map((x) => (x.id === next.id ? next : x)) : [next, ...list];
 
 function reduce(state: State, action: Action): State {
+  const owner = action.owner ?? '';
+  const others = () => state.chats.filter((c) => ownerOf(c.id) !== owner);
+  const wakes = (next: Record<string, number>) => ({
+    ...Object.fromEntries(Object.entries(state.wakes).filter(([id]) => ownerOf(id) !== owner)),
+    ...Object.fromEntries(Object.entries(next).map(([id, value]) => [scoped(owner, id), value])),
+  });
   switch (action.type) {
     case 'hello':
       return {
         ...state,
-        ready: true,
-        online: true,
-        chats: action.chats,
-        wakes: action.wakes,
-        automations: action.automations,
-        utcOffset: action.utcOffset,
+        ready: !owner || state.ready,
+        online: !owner || state.online,
+        connected: [...new Set([...state.connected, owner])],
+        chats: [...others(), ...action.chats.map((c) => ownedChat(owner, c))].sort((a, b) => b.updatedAt - a.updatedAt),
+        wakes: wakes(action.wakes),
+        automations: owner ? state.automations : action.automations,
+        utcOffset: owner ? state.utcOffset : action.utcOffset,
       };
     case 'wakes':
-      return { ...state, wakes: action.wakes };
+      return { ...state, wakes: wakes(action.wakes) };
     case 'offline':
-      return { ...state, online: false };
+      return {
+        ...state,
+        online: owner ? state.online : false,
+        connected: state.connected.filter((x) => x !== owner),
+        chats: owner ? others() : state.chats,
+        wakes: wakes({}),
+      };
     case 'chat': {
+      if (ownerOf(action.chat.id) && !state.connected.includes(ownerOf(action.chat.id))) return state;
       // The same row can arrive twice (as the answer to a request and over the socket). The newest wins.
       const known = state.chats.find((c) => c.id === action.chat.id);
       if (known && known.updatedAt > action.chat.updatedAt) return state;
@@ -84,7 +102,7 @@ function reduce(state: State, action: Action): State {
 }
 
 export async function request<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(path, { ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}), signal });
+  const res = await fetch(chatPath(path), { ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}), signal });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error);
   return data;
@@ -94,58 +112,91 @@ export async function request<T>(path: string, body?: unknown, signal?: AbortSig
 export function useAppState() {
   const [state, dispatch] = useReducer(reduce, START);
   const [feed] = useState(createFeed);
+  const [machines, setMachines] = useState<Machine[]>([]);
+  const machineIds = machines.map((m) => m.id).join(',');
   useEffect(() => {
-    let socket: WebSocket;
-    let retry: ReturnType<typeof setTimeout>;
     let stopped = false;
-    const connect = () => {
-      const ws = new WebSocket(location.origin.replace(/^http/, 'ws') + WS_PATH);
-      socket = ws;
-      // After a reconnect, ask again for the chat on screen so nothing is missed.
-      ws.onopen = () => {
-        if (stopped) return;
-        feed.connect((event) => {
-          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(event));
-        });
-      };
-      ws.onmessage = (message) => {
-        if (stopped) return;
-        const event: ServerEvent = JSON.parse(message.data);
-        feed.receive(event, message.data.length);
-        if (!('chatId' in event)) dispatch(event);
-      };
-      ws.onclose = () => {
-        if (stopped) return;
-        feed.reset();
-        dispatch({ type: 'offline' });
-        retry = setTimeout(connect, 1000);
-      };
-    };
-    connect();
+    const load = () =>
+      request<Machine[]>('/api/machines').then(
+        (rows) => {
+          if (!stopped) setMachines((prev) => (JSON.stringify(prev) === JSON.stringify(rows) ? prev : rows));
+        },
+        () => {},
+      );
+    void load();
+    const timer = setInterval(load, 10000);
     return () => {
       stopped = true;
-      feed.reset();
-      clearTimeout(retry);
-      socket.close();
+      clearInterval(timer);
     };
-  }, [feed]);
+  }, []);
+  useEffect(() => {
+    const sockets = new Map<string, WebSocket>();
+    const send = (event: import('@acobot/shared').ClientEvent) => {
+      for (const [owner, ws] of sockets) {
+        const outgoing = forOwner(owner, event);
+        if (outgoing && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(outgoing));
+      }
+    };
+    const watch = (owner: string) => {
+      let socket: WebSocket;
+      let retry: ReturnType<typeof setTimeout>;
+      let stopped = false;
+      let delay = 1000;
+      const connect = () => {
+        const ws = new WebSocket(location.origin.replace(/^http/, 'ws') + endpoint(owner, WS_PATH));
+        socket = ws;
+        ws.onmessage = (message) => {
+          if (stopped) return;
+          const event = qualify(owner, JSON.parse(message.data));
+          if (owner && (event.type === 'automation' || event.type === 'automation-gone')) return;
+          if (event.type === 'hello') {
+            delay = 1000;
+            sockets.set(owner, ws);
+            feed.connect(send);
+          }
+          feed.receive(event, message.data.length);
+          if (!('chatId' in event)) dispatch({ ...event, owner });
+        };
+        ws.onclose = () => {
+          if (stopped) return;
+          sockets.delete(owner);
+          dispatch({ type: 'offline', owner });
+          retry = setTimeout(connect, delay);
+          delay = Math.min(delay * 2, 10000);
+        };
+      };
+      connect();
+      return () => {
+        stopped = true;
+        if (owner) dispatch({ type: 'offline', owner });
+        clearTimeout(retry);
+        socket.close();
+      };
+    };
+    const stops = ['', ...machineIds.split(',').filter(Boolean)].map(watch);
+    return () => {
+      feed.reset();
+      for (const stop of stops) stop();
+    };
+  }, [feed, machineIds]);
 
-  const createChat = async (body: NewChat) => {
-    const chat = await request<Chat>('/api/chats', body);
+  const createChat = async (body: NewChat, owner = '') => {
+    const chat = ownedChat(owner, await request<Chat>(endpoint(owner, '/api/chats'), body));
     dispatch({ type: 'chat', chat });
     return chat;
   };
   const sendMessage = (chatId: string, body: NewMessage) => request(`/api/chats/${chatId}/messages`, body);
   const setAccess = async (chatId: string, access: Access) => {
-    const chat = await request<Chat>(`/api/chats/${chatId}/access`, { access });
+    const chat = ownedChat(ownerOf(chatId), await request<Chat>(`/api/chats/${chatId}/access`, { access }));
     dispatch({ type: 'chat', chat });
   };
   const setModel = async (chatId: string, model: string) => {
-    const chat = await request<Chat>(`/api/chats/${chatId}/model`, { model });
+    const chat = ownedChat(ownerOf(chatId), await request<Chat>(`/api/chats/${chatId}/model`, { model }));
     dispatch({ type: 'chat', chat });
   };
   const setReasoning = async (chatId: string, reasoning: string) => {
-    const chat = await request<Chat>(`/api/chats/${chatId}/reasoning`, { reasoning });
+    const chat = ownedChat(ownerOf(chatId), await request<Chat>(`/api/chats/${chatId}/reasoning`, { reasoning }));
     dispatch({ type: 'chat', chat });
   };
   const deleteChat = async (chatId: string) => {
@@ -176,6 +227,8 @@ export function useAppState() {
 
   return {
     ...state,
+    machines,
+    setMachines,
     feed,
     createChat,
     sendMessage,
@@ -231,11 +284,17 @@ export function catalog<T>(initial: T, load: () => Promise<T>) {
     },
   };
 }
-const catalogs = {
-  opencode: catalog<Models | null>(null, () => request('/api/models')),
-  claude: catalog<Models | null>(null, () => request('/api/models?engine=claude')),
-};
-const botsList = catalog<Bot[]>([], () => request('/api/bots'));
+const makeCatalogs = (owner: string) => ({
+  opencode: catalog<Models | null>(null, () => request(endpoint(owner, '/api/models'))),
+  claude: catalog<Models | null>(null, () => request(endpoint(owner, '/api/models?engine=claude'))),
+  bots: catalog<Bot[]>([], () => request(endpoint(owner, '/api/bots'))),
+});
+const byMachine = new Map<string, ReturnType<typeof makeCatalogs>>();
+function useCatalogs() {
+  const owner = useOwner();
+  if (!byMachine.has(owner)) byMachine.set(owner, makeCatalogs(owner));
+  return byMachine.get(owner)!;
+}
 function useCatalog<T>(list: ReturnType<typeof catalog<T>>) {
   const value = useSyncExternalStore(list.subscribe, list.get, list.get);
   useEffect(() => {
@@ -244,6 +303,7 @@ function useCatalog<T>(list: ReturnType<typeof catalog<T>>) {
   return value;
 }
 export function useModels(engine: Engine = 'opencode') {
+  const catalogs = useCatalogs();
   const modelsList = catalogs[engine];
   const models = useCatalog(modelsList);
   const setDefault = async (settings: Partial<Settings>) => {
@@ -278,6 +338,7 @@ export function useProviders(onChange: () => void) {
 }
 
 export function useBots() {
+  const botsList = useCatalogs().bots;
   const bots = useCatalog(botsList);
   const save = async (bot: NewBot, id?: string) => {
     const saved = await request<Bot>(id ? `/api/bots/${id}` : '/api/bots', bot);

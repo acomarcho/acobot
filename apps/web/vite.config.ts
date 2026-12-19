@@ -17,7 +17,7 @@ export default defineConfig({
     // In dev the web app and the server look like one address.
     proxy: {
       // xfwd tells the server which address the browser used. It checks that against where the page came from.
-      '/api': { target: server, xfwd: true },
+      '/api': { target: server, ws: true, xfwd: true },
       [WS_PATH]: { target: server, ws: true, xfwd: true },
     },
   },

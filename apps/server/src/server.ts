@@ -31,13 +31,16 @@ import { activity, opening, page, searchMessages, toolDetails, userMarkers } fro
 import { openFiles } from './files.ts';
 import { createHub } from './hub.ts';
 import { readChatTitle } from './history.ts';
+import { z } from 'zod';
 import { createRunner, levelOf } from './runner.ts';
 import { findShown, SHOWN_MAX_BYTES } from './shown.ts';
 import { openVoice, type Voice } from './voice.ts';
+import { allowed, type Bindings, type Machines } from './machines.ts';
 
 // `home`: the folder OpenCode sessions start in. `uploads`: where uploaded files are kept. `bots`: where each bot
 // keeps its memory. `models`: where speech models are downloaded. `web`: the built web app, if there is one.
 export type Deps = {
+  machines?: Machines;
   db: Db;
   home: string;
   uploads: string;
@@ -95,11 +98,11 @@ async function readAutomation(
 const NOT_AN_AUTOMATION =
   'Needs a message, a time, at least one day, a bot, a model you can pick, a reasoning level it has, an access and on or off.';
 
-export function createApp({ db, home, uploads, bots: botsDir, models, web, voice: own }: Deps) {
+export function createApp({ db, home, uploads, bots: botsDir, models, web, voice: own, machines }: Deps) {
   const hub = createHub();
   const files = openFiles(uploads);
   const bots = openBots(db, botsDir);
-  const runner = createRunner(db, hub, files, bots, { home });
+  const runner = createRunner(db, hub, files, bots, { home, machines });
   const { automations } = runner;
   const voice =
     own ??
@@ -112,13 +115,15 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
   // A model that can be picked right now, or undefined.
   const pickable = async (id: unknown, engine: Engine = 'opencode') =>
     (await runner.models(engine)).models.find((m) => m.id === id);
-  const app = new Hono();
+  const app = new Hono<{ Bindings: Bindings }>();
 
   // Only our own pages may talk to the server, so another website open in the same browser cannot drive the
   // computer. The address must be this machine or its Tailscale name: a page on some other name could otherwise
   // point that name at 127.0.0.1 (DNS rebinding) and pass the origin check. A proxy in front (Tailscale, the dev
   // server) passes the address the browser used as `x-forwarded-host`.
   app.use(async (c, next) => {
+    if (c.req.path.startsWith('/peer/') ? !c.env?.peer : c.env?.peer && !allowed(c.req.path, c.req.method))
+      return c.json({ error: 'Not a chat operation.' }, 403);
     const origin = c.req.header('origin');
     const host = c.req.header('x-forwarded-host') ?? c.req.header('host') ?? '';
     const ours = /^(127\.0\.0\.1|localhost|[a-z0-9-]+\.[a-z0-9-]+\.ts\.net)(:\d+)?$/i.test(host);
@@ -130,6 +135,45 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
   app.onError((err, c) => c.json({ error: err.message }, 502));
 
   app.get('/api/health', (c) => c.json({ ok: true }));
+  machines?.install(app);
+  app.get('/peer/chats', (c) =>
+    c.json(listChats(db).map(({ id, title, botId, status, access }) => ({ chat: id, title, botId, status, access }))),
+  );
+  app.post('/peer/models', async (c) => {
+    const engine = z.enum(['opencode', 'claude']).parse((await c.req.json()).engine);
+    const catalog = await runner.models(engine);
+    return c.json({
+      engine,
+      default: catalog.default,
+      models: catalog.models.map(({ id, name, levels }) => ({ id, name, levels })),
+    });
+  });
+  app.post('/peer/message', async (c) => {
+    const { text, chat, from, access, engine, model, reasoning } = await c.req.json();
+    if (
+      !isAccess(access) ||
+      typeof text !== 'string' ||
+      !text.trim() ||
+      typeof from !== 'string' ||
+      !/^[\da-f-]{36}$/i.test(from)
+    )
+      return c.json({ error: 'Invalid sender or message.' }, 400);
+    const sender = `${c.env.peer}:${from}`;
+    const message = { text, files: [] };
+    if (chat !== undefined) {
+      const target = typeof chat === 'string' && runner.chat(chat);
+      if (!target) return c.json({ error: 'Chat not found.' }, 404);
+      if (target.access !== access) return c.json({ error: 'Remote chats need matching access.' }, 403);
+      await runner.send(chat, message, sender);
+      return c.json({ ok: true, canReply: true });
+    }
+    const made = await runner.startFrom(
+      message,
+      { id: sender, engine, access, botId: DEFAULT_BOT.id },
+      { model, reasoning },
+    );
+    return c.json({ chat: made.id });
+  });
 
   app.post('/api/chats', async (c) => {
     const body = await c.req.json().catch(() => ({}));
@@ -150,7 +194,7 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     return c.json(await runner.create({ ...message, engine, access, model: model.id, reasoning, botId: bot.id }));
   });
 
-  app.get('/api/bots', (c) => c.json(bots.list()));
+  app.get('/api/bots', (c) => c.json(c.env?.peer ? bots.list().map(({ id, name }) => ({ id, name })) : bots.list()));
 
   app.post('/api/bots', async (c) => {
     const bot = readBot(await c.req.json().catch(() => ({})));
@@ -467,14 +511,14 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
 
   app.get(
     WS_PATH,
-    upgradeWebSocket(() => ({
+    upgradeWebSocket((c) => ({
       onOpen(_, ws) {
-        hub.add(ws);
+        hub.add(ws, !!c.env?.peer);
         hub.send(ws, {
           type: 'hello',
           chats: listChats(db),
           wakes: runner.wakes(),
-          automations: automations.list(),
+          automations: c.env?.peer ? [] : automations.list(),
           utcOffset: -new Date().getTimezoneOffset(),
         });
         void runner.refreshWakes();
@@ -525,14 +569,15 @@ export function startServer(port: number, deps: Deps) {
   const websocket = { server: new WebSocketServer({ noServer: true }) };
   return new Promise<{ port: number; runner: typeof runner; automations: typeof automations; close: () => void }>(
     (resolve) => {
-      const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1', websocket }, (info) =>
+      const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1', websocket }, (info) => {
+        const closeMachines = deps.machines?.start(app);
         resolve({
           port: info.port,
           runner,
           automations,
-          close: () => (clearInterval(check), clearInterval(wakes), server.close()),
-        }),
-      );
+          close: () => (clearInterval(check), clearInterval(wakes), closeMachines?.(), server.close()),
+        });
+      });
     },
   );
 }

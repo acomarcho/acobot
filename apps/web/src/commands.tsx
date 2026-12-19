@@ -3,6 +3,7 @@
 import type { Command, Engine } from '@acobot/shared';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { request } from './store';
+import { endpoint } from './machines';
 
 // The list, kept for the whole app instead of for one thread. A thread that lost its one request used to show no
 // suggestions for as long as it stayed open; with this it shows the list that was already found, and asks again.
@@ -35,16 +36,22 @@ export function createCommands(ask: () => Promise<Command[]>) {
   };
 }
 
-const lists = {
-  opencode: createCommands(() => request<Command[]>('/api/commands')),
-  claude: createCommands(() => request<Command[]>('/api/commands?engine=claude')),
+const lists = new Map<string, ReturnType<typeof createCommands>>();
+function list(engine: Engine, owner: string) {
+  const path = endpoint(owner, '/api/commands?engine=' + engine);
+  if (!lists.has(path))
+    lists.set(
+      path,
+      createCommands(() => request<Command[]>(path)),
+    );
+  return lists.get(path)!;
+}
+export const refreshCommands = (engine: Engine, owner = '') => list(engine, owner).refresh();
+export const primeCommands = (engine: Engine, owner = '') => {
+  if (!list(engine, owner).list().length) void refreshCommands(engine, owner);
 };
-export const refreshCommands = (engine: Engine) => lists[engine].refresh();
-export const primeCommands = (engine: Engine) => {
-  if (!lists[engine].list().length) void refreshCommands(engine);
-};
-export function useCommands(engine: Engine) {
-  const commands = lists[engine];
+export function useCommands(engine: Engine, owner = '') {
+  const commands = list(engine, owner);
   return useSyncExternalStore(commands.subscribe, commands.list);
 }
 

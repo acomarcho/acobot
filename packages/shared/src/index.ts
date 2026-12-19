@@ -224,6 +224,7 @@ const IMAGE_TYPES: Record<string, string> = {
 // The image type of an uploaded file, going by its name, or undefined when it is not an image browsers show.
 export const imageType = (name: string): string | undefined => IMAGE_TYPES[name.split('.').pop()!.toLowerCase()];
 
+export type Machine = { id: string; host: string };
 export const SERVER_PORT = 5374;
 export const WS_PATH = '/ws';
 export const FILES_PATH = '/api/files';

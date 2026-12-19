@@ -6,7 +6,8 @@ import { Timeline } from '../timeline';
 import { chatSections, useApp } from '../store';
 import type { Chat } from '@acobot/shared';
 import { Automations } from '../automations';
-import { draftRows, dropDraft, useDrafts } from '../drafts';
+import { draftRows, dropDraft, editDraft, useDrafts } from '../drafts';
+import { Owner, ownerOf, scoped } from '../machines';
 import { Blob, ChatTitle, Composer, DeleteDialog, Details, DraftRow, PinButton, Row, ThemeButton } from '../ui';
 
 // `?c=` is the chat on screen, or `new` for a chat not started yet. `?d=` says which of those (`new` when the
@@ -25,13 +26,17 @@ export const Route = createFileRoute('/')({
 // Grok Bot layout: chat list on the left, conversation in the middle, details on the right.
 // On phones the list is its own screen and a chat opens full screen.
 function Home() {
-  const { chats, wakes, automations, feed } = useApp();
+  const { chats, wakes, automations, feed, machines, connected } = useApp();
   const { c: open, d, t: tab, m: target } = Route.useSearch();
   const nav = Route.useNavigate();
   const go = useCallback((id?: string) => void nav({ search: { c: id, t: tab } }), [nav, tab]);
   const latest = () => void nav({ search: { c: open, t: tab }, replace: true });
   // Each new chat gets an id, so several can be left unsent. `?c=new` without one uses the draft called `new`.
   const draftId = d ?? 'new';
+  const activeId = open === 'new' ? draftId : (open ?? '');
+  const owner = ownerOf(activeId);
+  const unavailable = !!owner && !connected.includes(owner);
+  const label = (id: string) => (id ? (machines.find((m) => m.id === id)?.host ?? 'Disconnected') : 'Local');
   const openNew = (id: string = crypto.randomUUID(), replace = false) =>
     void nav({ search: { c: 'new', d: id, t: tab }, replace });
   // A chat made on the new-chat screen takes its place in history, so Back goes to the thread list and not to
@@ -76,7 +81,19 @@ function Home() {
   const [details, setDetails] = useState(false);
   const [deleting, setDeleting] = useState<Chat | null>(null);
   const chat = chats.find((x) => x.id === open);
-  const drafts = draftRows(useDrafts());
+  const allDrafts = useDrafts();
+  const offlineDraft = allDrafts[activeId];
+  const drafts = draftRows(allDrafts);
+  const changeMachine = (machine: string) => {
+    const draft = allDrafts[draftId];
+    if (draft?.uploads.length) return;
+    const next = scoped(machine, crypto.randomUUID());
+    if (draft) {
+      editDraft(next, { text: draft.text, engine: draft.engine, access: draft.access, newChat: true });
+      dropDraft(draftId);
+    }
+    openNew(next, true);
+  };
   const boxId = chat?.id ?? draftId;
 
   const chatId = chat?.id ?? null;
@@ -88,8 +105,8 @@ function Home() {
 
   // The chat on screen is gone (deleted here or anywhere else): show a new chat instead.
   useEffect(() => {
-    if (open && open !== 'new' && !chat) void nav({ search: { c: 'new' }, replace: true });
-  }, [open, chat, nav]);
+    if (open && open !== 'new' && !chat && !unavailable) void nav({ search: owner ? {} : { c: 'new' }, replace: true });
+  }, [open, chat, nav, unavailable, owner]);
 
   // The tab says how many chats have something new or need you, so it shows from other tabs too.
   const waiting = chats.filter((x) => x.unread || x.status === 'needs').length;
@@ -101,6 +118,7 @@ function Home() {
   const row = (x: Chat) => (
     <Row
       key={x.id}
+      machine={machines.length ? label(ownerOf(x.id)) : undefined}
       chat={x}
       wake={wakes[x.id]}
       active={x.id === open}
@@ -177,6 +195,7 @@ function Home() {
                 <DraftRow
                   key={id}
                   draft={draft}
+                  machine={machines.length || ownerOf(id) ? label(ownerOf(id)) : undefined}
                   active={open === 'new' && draftId === id}
                   onClick={() => openNew(id)}
                   onDiscard={() => {
@@ -211,74 +230,131 @@ function Home() {
       </aside>
 
       {open ? (
-        <main className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-14 shrink-0 items-center border-b border-border px-2 pt-[env(safe-area-inset-top)] md:gap-2 md:px-4">
-            <button
-              onClick={() => go()}
-              aria-label="Back"
-              className="grid size-10 place-items-center rounded-full hover:bg-muted md:hidden"
-            >
-              <ArrowLeft className="size-5" />
-            </button>
-            <span className="mr-1 hidden min-[375px]:block md:mr-0">
-              <Blob seed={chat?.id} size={24} />
-            </span>
-            <div className="flex min-w-0 flex-1 items-center">
-              {chat ? <ChatTitle key={chat.id} chat={chat} /> : <span className="font-medium">acobot</span>}
-            </div>
-            {chat && <PinButton chat={chat} />}
-            {target && chat && (
+        <Owner.Provider value={owner}>
+          <main className="flex min-w-0 flex-1 flex-col">
+            <header className="flex h-14 shrink-0 items-center border-b border-border px-2 pt-[env(safe-area-inset-top)] md:gap-2 md:px-4">
               <button
-                className="grid size-10 shrink-0 place-items-center text-xs font-medium text-accent md:w-auto"
-                onClick={latest}
-                aria-label="Jump to latest"
+                onClick={() => go()}
+                aria-label="Back"
+                className="grid size-10 place-items-center rounded-full hover:bg-muted md:hidden"
               >
-                <ArrowDownToLine className="size-4 md:hidden" />
-                <span className="hidden md:block">Jump to latest</span>
+                <ArrowLeft className="size-5" />
               </button>
-            )}
-            <button
-              aria-label="Search messages"
-              onClick={() => setSearching(true)}
-              className="grid size-10 shrink-0 place-items-center rounded-full hover:bg-muted md:hidden"
-            >
-              <Search className="size-5" />
-            </button>
-            {chat && (
+              <span className="mr-1 hidden min-[375px]:block md:mr-0">
+                <Blob seed={chat?.id} size={24} />
+              </span>
+              <div className="flex min-w-0 flex-1 items-center">
+                {chat ? <ChatTitle key={chat.id} chat={chat} /> : <span className="font-medium">acobot</span>}
+              </div>
+              {open === 'new' && (machines.length > 0 || owner) ? (
+                <select
+                  aria-label="Run on"
+                  value={owner}
+                  disabled={!!allDrafts[draftId]?.uploads.length}
+                  title={allDrafts[draftId]?.uploads.length ? 'Remove attachments to change machines' : 'Run on'}
+                  onChange={(e) => changeMachine(e.target.value)}
+                  className="max-w-36 rounded-lg bg-muted px-2 py-1.5 text-sm disabled:opacity-60"
+                >
+                  <option value="">Local</option>
+                  {machines.map((m) => (
+                    <option key={m.id} value={m.id} disabled={!connected.includes(m.id)}>
+                      {m.host}
+                      {connected.includes(m.id) ? '' : ' · Offline'}
+                    </option>
+                  ))}
+                  {owner && !machines.some((m) => m.id === owner) && (
+                    <option value={owner} disabled>
+                      Disconnected
+                    </option>
+                  )}
+                </select>
+              ) : (
+                owner && <span className="max-w-32 truncate text-sm text-muted-foreground">{label(owner)}</span>
+              )}
+              {chat && <PinButton chat={chat} />}
+              {target && chat && (
+                <button
+                  className="grid size-10 shrink-0 place-items-center text-xs font-medium text-accent md:w-auto"
+                  onClick={latest}
+                  aria-label="Jump to latest"
+                >
+                  <ArrowDownToLine className="size-4 md:hidden" />
+                  <span className="hidden md:block">Jump to latest</span>
+                </button>
+              )}
               <button
-                onClick={() => setDetails(!details)}
-                aria-label="Details"
-                className={`grid size-10 place-items-center rounded-full hover:bg-muted ${details ? 'bg-muted' : ''}`}
+                aria-label="Search messages"
+                onClick={() => setSearching(true)}
+                className="grid size-10 shrink-0 place-items-center rounded-full hover:bg-muted md:hidden"
               >
-                <PanelRight className="size-4.5" />
+                <Search className="size-5" />
               </button>
-            )}
-          </header>
-          {chat ? (
-            <Timeline
-              key={chat.id}
-              chat={chat}
-              target={target}
-              jump={(m) => void nav({ search: { c: open, t: tab, m }, replace: true })}
-            />
-          ) : (
-            <div className="flex flex-1 flex-col items-center justify-center gap-3">
-              <Blob size={64} />
-              <p className="font-medium">acobot</p>
-            </div>
-          )}
-          <div className="px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-6">
-            {(chat || open === 'new') && (
-              <Composer
-                key={boxId}
+              {chat && (
+                <button
+                  onClick={() => setDetails(!details)}
+                  aria-label="Details"
+                  className={`grid size-10 place-items-center rounded-full hover:bg-muted ${details ? 'bg-muted' : ''}`}
+                >
+                  <PanelRight className="size-4.5" />
+                </button>
+              )}
+            </header>
+            {unavailable ? (
+              <div className="m-auto p-6 text-center text-sm text-muted-foreground">
+                {label(owner)} unavailable. Sending is paused.
+                {offlineDraft && (
+                  <div className="mt-4 text-left">
+                    <textarea
+                      aria-label="Offline draft"
+                      readOnly
+                      className="w-full rounded-lg border p-2"
+                      value={offlineDraft.text}
+                    />
+                    {offlineDraft.uploads.map((file) => (
+                      <div key={file.key} className="flex gap-3">
+                        <span className="truncate">{file.name}</span>
+                        <button
+                          className="underline"
+                          onClick={() =>
+                            editDraft(activeId, { uploads: offlineDraft.uploads.filter((u) => u.key !== file.key) })
+                          }
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <button className="mx-auto mt-3 block underline" onClick={() => go()}>
+                  Back to chats
+                </button>
+              </div>
+            ) : chat ? (
+              <Timeline
+                key={chat.id}
                 chat={chat}
-                draftId={boxId}
-                onCreated={started}
-                onReply={target ? latest : undefined}
+                target={target}
+                jump={(m) => void nav({ search: { c: open, t: tab, m }, replace: true })}
               />
+            ) : (
+              <div className="flex flex-1 flex-col items-center justify-center gap-3">
+                <Blob size={64} />
+                <p className="font-medium">acobot</p>
+              </div>
             )}
-          </div>
-        </main>
+            <div className="px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-6">
+              {!unavailable && (chat || open === 'new') && (
+                <Composer
+                  key={boxId}
+                  chat={chat}
+                  draftId={boxId}
+                  onCreated={started}
+                  onReply={target ? latest : undefined}
+                />
+              )}
+            </div>
+          </main>
+        </Owner.Provider>
       ) : (
         <main className="hidden flex-1 items-center justify-center md:flex">
           <Blob size={56} />
@@ -301,7 +377,9 @@ function Home() {
 
       {chat && details && (
         <aside className="fixed inset-0 z-20 bg-background pt-[env(safe-area-inset-top)] lg:static lg:w-80 lg:shrink-0 lg:border-l lg:border-border lg:bg-sidebar">
-          <Details key={chat.id} chat={chat} onClose={() => setDetails(false)} />
+          <Owner.Provider value={owner}>
+            <Details key={chat.id} chat={chat} onClose={() => setDetails(false)} />
+          </Owner.Provider>
         </aside>
       )}
     </div>

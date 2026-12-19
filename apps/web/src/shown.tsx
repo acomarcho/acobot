@@ -4,6 +4,7 @@
 import type { ComponentProps } from 'react';
 import { defaultComponents, defaultRehypePlugins, type StreamdownProps } from 'streamdown';
 import { Picture } from './picture';
+import { endpoint, useOwner } from './machines';
 
 type RehypePlugins = NonNullable<StreamdownProps['rehypePlugins']>;
 type Node = { type: string; tagName?: string; properties?: Record<string, unknown>; children?: Node[] };
@@ -61,10 +62,12 @@ const ending = (src: string) =>
   new URL(src, location.origin).searchParams.get('path')?.split('.').at(-1)?.toLowerCase();
 
 export function ShownFile({ src, alt, ...rest }: ComponentProps<'img'>) {
+  const owner = useOwner();
   if (typeof src === 'string' && src.startsWith('streamdown:')) {
     return DefaultImage ? <DefaultImage src={src} alt={alt} {...rest} /> : null;
   }
   if (typeof src !== 'string') return null;
+  if (owner && src.startsWith(shownPrefix())) src = endpoint(owner, src.slice(location.origin.length));
   const kind = ending(src);
   const frame = 'block w-full max-w-3xl rounded-md border border-border';
   if (kind === 'html' || kind === 'htm') {
