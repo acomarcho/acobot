@@ -180,7 +180,7 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     const target = typeof chat === 'string' && runner.chat(chat);
     if (!target) return c.json({ error: 'Chat not found.' }, 404);
     if (target.access !== access) return c.json({ error: 'Remote chats need matching access.' }, 403);
-    return c.json({ ok: await runner.remove(chat) });
+    return (await runner.remove(chat)) ? c.json({ ok: true }) : c.json({ error: 'Chat not found.' }, 404);
   });
 
   app.post('/api/chats', async (c) => {

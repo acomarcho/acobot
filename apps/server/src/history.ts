@@ -265,10 +265,11 @@ export function chatTools(
         }
         const target = typeof args.chat === 'string' && find(args.chat);
         if (!target) throw new Error('Chat not found.');
-        if (from.id === target.id) throw new Error('Cannot delete this chat.');
+        if (from.id === target.id)
+          throw new Error('A chat cannot delete itself. The user can delete it from the chat list.');
         if (from.access === 'ask' && target.access === 'full')
           throw new Error('Ask first chats cannot delete full access chats.');
-        await remove(target.id);
+        if (!(await remove(target.id))) throw new Error('Chat not found.');
         return answer({ chat: target.id, deleted: true });
       },
     },

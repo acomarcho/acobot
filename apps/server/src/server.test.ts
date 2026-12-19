@@ -1283,7 +1283,7 @@ test('OpenCode can delete another accessible chat, even a busy one, but not its 
   const { body: full } = await create('full');
   const remove = (session: string, chat?: string) => fake.useTool('delete_chat', { chat }, session);
   await expect(remove(first, full.id)).rejects.toThrow(/full access/i);
-  await expect(remove(first, a.id)).rejects.toThrow(/this chat/i);
+  await expect(remove(first, a.id)).rejects.toThrow(/cannot delete itself/);
   await expect(remove(first, 'gone')).rejects.toThrow(/not found/i);
   expect(await remove(first, busy.id)).toEqual({ chat: busy.id, deleted: true });
   await until(() => !b.chats.has(busy.id));
