@@ -33,6 +33,12 @@ export const automations = sqliteTable('automations', {
   createdAt: integer('created_at').notNull(),
 });
 
+export const groups = sqliteTable('groups', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  createdAt: integer('created_at').notNull(),
+});
+
 // Claude needs the original bot instructions again when resuming a session.
 export const chats = sqliteTable('chats', {
   id: text('id').primaryKey(),
@@ -58,6 +64,7 @@ export const chats = sqliteTable('chats', {
   unread: integer('unread', { mode: 'boolean' }).notNull().default(false),
   // The automation that started it. Empty when a person did, and emptied when that automation is deleted.
   automationId: text('automation_id').references(() => automations.id, { onDelete: 'set null' }),
+  groupId: text('group_id').references(() => groups.id, { onDelete: 'set null' }),
   createdAt: integer('created_at').notNull(),
   pinnedAt: integer('pinned_at'),
   updatedAt: integer('updated_at').notNull(),

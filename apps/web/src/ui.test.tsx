@@ -45,6 +45,7 @@ test('a running subagent shows how many steps it took, and they stay inside its 
     pinnedAt: null,
     updatedAt: 0,
     automationId: null,
+    groupId: null,
   };
   const items: Item[] = [
     { id: 'sub', at: 1, kind: 'tool', name: 'subagent', detail: 'general', output: '', state: 'running' },
