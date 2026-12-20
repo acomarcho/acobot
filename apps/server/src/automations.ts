@@ -75,8 +75,8 @@ export function openAutomations(
       .run();
 
   // One run: the message in a fresh chat with the automation's bot, model, reasoning level and access.
-  const run = ({ id, engine = 'opencode', text, botId, model, reasoning, access }: Automation) =>
-    create({ engine, text, files: [], botId, model, reasoning, access }, id);
+  const run = ({ id, engine = 'opencode', text, botId, model, reasoning, access, speed = '' }: Automation) =>
+    create({ engine, text, files: [], botId, model, reasoning, access, speed }, id);
 
   return {
     // Newest first, like the chats.

@@ -1,11 +1,11 @@
 // Automations: a message sent to a bot in a fresh chat at set times. Shown as cards in the sidebar's Automations tab,
 // each with its latest run, and made or changed in a popup.
-import { ACCESS, type Automation, type NewAutomation, type Schedule } from '@acobot/shared';
+import { ACCESS, codexAskHint, type Automation, type NewAutomation, type Schedule } from '@acobot/shared';
 import { Pencil, Play, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { clock } from './days';
 import { useApp, useBots, useModels } from './store';
-import { EnginePicker, ModelPicker, Preview, ReasoningPicker, Toggle } from './ui';
+import { CodexOptions, EnginePicker, ModelPicker, Preview, ReasoningPicker, Toggle } from './ui';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const WEEKDAYS = [0, 1, 2, 3, 4];
@@ -92,7 +92,8 @@ function AutomationDialog({ automation, onClose }: { automation?: Automation; on
   const [saving, setSaving] = useState(false);
   // The first bot and the default model, until others are picked.
   const value = { ...draft, botId: draft.botId || bots[0]?.id || '', model: draft.model || models?.default || '' };
-  const levels = models?.models.find((m) => m.id === value.model)?.levels ?? [];
+  const selected = models?.models.find((m) => m.id === value.model);
+  const levels = selected?.levels ?? [];
   const set = (change: Partial<NewAutomation>) => setDraft((d) => ({ ...d, ...change }));
   const ready = value.text.trim() && value.days.length && value.time && value.botId && value.model && !saving;
   useEffect(() => ref.current?.showModal(), []);
@@ -175,7 +176,7 @@ function AutomationDialog({ automation, onClose }: { automation?: Automation; on
           <span className={label}>Engine</span>
           <EnginePicker
             value={draft.engine ?? 'opencode'}
-            onChange={(engine) => set({ engine, model: '', reasoning: '' })}
+            onChange={(engine) => set({ engine, model: '', reasoning: '', speed: '' })}
           />
         </div>
         {models?.error && (
@@ -195,6 +196,7 @@ function AutomationDialog({ automation, onClose }: { automation?: Automation; on
               onChange={(model) =>
                 set({
                   model,
+                  speed: '',
                   // A level the new model does not have goes back to its own default.
                   reasoning: (models.models.find((m) => m.id === model)?.levels ?? []).includes(value.reasoning)
                     ? value.reasoning
@@ -205,16 +207,27 @@ function AutomationDialog({ automation, onClose }: { automation?: Automation; on
             />
           </div>
         )}
-        {models && levels.length > 0 && (
-          <div>
-            <span className={label}>Reasoning</span>
-            <ReasoningPicker
-              levels={levels}
-              value={value.reasoning}
-              onChange={(reasoning) => set({ reasoning })}
-              className={`${field} flex items-center gap-2 text-left [&>span]:flex-1`}
-            />
-          </div>
+        {selected && value.engine === 'codex' ? (
+          <CodexOptions
+            model={selected}
+            reasoning={value.reasoning}
+            speed={value.speed ?? ''}
+            onSpeed={(speed) => set({ speed })}
+            onReasoning={(reasoning) => set({ reasoning })}
+          />
+        ) : (
+          models &&
+          levels.length > 0 && (
+            <div>
+              <span className={label}>Reasoning</span>
+              <ReasoningPicker
+                levels={levels}
+                value={value.reasoning}
+                onChange={(reasoning) => set({ reasoning })}
+                className={`${field} flex items-center gap-2 text-left [&>span]:flex-1`}
+              />
+            </div>
+          )
         )}
         <div role="radiogroup" aria-label="Access">
           <span className={label}>Access</span>
@@ -236,7 +249,9 @@ function AutomationDialog({ automation, onClose }: { automation?: Automation; on
                   <span className="block text-xs text-muted-foreground">
                     {a.id === 'full'
                       ? 'Each run starts and finishes on its own'
-                      : 'A run waits for you before commands and edits'}
+                      : value.engine === 'codex'
+                        ? codexAskHint
+                        : 'A run waits for you before commands and edits'}
                   </span>
                 </span>
               </button>

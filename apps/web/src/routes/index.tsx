@@ -60,6 +60,7 @@ function Home() {
   const started = (id: string, fromDraft: string) => {
     const now = screen.current;
     if (now.open === 'new' && now.draftId === fromDraft) void nav({ search: { c: id, t: now.tab }, replace: true });
+    else if (now.open === fromDraft) void nav({ search: { c: id, t: now.tab } });
   };
   const [searching, setSearching] = useState(false);
   // A phone has no hover. While the list is on screen, warm just the most recent

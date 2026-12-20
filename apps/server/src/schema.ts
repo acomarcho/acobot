@@ -13,6 +13,7 @@ export const bots = sqliteTable('bots', {
 
 // A message sent to a bot in a fresh chat at set times. See automations.ts.
 export const automations = sqliteTable('automations', {
+  speed: text('speed').notNull().default(''),
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   text: text('text').notNull(),
@@ -41,6 +42,8 @@ export const groups = sqliteTable('groups', {
 
 // Claude needs the original bot instructions again when resuming a session.
 export const chats = sqliteTable('chats', {
+  speed: text('speed').notNull().default(''),
+  plan: integer('plan', { mode: 'boolean' }).notNull().default(false),
   id: text('id').primaryKey(),
   botId: text('bot_id')
     .notNull()

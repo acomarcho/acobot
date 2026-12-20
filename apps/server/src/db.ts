@@ -68,6 +68,8 @@ export const chatCols = {
   access: chats.access,
   model: chats.model,
   reasoning: chats.reasoning,
+  speed: chats.speed,
+  plan: chats.plan,
   contextUsed: chats.contextUsed,
   contextWindow: chats.contextWindow,
   status: chats.status,

@@ -57,23 +57,23 @@ export function useCommands(engine: Engine, owner = '') {
 
 // The `/name` that ends at the caret: where its slash is and what was typed after it, or null.
 // A slash only starts a name at the start of a word, so a path or a link in the message counts for nothing.
-function nameAt(text: string, caret: number) {
-  const typed = /(^|\s)\/(\S*)$/.exec(text.slice(0, caret));
+function nameAt(text: string, caret: number, codex = false) {
+  const typed = (codex ? /(^|\s)[/$](\S*)$/ : /(^|\s)\/(\S*)$/).exec(text.slice(0, caret));
   return typed ? { start: typed.index + typed[1].length, word: typed[2].toLowerCase() } : null;
 }
 
 // True while a `/name` is being typed, whether or not anything fits it yet. The list of names may still be on its way,
 // and the menu has to ask for it in that case too.
-export const naming = (text: string, caret: number) => nameAt(text, caret) !== null;
+export const naming = (text: string, caret: number, codex = false) => nameAt(text, caret, codex) !== null;
 
 // What to suggest for the `/name` that ends at the caret: where its slash is, and what fits, in the order shown.
 // Null when no `/name` is being typed or nothing fits.
-export function suggest(list: Command[], text: string, caret: number) {
-  const at = nameAt(text, caret);
+export function suggest(list: Command[], text: string, caret: number, codex = false) {
+  const at = nameAt(text, caret, codex);
   if (!at) return null;
   const { start, word } = at;
   // A command only runs when it is the whole message. A skill is picked up from anywhere in it.
-  const first = !text.slice(0, start).trim();
+  const first = text[start] === '/' && !text.slice(0, start).trim();
   const starts = (command: Command) => command.name.toLowerCase().startsWith(word);
   // Later in a message a slash is often just part of the words (`open /docs`), so there only a name that starts with
   // what was typed fits. At the start of a message a name that contains it fits too.
@@ -85,10 +85,16 @@ export function suggest(list: Command[], text: string, caret: number) {
   return items.length ? { start, items } : null;
 }
 
-type MenuProps = { items: Command[]; active: number; onActive: (index: number) => void; onPick: (c: Command) => void };
+type MenuProps = {
+  codex?: boolean;
+  items: Command[];
+  active: number;
+  onActive: (index: number) => void;
+  onPick: (c: Command) => void;
+};
 
 // Sits right above the message box. The keys are handled by the box itself, so typing never leaves it.
-export function CommandMenu({ items, active, onActive, onPick }: MenuProps) {
+export function CommandMenu({ codex, items, active, onActive, onPick }: MenuProps) {
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     list.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
@@ -103,7 +109,7 @@ export function CommandMenu({ items, active, onActive, onPick }: MenuProps) {
       className="absolute bottom-full left-0 z-40 mb-2 max-h-[min(19rem,45dvh)] w-full scroll-py-1 overflow-y-auto overscroll-contain rounded-xl border border-border bg-card p-1 shadow-xl scroll-thin md:w-[26rem]"
     >
       {items.map((command, index) => (
-        <div key={command.name}>
+        <div key={`${command.skill}:${command.name}`}>
           {command.skill !== items[index - 1]?.skill && (
             <p className="px-2.5 pt-2 pb-1 text-xs text-muted-foreground">{command.skill ? 'Skills' : 'Commands'}</p>
           )}
@@ -115,7 +121,10 @@ export function CommandMenu({ items, active, onActive, onPick }: MenuProps) {
             onClick={() => onPick(command)}
             className="block w-full rounded-lg px-2.5 py-1.5 text-left aria-selected:bg-muted"
           >
-            <span className="block text-sm font-medium">/{command.name}</span>
+            <span className="block text-sm font-medium">
+              {codex && command.skill ? '$' : '/'}
+              {command.name}
+            </span>
             <span className="block truncate text-xs text-muted-foreground">{command.description}</span>
           </button>
         </div>

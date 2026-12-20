@@ -11,13 +11,17 @@ export const ACCESS: { id: Access; name: string; hint: string }[] = [
   { id: 'full', name: 'Full access', hint: 'Does everything without asking' },
 ];
 
-export type Engine = 'opencode' | 'claude';
-export const ENGINES = { opencode: 'OpenCode', claude: 'Claude Code' } as const;
+export const ENGINES = { opencode: 'OpenCode', claude: 'Claude Code', codex: 'Codex' } as const;
+export type Engine = keyof typeof ENGINES;
+export const isEngine = (value: unknown): value is Engine => typeof value === 'string' && Object.hasOwn(ENGINES, value);
+export const codexAskHint = 'Runs commands in a read-only sandbox. Asks before allowing changes or broader access.';
 
 export const CHAT_TITLE_MAX = 70;
 export type ChatGroup = { id: string; name: string; createdAt: number };
 export type Chat = {
   groupId: string | null;
+  speed?: string;
+  plan?: boolean;
   engine: Engine;
   pending?: string[] | null;
   id: string;
@@ -114,6 +118,7 @@ export const DECISIONS: Decision[] = ['once', 'always', 'reject'];
 export type NewMessage = { text: string; files: string[] };
 // Without `access`, `model`, `reasoning` or `botId` the chat starts on the default one.
 export type NewChat = NewMessage & {
+  speed?: string;
   engine?: Engine;
   access?: Access;
   model?: string;
@@ -131,7 +136,15 @@ export type Command = { name: string; description: string; skill: boolean };
 
 // A model chats can use. `id` is `provider/model`. `levels` are the ways it can think, cheapest first; some models
 // have none, and are left on their own default. `context` is how many tokens it keeps in view.
-export type Model = { id: string; name: string; group: string; levels: string[]; context: number };
+export type Model = {
+  id: string;
+  name: string;
+  group: string;
+  levels: string[];
+  context: number;
+  defaultLevel?: string;
+  speeds?: { id: string; name: string; description?: string }[];
+};
 // The models to pick from, and the model and access new chats start on.
 export type Models = { error?: string; models: Model[]; default: string; defaultAccess: Access };
 
@@ -155,7 +168,13 @@ const LEVEL_NAMES: Record<string, string> = {
 };
 export const reasoningName = (id: string) => LEVEL_NAMES[id] ?? (id ? id[0].toUpperCase() + id.slice(1) : 'Default');
 
-export type Settings = { claudeModel: string; defaultModel: string; defaultAccess: Access; voiceModel: string };
+export type Settings = {
+  codexModel: string;
+  claudeModel: string;
+  defaultModel: string;
+  defaultAccess: Access;
+  voiceModel: string;
+};
 export type MemorySchedule = { on: boolean; time: string; engine: Engine; model: string };
 export type MemorySettings = MemorySchedule & { zone: string; nextAt: number };
 
@@ -166,6 +185,7 @@ export type Schedule = { time: string; days: number[] };
 // A message sent to a bot in a fresh chat at set times, with the same settings a new chat has. `on` is false while
 // it is paused. Without a name it goes by the first line of its message.
 export type NewAutomation = Schedule & {
+  speed?: string;
   engine?: Engine;
   name: string;
   text: string;

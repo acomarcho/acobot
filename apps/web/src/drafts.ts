@@ -14,6 +14,7 @@ export type Draft = {
   access?: Access;
   model?: string;
   reasoning?: string;
+  speed?: string;
   newChat?: boolean;
 };
 

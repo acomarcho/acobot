@@ -215,10 +215,24 @@ export function useAppState() {
     dispatch({ type: 'created', chat });
     return chat;
   };
-  const sendMessage = (chatId: string, body: NewMessage) => request(`/api/chats/${chatId}/messages`, body);
-  const setAccess = (chatId: string, access: Access) => request(`/api/chats/${chatId}/access`, { access });
-  const setModel = (chatId: string, model: string) => request(`/api/chats/${chatId}/model`, { model });
-  const setReasoning = (chatId: string, reasoning: string) => request(`/api/chats/${chatId}/reasoning`, { reasoning });
+  // Catalog lookups can finish out of order. Keep each chat's edits and the
+  // message that uses them in click order, even if its composer is reopened.
+  const [pending] = useState(() => new Map<string, Promise<unknown>>());
+  function write<T>(chatId: string, action: string, body: unknown) {
+    const previous = pending.get(chatId) ?? Promise.resolve();
+    const result = previous
+      .then(() => request<T>(`/api/chats/${chatId}/${action}`, body))
+      .finally(() => {
+        if (pending.get(chatId) === result) pending.delete(chatId);
+      });
+    pending.set(chatId, result);
+    return result;
+  }
+  const sendMessage = (chatId: string, body: NewMessage) => write<{ fork?: string }>(chatId, 'messages', body);
+  const setSpeed = (chatId: string, speed: string) => write(chatId, 'reasoning', { speed });
+  const setAccess = (chatId: string, access: Access) => write(chatId, 'access', { access });
+  const setModel = (chatId: string, model: string) => write(chatId, 'model', { model });
+  const setReasoning = (chatId: string, reasoning: string) => write(chatId, 'reasoning', { reasoning });
   const deleteChat = async (chatId: string) => {
     await request(`/api/chats/${chatId}/delete`, {});
     dispatch({ type: 'deleted', id: chatId });
@@ -255,6 +269,7 @@ export function useAppState() {
     setAccess,
     setModel,
     setReasoning,
+    setSpeed,
     deleteChat,
     answer,
     answerForm,
@@ -307,6 +322,7 @@ export function catalog<T>(initial: T, load: () => Promise<T>) {
 const makeCatalogs = (owner: string) => ({
   opencode: catalog<Models | null>(null, () => request(endpoint(owner, '/api/models'))),
   claude: catalog<Models | null>(null, () => request(endpoint(owner, '/api/models?engine=claude'))),
+  codex: catalog<Models | null>(null, () => request(endpoint(owner, '/api/models?engine=codex'))),
   bots: catalog<Bot[]>([], () => request(endpoint(owner, '/api/bots'))),
 });
 const byMachine = new Map<string, ReturnType<typeof makeCatalogs>>();
@@ -330,9 +346,10 @@ export function useModels(engine: Engine = 'opencode') {
     const saved = await request<Models>('/api/settings', { ...settings, engine });
     modelsList.set(saved);
     if (settings.defaultAccess) {
-      const other = catalogs[engine === 'claude' ? 'opencode' : 'claude'];
-      const previous = other.get();
-      if (previous) other.set({ ...previous, defaultAccess: saved.defaultAccess });
+      for (const other of [catalogs.opencode, catalogs.claude, catalogs.codex]) {
+        const previous = other.get();
+        if (previous && other !== modelsList) other.set({ ...previous, defaultAccess: saved.defaultAccess });
+      }
     }
   };
   return { models, setDefault, reload: () => void modelsList.refresh(true) };

@@ -1,5 +1,6 @@
 import {
   ACCESS,
+  codexAskHint,
   ENGINES,
   type Engine,
   type MemorySettings,
@@ -752,7 +753,9 @@ function Settings() {
               >
                 <span className="flex-1">
                   {a.name}
-                  <span className="block text-xs text-muted-foreground">{a.hint}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {engine === 'codex' && a.id === 'ask' ? codexAskHint : a.hint}
+                  </span>
                 </span>
                 {a.id === models.defaultAccess && <Check className="size-4 shrink-0" />}
               </button>

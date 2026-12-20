@@ -1,5 +1,6 @@
 import {
   ACCESS,
+  isEngine,
   AUTOMATIONS_PATH,
   CHAT_TITLE_MAX,
   DECISIONS,
@@ -33,7 +34,7 @@ import { openFiles } from './files.ts';
 import { createHub } from './hub.ts';
 import { chatList, readChatTitle } from './history.ts';
 import { z } from 'zod';
-import { createRunner, levelOf } from './runner.ts';
+import { createRunner, levelOf, speedOf } from './runner.ts';
 import { findShown, SHOWN_MAX_BYTES } from './shown.ts';
 import { openVoice, type Voice } from './voice.ts';
 import { allowed, type Bindings, type Machines } from './machines.ts';
@@ -77,15 +78,20 @@ async function readAutomation(
   body: Record<string, unknown>,
   bots: Bots,
   pickable: (id: unknown, engine: Engine) => Promise<Model | undefined>,
-  kept?: { engine?: Engine; model: string; reasoning: string },
+  kept?: { engine?: Engine; model: string; reasoning: string; speed?: string },
 ): Promise<NewAutomation | null> {
   const fields = readAutomationFields(body);
   const bot = bots.get(body.botId);
   const model = typeof body.model === 'string' ? body.model : '';
   if (!fields || !bot || !isAccess(body.access)) return null;
   const engine = body.engine ?? kept?.engine ?? 'opencode';
-  if (engine !== 'claude' && engine !== 'opencode') return null;
-  const unchanged = !!kept && kept.engine === engine && model === kept.model && body.reasoning === kept.reasoning;
+  if (!isEngine(engine)) return null;
+  const unchanged =
+    !!kept &&
+    kept.engine === engine &&
+    model === kept.model &&
+    body.reasoning === kept.reasoning &&
+    (body.speed ?? '') === (kept.speed ?? '');
   const picked = unchanged ? undefined : await pickable(model, engine);
   if ((engine !== kept?.engine || model !== kept?.model) && !picked) return null;
   // A model that is gone keeps the level it was given; any other must have it.
@@ -94,7 +100,15 @@ async function readAutomation(
   else if (unchanged) reasoning = kept!.reasoning;
   else reasoning = body.reasoning;
   if (typeof reasoning !== 'string') return null;
-  return { ...fields, engine, botId: bot.id, model, reasoning, access: body.access };
+  const speed = picked
+    ? speedOf(picked, body.speed)
+    : unchanged
+      ? (kept?.speed ?? '')
+      : body.speed === undefined
+        ? ''
+        : undefined;
+  if (speed === undefined) return null;
+  return { ...fields, engine, botId: bot.id, model, reasoning, speed, access: body.access };
 }
 const NOT_AN_AUTOMATION =
   'Needs a message, a time, at least one day, a bot, a model you can pick, a reasoning level it has, an access and on or off.';
@@ -145,17 +159,17 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     return c.json(await runner.groups.run(name, args, access, '', machines.id));
   });
   app.post('/peer/models', async (c) => {
-    const engine = z.enum(['opencode', 'claude']).parse((await c.req.json()).engine);
+    const engine = z.custom<Engine>(isEngine).parse((await c.req.json()).engine);
     const catalog = await runner.models(engine);
     return c.json({
       engine,
       default: catalog.default,
-      models: catalog.models.map(({ id, name, levels }) => ({ id, name, levels })),
+      models: catalog.models.map(({ id, name, levels, speeds }) => ({ id, name, levels, speeds })),
     });
   });
   // A separate route keeps older peers from silently starting a grouped chat at top level.
   app.on('POST', ['/peer/message', '/peer/group-message'], async (c) => {
-    const { text, chat, from, access, engine, model, reasoning, group } = await c.req.json();
+    const { text, chat, from, access, engine, model, reasoning, speed, group } = await c.req.json();
     if (
       !isAccess(access) ||
       typeof text !== 'string' ||
@@ -176,7 +190,7 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     const made = await runner.startFrom(
       message,
       { id: sender, engine, access, botId: DEFAULT_BOT.id },
-      { model, reasoning, group },
+      { model, reasoning, speed, group },
     );
     return c.json({ chat: made.id });
   });
@@ -193,19 +207,22 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     const body = await c.req.json().catch(() => ({}));
     const message = readMessage(body, known);
     const engine = body.engine ?? 'opencode';
-    if (engine !== 'claude' && engine !== 'opencode') return c.json({ error: 'Unknown engine.' }, 400);
+    if (!isEngine(engine)) return c.json({ error: 'Unknown engine.' }, 400);
     const { models, default: fallback, defaultAccess, error } = await runner.models(engine);
     if (error) return c.json({ error }, 503);
     const model = models.find((m) => m.id === (body.model ?? fallback));
     const access = body.access ?? defaultAccess;
     const bot = bots.get(body.botId ?? DEFAULT_BOT.id);
     const reasoning = model && levelOf(model, body.reasoning);
-    if (!message || !isAccess(access) || !model || reasoning === undefined || !bot)
+    const speed = model && speedOf(model, body.speed);
+    if (!message || !isAccess(access) || !model || reasoning === undefined || !bot || speed === undefined)
       return c.json(
         { error: 'Needs words or files, an access mode, a model you can pick, a reasoning level it has and a bot.' },
         400,
       );
-    return c.json(await runner.create({ ...message, engine, access, model: model.id, reasoning, botId: bot.id }));
+    return c.json(
+      await runner.create({ ...message, engine, access, model: model.id, reasoning, speed, botId: bot.id }),
+    );
   });
 
   app.get('/api/bots', (c) => c.json(c.env?.peer ? bots.list().map(({ id, name }) => ({ id, name })) : bots.list()));
@@ -227,7 +244,7 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     const bot = bots.get(c.req.param('id'));
     if (!bot) return c.json({ error: 'Bot not found.' }, 404);
     const engine = (await c.req.json().catch(() => null))?.engine;
-    if (engine !== 'claude' && engine !== 'opencode') return c.json({ error: 'Unknown engine.' }, 400);
+    if (!isEngine(engine)) return c.json({ error: 'Unknown engine.' }, 400);
     const before = bots.readMemory(bot);
     if (!before.trim()) return c.json({ before, after: before });
     const { default: model, error } = await runner.models(engine);
@@ -250,7 +267,12 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     const message = readMessage(await c.req.json().catch(() => ({})), known);
     if (!message) return c.json({ error: 'Needs words or files.' }, 400);
     if (!runner.has(c.req.param('id'))) return c.json({ error: 'Chat not found.' }, 404);
-    void runner.send(c.req.param('id'), message);
+    const id = c.req.param('id');
+    if (message.text === '/fork' && runner.chat(id)?.engine === 'codex') {
+      if (message.files.length) return c.json({ error: 'Fork without attachments.' }, 400);
+      return c.json({ fork: (await runner.fork(id)).id });
+    }
+    void runner.send(id, message);
     return c.json({ ok: true });
   });
 
@@ -277,14 +299,19 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
 
   // How hard the chat's model thinks next: one of its levels, or '' for the model's own default.
   app.post('/api/chats/:id/reasoning', async (c) => {
-    const { reasoning } = await c.req.json().catch(() => ({}));
+    const { reasoning, speed } = await c.req.json().catch(() => ({}));
     const chat = runner.chat(c.req.param('id'));
     if (!chat) return c.json({ error: 'Chat not found.' }, 404);
     const model = await pickable(chat.model, chat.engine);
     if (!model) return c.json({ error: 'This chat has no model to reason with.' }, 400);
+    if (speed !== undefined) {
+      const choice = speedOf(model, speed);
+      if (chat.engine !== 'codex' || choice === undefined) return c.json({ error: 'Not a speed that model has.' }, 400);
+      return c.json(runner.setSpeed(chat.id, model, choice));
+    }
     const level = levelOf(model, reasoning);
     if (level === undefined) return c.json({ error: 'Not a reasoning level that model has.' }, 400);
-    const updated = await runner.setReasoning(chat.id, level);
+    const updated = await runner.setReasoning(chat.id, model, level);
     return updated ? c.json(updated) : c.json({ error: 'Chat not found.' }, 404);
   });
 
@@ -325,12 +352,12 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     return details ? c.json(details) : c.json({ error: 'Tool not found.' }, 404);
   });
 
-  app.get('/api/models', async (c) =>
-    c.json(await runner.models(c.req.query('engine') === 'claude' ? 'claude' : 'opencode')),
-  );
-  app.get('/api/commands', async (c) =>
-    c.json(await runner.commands(c.req.query('engine') === 'claude' ? 'claude' : 'opencode')),
-  );
+  for (const name of ['models', 'commands'] as const)
+    app.get(`/api/${name}`, async (c) => {
+      const engine = c.req.query('engine') ?? 'opencode';
+      if (!isEngine(engine)) return c.json({ error: 'Unknown engine.' }, 400);
+      return c.json(await runner[name](engine));
+    });
 
   app.get('/api/settings/memory', (c) => {
     const time = c.req.query('time');
@@ -343,7 +370,7 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
       .object({
         on: z.boolean(),
         time: z.string().regex(TIME),
-        engine: z.enum(['opencode', 'claude']),
+        engine: z.custom<Engine>(isEngine),
         model: z.string(),
       })
       .safeParse(await c.req.json().catch(() => null));
@@ -358,11 +385,11 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
   // Saves the defaults that were sent, each of which must be one that can be picked.
   app.post('/api/settings', async (c) => {
     const { defaultModel, defaultAccess, engine = 'opencode' } = await c.req.json().catch(() => ({}));
-    if (engine !== 'claude' && engine !== 'opencode') return c.json({ error: 'Unknown engine.' }, 400);
+    if (!isEngine(engine)) return c.json({ error: 'Unknown engine.' }, 400);
     if (defaultModel !== undefined && !(await pickable(defaultModel, engine)))
       return c.json({ error: 'Not a model you can pick.' }, 400);
     if (defaultAccess !== undefined && !isAccess(defaultAccess)) return c.json({ error: 'Not an access mode.' }, 400);
-    if (defaultModel) setSetting(db, engine === 'claude' ? 'claudeModel' : 'defaultModel', defaultModel);
+    if (defaultModel) setSetting(db, engine === 'opencode' ? 'defaultModel' : `${engine}Model`, defaultModel);
     if (defaultAccess) setSetting(db, 'defaultAccess', defaultAccess);
     return c.json(await runner.models(engine));
   });
@@ -480,6 +507,7 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
       engine: old.engine,
       model: old.model,
       reasoning: old.reasoning,
+      speed: old.speed,
     });
     return automation ? c.json(automations.edit(old.id, automation)) : c.json({ error: NOT_AN_AUTOMATION }, 400);
   });
@@ -623,7 +651,7 @@ export function startServer(port: number, deps: Deps) {
         runner,
         automations,
         memory,
-        close: () => (clearInterval(check), clearInterval(wakes), closeMachines?.(), server.close()),
+        close: () => (clearInterval(check), clearInterval(wakes), runner.close(), closeMachines?.(), server.close()),
       });
     });
   });
