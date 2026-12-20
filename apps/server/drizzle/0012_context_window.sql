@@ -1,0 +1,1 @@
+ALTER TABLE `chats` ADD `context_window` integer;

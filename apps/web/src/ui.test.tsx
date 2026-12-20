@@ -38,6 +38,7 @@ test('a running subagent shows how many steps it took, and they stay inside its 
     model: '',
     reasoning: '',
     contextUsed: null,
+    contextWindow: null,
     status: 'working',
     statusAt: 0,
     unread: false,

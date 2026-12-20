@@ -162,6 +162,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
       if (out.type === 'status') setStatus(chatId, out.status);
       // Not `touch`: a call ending is not news for the chat list's order.
       if (out.type === 'context') setChat(chatId, { contextUsed: out.used }, false);
+      if (out.type === 'window') setChat(chatId, { contextWindow: out.tokens }, false);
     }
   }
 
@@ -861,7 +862,7 @@ ${memory}`;
         text: `Switched to ${model.name}${level}`,
       };
       apply(chatId, [{ type: 'item', item: notice, save: true }]);
-      return setChat(chatId, { model: model.id, reasoning }, false);
+      return setChat(chatId, { model: model.id, reasoning, contextWindow: null }, false);
     },
 
     // The next turn thinks as hard as `reasoning` says. The route has already checked it is a level of the chat's model.

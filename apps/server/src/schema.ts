@@ -58,6 +58,8 @@ export const chats = sqliteTable('chats', {
   reasoning: text('reasoning').notNull().default(''),
   // What the model's latest call took: what it read plus what it wrote. Empty until it answers once.
   contextUsed: integer('context_used'),
+  // How many tokens the model keeps in view, as Claude Code last reported it. Empty until it does.
+  contextWindow: integer('context_window'),
   status: text('status').$type<Status>().notNull(),
   // When the status last changed, so the list can show how long a chat has been working or waiting.
   statusAt: integer('status_at').notNull().default(0),

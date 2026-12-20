@@ -75,7 +75,7 @@ export async function discoverClaude(cwd: string) {
       if (models.some((model) => model.id === id)) continue;
       const name =
         list.find((other) => other.value !== 'default' && other.resolvedModel === id)?.displayName ?? m.displayName;
-      models.push({ id, name, levels: m.supportedEffortLevels ?? [], context: 200000, group: 'Claude Code' });
+      models.push({ id, name, levels: m.supportedEffortLevels ?? [], context: 1_000_000, group: 'Claude Code' });
     }
     const commands: Command[] = skills
       .filter((s) => !s.builtin && s.name !== 'compact')
@@ -281,7 +281,6 @@ export function createClaude(
           settings: {
             permissions: { ask: ASK_TOOLS },
             autoCompactEnabled: true,
-            env: { CLAUDE_CODE_DISABLE_1M_CONTEXT: '1' },
           },
           includePartialMessages: true,
           permissionMode: 'default',
@@ -360,6 +359,9 @@ export function createClaude(
         }
         const used = contextUsed(msg);
         if (used !== undefined) host.emit(id, [{ type: 'context', used }]);
+        // Most models keep 1M tokens in view, some only 200K. Claude Code says which after each turn.
+        const tokens = msg.type === 'result' ? msg.modelUsage?.[chat.model]?.contextWindow : undefined;
+        if (tokens) host.emit(id, [{ type: 'window', tokens }]);
         host.emit(id, s.translator.translate(msg));
         sync(id, s);
       }

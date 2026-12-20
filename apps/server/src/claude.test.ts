@@ -332,6 +332,23 @@ test('Claude can start, read and message a chat and manage its own automations',
   expect(runner.chat(chat)).toBeUndefined();
 });
 
+test('Claude chats get the long context window and remember the size Claude reports', async () => {
+  const launches: Options[] = [];
+  const { runner, start } = serve(async function* (opts) {
+    launches.push(opts);
+    yield {
+      ...done,
+      modelUsage: { 'claude-haiku-4-5': { contextWindow: 200_000 }, sonnet: { contextWindow: 200_000 } },
+    };
+  });
+  const { models } = await runner.models('claude');
+  expect(models.map((m) => m.context)).toEqual([1_000_000, 1_000_000]);
+  const id = await start();
+  await vi.waitFor(() => expect(runner.chat(id)?.contextWindow).toBe(200_000));
+  expect(launches[0].settings).not.toHaveProperty('env');
+  await runner.stop(id);
+});
+
 test('Claude default, effort and scheduled runs stay separate from OpenCode', async () => {
   const { runner, post, start, automations } = serve(async function* () {
     yield done;

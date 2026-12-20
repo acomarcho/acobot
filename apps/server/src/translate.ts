@@ -15,7 +15,9 @@ export type Out =
   | { type: 'status'; status: Status }
   // How full the chat's context is after its latest call. Null when a summary replaced the chat and the new size
   // is not known until the next call says.
-  | { type: 'context'; used: number | null };
+  | { type: 'context'; used: number | null }
+  // How many tokens the chat's model keeps in view.
+  | { type: 'window'; tokens: number };
 
 // Items are shown in `at` order, so no two may share a time. This clock never repeats and never goes back.
 let last = 0;
