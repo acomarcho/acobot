@@ -6,6 +6,7 @@ import {
   type Automation,
   type Bot,
   type Chat,
+  type ChatGroup,
   type Decision,
   type Models,
   type Machine,
@@ -21,10 +22,25 @@ import { createFeed } from './feed';
 import { chatPath, endpoint, forOwner, ownedChat, ownerOf, qualify, scoped, useOwner } from './machines';
 import { useSyncExternalStore, createContext, useContext, useEffect, useReducer, useState } from 'react';
 
-// The chat list is already in activity order. Only the pinned section uses pin time.
-export function chatSections(chats: Chat[]) {
-  const pinned = chats.filter((chat) => chat.pinnedAt !== null).sort((a, b) => b.pinnedAt! - a.pinnedAt!);
-  return { pinned, recent: pinned.length ? chats.filter((chat) => chat.pinnedAt === null) : chats };
+export type SidebarGroup = ChatGroup & { members: Chat[]; updatedAt: number; pinnedAt: number | null };
+export function chatSections(chats: Chat[], groups: ChatGroup[] = []) {
+  const rows: (Chat | SidebarGroup)[] = [];
+  const members = new Map(groups.map((g) => [g.id, [] as Chat[]]));
+  for (const chat of chats) {
+    const group = chat.groupId && members.get(chat.groupId);
+    if (group) group.push(chat);
+    else rows.push(chat);
+  }
+  for (const group of groups) {
+    const children = members.get(group.id)!;
+    // Chats arrive in activity order. Take the time before moving pinned members to the front.
+    const updatedAt = children[0]?.updatedAt ?? group.createdAt;
+    children.sort((a, b) => (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0));
+    rows.push({ ...group, members: children, updatedAt, pinnedAt: children[0]?.pinnedAt ?? null });
+  }
+  const pinned = rows.filter((x) => x.pinnedAt !== null).sort((a, b) => b.pinnedAt! - a.pinnedAt!);
+  const recent = rows.filter((x) => x.pinnedAt === null).sort((a, b) => b.updatedAt - a.updatedAt);
+  return { pinned, recent };
 }
 
 type State = {
@@ -33,6 +49,7 @@ type State = {
   online: boolean;
   connected: string[];
   chats: Chat[];
+  groups: ChatGroup[];
   wakes: Record<string, number>;
   // Newest first.
   automations: Automation[];
@@ -40,13 +57,16 @@ type State = {
   utcOffset: number;
 };
 
-type Action = (Exclude<ServerEvent, { chatId: string }> | { type: 'offline' }) & { owner?: string };
+type Action = (Exclude<ServerEvent, { chatId: string }> | { type: 'offline' } | { type: 'created'; chat: Chat }) & {
+  owner?: string;
+};
 
 const START: State = {
   ready: false,
   online: false,
   connected: [],
   chats: [],
+  groups: [],
   wakes: {},
   automations: [],
   utcOffset: 0,
@@ -58,6 +78,10 @@ const upsert = <T extends { id: string }>(list: T[], next: T) =>
 function reduce(state: State, action: Action): State {
   const owner = action.owner ?? '';
   const others = () => state.chats.filter((c) => ownerOf(c.id) !== owner);
+  const groups = (next: ChatGroup[] = []) => [
+    ...state.groups.filter((g) => ownerOf(g.id) !== owner),
+    ...next.map((g) => ({ ...g, id: scoped(owner, g.id) })),
+  ];
   const wakes = (next: Record<string, number>) => ({
     ...Object.fromEntries(Object.entries(state.wakes).filter(([id]) => ownerOf(id) !== owner)),
     ...Object.fromEntries(Object.entries(next).map(([id, value]) => [scoped(owner, id), value])),
@@ -70,10 +94,13 @@ function reduce(state: State, action: Action): State {
         online: !owner || state.online,
         connected: [...new Set([...state.connected, owner])],
         chats: [...others(), ...action.chats.map((c) => ownedChat(owner, c))].sort((a, b) => b.updatedAt - a.updatedAt),
+        groups: groups(action.groups),
         wakes: wakes(action.wakes),
         automations: owner ? state.automations : action.automations,
         utcOffset: owner ? state.utcOffset : action.utcOffset,
       };
+    case 'groups':
+      return { ...state, groups: groups(action.groups) };
     case 'wakes':
       return { ...state, wakes: wakes(action.wakes) };
     case 'offline':
@@ -82,13 +109,15 @@ function reduce(state: State, action: Action): State {
         online: owner ? state.online : false,
         connected: state.connected.filter((x) => x !== owner),
         chats: owner ? others() : state.chats,
+        groups: owner ? groups() : state.groups,
         wakes: wakes({}),
       };
+    case 'created':
     case 'chat': {
       if (ownerOf(action.chat.id) && !state.connected.includes(ownerOf(action.chat.id))) return state;
-      // The same row can arrive twice (as the answer to a request and over the socket). The newest wins.
+      // Only the ordered socket can update an existing row: moves don't bump activity time.
       const known = state.chats.find((c) => c.id === action.chat.id);
-      if (known && known.updatedAt > action.chat.updatedAt) return state;
+      if (known && (action.type === 'created' || known.updatedAt > action.chat.updatedAt)) return state;
       const chats = upsert(state.chats, action.chat).sort((a, b) => b.updatedAt - a.updatedAt);
       return { ...state, chats };
     }
@@ -144,7 +173,7 @@ export function useAppState() {
       let stopped = false;
       let delay = 1000;
       const connect = () => {
-        const ws = new WebSocket(location.origin.replace(/^http/, 'ws') + endpoint(owner, WS_PATH));
+        const ws = new WebSocket(location.origin.replace(/^http/, 'ws') + endpoint(owner, WS_PATH) + '?groups=1');
         socket = ws;
         ws.onmessage = (message) => {
           if (stopped) return;
@@ -183,22 +212,13 @@ export function useAppState() {
 
   const createChat = async (body: NewChat, owner = '') => {
     const chat = ownedChat(owner, await request<Chat>(endpoint(owner, '/api/chats'), body));
-    dispatch({ type: 'chat', chat });
+    dispatch({ type: 'created', chat });
     return chat;
   };
   const sendMessage = (chatId: string, body: NewMessage) => request(`/api/chats/${chatId}/messages`, body);
-  const setAccess = async (chatId: string, access: Access) => {
-    const chat = ownedChat(ownerOf(chatId), await request<Chat>(`/api/chats/${chatId}/access`, { access }));
-    dispatch({ type: 'chat', chat });
-  };
-  const setModel = async (chatId: string, model: string) => {
-    const chat = ownedChat(ownerOf(chatId), await request<Chat>(`/api/chats/${chatId}/model`, { model }));
-    dispatch({ type: 'chat', chat });
-  };
-  const setReasoning = async (chatId: string, reasoning: string) => {
-    const chat = ownedChat(ownerOf(chatId), await request<Chat>(`/api/chats/${chatId}/reasoning`, { reasoning }));
-    dispatch({ type: 'chat', chat });
-  };
+  const setAccess = (chatId: string, access: Access) => request(`/api/chats/${chatId}/access`, { access });
+  const setModel = (chatId: string, model: string) => request(`/api/chats/${chatId}/model`, { model });
+  const setReasoning = (chatId: string, reasoning: string) => request(`/api/chats/${chatId}/reasoning`, { reasoning });
   const deleteChat = async (chatId: string) => {
     await request(`/api/chats/${chatId}/delete`, {});
     dispatch({ type: 'deleted', id: chatId });
@@ -221,7 +241,7 @@ export function useAppState() {
   // Starts a run now, and gives back its chat.
   const runAutomation = async (id: string) => {
     const chat = await request<Chat>(`${AUTOMATIONS_PATH}/${id}/run`, {});
-    dispatch({ type: 'chat', chat });
+    dispatch({ type: 'created', chat });
     return chat;
   };
 

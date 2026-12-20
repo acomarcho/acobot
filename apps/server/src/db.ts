@@ -76,6 +76,7 @@ export const chatCols = {
   pinnedAt: chats.pinnedAt,
   updatedAt: chats.updatedAt,
   automationId: chats.automationId,
+  groupId: chats.groupId,
 };
 
 export const listChats = (db: Db) => db.select(chatCols).from(chats).orderBy(desc(chats.updatedAt)).all();

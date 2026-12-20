@@ -30,7 +30,7 @@ import { sql } from 'drizzle-orm';
 import { activity, opening, page, searchMessages, toolDetails, userMarkers } from './pages.ts';
 import { openFiles } from './files.ts';
 import { createHub } from './hub.ts';
-import { readChatTitle } from './history.ts';
+import { chatList, readChatTitle } from './history.ts';
 import { z } from 'zod';
 import { createRunner, levelOf } from './runner.ts';
 import { findShown, SHOWN_MAX_BYTES } from './shown.ts';
@@ -136,9 +136,12 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
 
   app.get('/api/health', (c) => c.json({ ok: true }));
   machines?.install(app);
-  app.get('/peer/chats', (c) =>
-    c.json(listChats(db).map(({ id, title, botId, status, access }) => ({ chat: id, title, botId, status, access }))),
-  );
+  app.get('/peer/chats', (c) => c.json(chatList(db)));
+  app.post('/peer/groups', async (c) => {
+    const { name, args, access } = await c.req.json();
+    if (!machines || !isAccess(access)) return c.json({ error: 'Invalid group request.' }, 400);
+    return c.json(await runner.groups.run(name, args, access, '', machines.id));
+  });
   app.post('/peer/models', async (c) => {
     const engine = z.enum(['opencode', 'claude']).parse((await c.req.json()).engine);
     const catalog = await runner.models(engine);
@@ -148,8 +151,9 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
       models: catalog.models.map(({ id, name, levels }) => ({ id, name, levels })),
     });
   });
-  app.post('/peer/message', async (c) => {
-    const { text, chat, from, access, engine, model, reasoning } = await c.req.json();
+  // A separate route keeps older peers from silently starting a grouped chat at top level.
+  app.on('POST', ['/peer/message', '/peer/group-message'], async (c) => {
+    const { text, chat, from, access, engine, model, reasoning, group } = await c.req.json();
     if (
       !isAccess(access) ||
       typeof text !== 'string' ||
@@ -170,7 +174,7 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     const made = await runner.startFrom(
       message,
       { id: sender, engine, access, botId: DEFAULT_BOT.id },
-      { model, reasoning },
+      { model, reasoning, group },
     );
     return c.json({ chat: made.id });
   });
@@ -521,10 +525,11 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     WS_PATH,
     upgradeWebSocket((c) => ({
       onOpen(_, ws) {
-        hub.add(ws, !!c.env?.peer);
+        hub.add(ws, !!c.env?.peer, c.req.query('groups') === '1');
         hub.send(ws, {
           type: 'hello',
           chats: listChats(db),
+          groups: runner.groups.list(),
           wakes: runner.wakes(),
           automations: c.env?.peer ? [] : automations.list(),
           utcOffset: -new Date().getTimezoneOffset(),

@@ -3,12 +3,23 @@ import { ArrowDownToLine, ArrowLeft, PanelRight, Plus, Search, Settings } from '
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChatSearch } from '../search';
 import { Timeline } from '../timeline';
-import { chatSections, useApp } from '../store';
+import { chatSections, type SidebarGroup, useApp } from '../store';
 import type { Chat } from '@acobot/shared';
 import { Automations } from '../automations';
 import { draftRows, dropDraft, editDraft, useDrafts } from '../drafts';
 import { Owner, ownerOf, scoped } from '../machines';
-import { Blob, ChatTitle, Composer, DeleteDialog, Details, DraftRow, PinButton, Row, ThemeButton } from '../ui';
+import {
+  Blob,
+  ChatTitle,
+  Composer,
+  DeleteDialog,
+  Details,
+  DraftRow,
+  GroupRow,
+  PinButton,
+  Row,
+  ThemeButton,
+} from '../ui';
 
 // `?c=` is the chat on screen, or `new` for a chat not started yet. `?d=` says which of those (`new` when the
 // address has none). `?t=automations` shows the Automations tab in the sidebar instead of the chats.
@@ -26,7 +37,7 @@ export const Route = createFileRoute('/')({
 // Grok Bot layout: chat list on the left, conversation in the middle, details on the right.
 // On phones the list is its own screen and a chat opens full screen.
 function Home() {
-  const { chats, wakes, automations, feed, machines, connected } = useApp();
+  const { chats, groups, wakes, automations, feed, machines, connected } = useApp();
   const { c: open, d, t: tab, m: target } = Route.useSearch();
   const nav = Route.useNavigate();
   const go = useCallback((id?: string) => void nav({ search: { c: id, t: tab } }), [nav, tab]);
@@ -114,7 +125,8 @@ function Home() {
     document.title = waiting ? `(${waiting}) acobot` : 'acobot';
   }, [waiting]);
 
-  const { pinned, recent } = chatSections(chats);
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const { pinned, recent } = chatSections(chats, groups);
   const row = (x: Chat) => (
     <Row
       key={x.id}
@@ -127,6 +139,23 @@ function Home() {
       onDelete={setDeleting}
     />
   );
+  const entry = (x: Chat | SidebarGroup) => {
+    if (!('members' in x)) return row(x);
+    const active = chat?.groupId === x.id;
+    const shown = active || expanded.includes(x.id);
+    return (
+      <GroupRow
+        key={x.id}
+        group={x}
+        machine={machines.length ? label(ownerOf(x.id)) : undefined}
+        expanded={shown}
+        active={active}
+        toggle={() => setExpanded((ids) => (shown ? ids.filter((id) => id !== x.id) : [...ids, x.id]))}
+      >
+        {shown && x.members.map(row)}
+      </GroupRow>
+    );
+  };
 
   return (
     <div className="flex h-full">
@@ -185,7 +214,7 @@ function Home() {
               {pinned.length > 0 && (
                 <>
                   <h2 className="px-2.5 py-1.5 text-xs font-medium text-muted-foreground">Pinned</h2>
-                  {pinned.map(row)}
+                  {pinned.map(entry)}
                   {(drafts.length > 0 || recent.length > 0) && (
                     <h2 className="px-2.5 pt-4 pb-1.5 text-xs font-medium text-muted-foreground">Recent</h2>
                   )}
@@ -205,8 +234,8 @@ function Home() {
                   }}
                 />
               ))}
-              {recent.map(row)}
-              {!chats.length && !drafts.length && (
+              {recent.map(entry)}
+              {!chats.length && !groups.length && !drafts.length && (
                 <button
                   onClick={() => openNew()}
                   className="mx-auto mt-10 flex flex-col items-center gap-3 text-sm text-muted-foreground"

@@ -8,6 +8,7 @@ import { listChats, type Db } from './db.ts';
 import { chats } from './schema.ts';
 import { readAutomationFields, type Automations } from './automations.ts';
 import type { Machines } from './machines.ts';
+import { groupTools, type Groups } from './groups.ts';
 import { z } from 'zod';
 
 const HITS = 10;
@@ -74,6 +75,7 @@ const answer = (value: unknown) => ({ content: [{ type: 'text' as const, text: J
 export const chatInstructions = `Use acobot's list_chats to find chats, start_chat to start a separate conversation, and send_message to continue one. Each message starts a turn there and includes your chat ID.
 For another machine use list_machines, then pass machine to start_chat or list_chats. Always keep the full machine:chat address when replying with send_message.
 Use rename_chat when asked to rename a chat. Omit the chat ID for this conversation. Use delete_chat when asked to delete other chats.
+Organize chats only when asked. Use list_groups, create_group, rename_group, move_chat and remove_chat_from_group. Omit chats to move yourself. Pass group to start_chat to start inside it. Groups belong to one machine; pass machine for remote groups. delete_group keeps chats unless explicitly asked to delete them too (deleteChats: true, includes yourself).
 For two-way exchanges, choose a chat with the same access. When you need a reply, ask the other chat to send its result back with send_message, then end your turn. The reply resumes this chat. Don't poll. When asked to reply back, send the result to the chat ID in the message and stop.
 For recurring chats in acobot's Automations tab, use acobot's list_automations, create_automation, edit_automation and delete_automation.`;
 
@@ -111,6 +113,18 @@ export function readChatTitle(value: unknown) {
   return title.length <= CHAT_TITLE_MAX && !/[\r\n]/.test(title) ? title : '';
 }
 
+export function chatList(db: Db, current?: string) {
+  return listChats(db).map(({ id, title, status, botId, access, groupId }) => ({
+    chat: id,
+    group: groupId,
+    title,
+    status,
+    botId,
+    access,
+    current: id === current,
+  }));
+}
+
 export function chatTools(
   db: Db,
   chatOf: (sessionId: string) => string | undefined,
@@ -124,6 +138,7 @@ export function chatTools(
   rename: (id: string, title: string) => Chat | undefined,
   remove: (id: string) => Promise<boolean>,
   automations: Automations,
+  groups: Groups,
   machines?: Machines,
 ): ClientMcpTool[] {
   function remote(name: unknown) {
@@ -137,6 +152,8 @@ export function chatTools(
     const id = session && chatOf(session);
     const from = id && find(id);
     if (!from) throw new Error('Calling chat not found.');
+    // All local and paired actions below derive their permissions from this row.
+    groups.checkChat(from);
     return from;
   }
   function editable(session: string | undefined, id: unknown) {
@@ -213,18 +230,23 @@ export function chatTools(
           return answer(rows.map((row) => ({ ...row, chat: `${target.id}:${row.chat}` })));
         }
         const current = ctx.sessionID && chatOf(ctx.sessionID);
-        return answer(
-          listChats(db).map(({ id, title, status, botId, access }) => ({
-            chat: id,
-            title,
-            status,
-            botId,
-            access,
-            current: id === current,
-          })),
-        );
+        return answer(chatList(db, current));
       },
     },
+    ...Object.entries(groupTools).map(([name, schema]): ClientMcpTool => {
+      const { properties, required } = z.toJSONSchema(schema);
+      return {
+        name,
+        description: schema.description,
+        inputSchema: { properties: { ...properties, machine: machineField }, required },
+        handler: async ({ machine, ...args }, ctx) => {
+          const from = caller(ctx.sessionID);
+          if (machine !== undefined)
+            return answer(await remote(machine).call('groups', { name, args, access: from.access }));
+          return answer(await groups.run(name, args, from.access, from.id));
+        },
+      };
+    }),
     {
       name: 'rename_chat',
       description: `Set a chat's title to one line of up to ${CHAT_TITLE_MAX} characters. Defaults to this chat. Ask first chats cannot rename Full access chats.`,
@@ -296,6 +318,7 @@ export function chatTools(
       inputSchema: {
         properties: {
           machine: machineField,
+          group: { type: 'string', description: 'Start inside this group on the chosen machine.' },
           text: { type: 'string' },
           engine: engineField,
           model: {
@@ -311,8 +334,9 @@ export function chatTools(
         if (args.machine !== undefined) {
           const target = remote(args.machine);
           const made = z.object({ chat: z.string() }).parse(
-            await target.call('message', {
+            await target.call(args.group === undefined ? 'message' : 'group-message', {
               from: from.id,
+              group: args.group,
               access: from.access,
               text: message.text,
               engine: args.engine ?? from.engine,

@@ -261,6 +261,196 @@ test('paired agents use the destination memory and reply to the original chat wi
   ).rejects.toThrow(/not linked/);
 });
 
+test('thread groups: a coordinator starts ten explorations, extracts one and deletes itself last after restart', async () => {
+  const fake = fakeOpencode('chat');
+  const dir = mkdtempSync(WORK + '-');
+  closers.push(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'groups.db');
+  const one = await boot(fake.oc, openDb(file));
+  const { body: other } = await one.post('/api/chats', { text: 'Unrelated', model: MODEL });
+  await until(() => one.server.runner.chat(other.id)?.status === 'idle');
+  const { body: me } = await one.post('/api/chats', { text: 'Coordinator', model: MODEL });
+  const session = fake.sessionId();
+  const call = (tool: string, args = {}) => fake.useTool(tool, args, session);
+  const { group } = await call('create_group', { name: 'Cortex' });
+  await call('move_chat', { group });
+  const paths = await Promise.all(
+    Array.from({ length: 10 }, (_, i) => call('start_chat', { text: `Path ${i}`, group })),
+  );
+  expect((await call('list_groups'))[0].chats).toHaveLength(11);
+  expect(await call('list_chats')).toContainEqual(expect.objectContaining({ chat: me.id, current: true, group }));
+  await call('remove_chat_from_group', { chats: [paths[2].chat] });
+  await call('rename_group', { group, name: 'Remaining paths' });
+  one.server.close();
+  const two = await boot(fake.oc, openDb(file));
+  const b = await browser(two.base);
+  await until(() => b.chats.size === 12);
+  expect(b.groups.get(group)).toBe('Remaining paths');
+  expect([...b.chats.values()].filter((chat) => chat.groupId === group)).toHaveLength(10);
+  await call('delete_group', { group, deleteChats: true });
+  await until(() => b.chats.size === 2 && !b.groups.has(group));
+  expect([...b.chats.keys()].sort()).toEqual([other.id, paths[2].chat].sort());
+  expect(fake.calls.remove).toHaveLength(10);
+  expect(fake.calls.remove.at(-1)).toEqual({ sessionID: session });
+  expect(loadItems(two.db, paths[2].chat)[0]).toMatchObject({ text: expect.stringContaining('Path 2') });
+});
+
+test('thread groups: live bulk transfers, invalid targets, and ungrouping preserve work and pins', async () => {
+  const fake = fakeOpencode('chat');
+  const { base, post, server } = await boot(fake.oc);
+  const b = await browser(base);
+  const { body: first } = await post('/api/chats', { text: 'Plan', model: MODEL });
+  const session = fake.sessionId();
+  const call = (tool: string, args = {}) => fake.useTool(tool, args, session);
+  await until(() => b.chats.get(first.id)?.status === 'idle');
+  const { group } = await call('create_group', { name: 'Ideas' });
+  const target = await call('create_group', { name: 'To try' });
+  await expect(call('create_group', { name: '  ' })).rejects.toThrow();
+  await expect(call('start_chat', { text: 'No', group: 'missing' })).rejects.toThrow(/group not found/i);
+  expect(fake.calls.create).toHaveLength(1);
+  const { chat } = await call('start_chat', { text: 'Try', group });
+  const pinned = server.runner.pin(chat, true)!;
+  expect(pinned.status).toBe('working');
+  await expect(call('move_chat', { group, chats: [first.id, 'missing'] })).rejects.toThrow(/chat not found/i);
+  expect(server.runner.chat(first.id)?.groupId).toBeNull();
+  const both = [first.id, chat];
+  await call('move_chat', { group: target.group, chats: both });
+  await until(() => both.every((id) => b.chats.get(id)?.groupId === target.group));
+  expect(b.groups.get(group)).toBe('Ideas');
+  await call('remove_chat_from_group', { chats: both });
+  await Promise.all(both.map((id) => call('move_chat', { group, chats: [id] })));
+  await call('delete_group', { group });
+  await until(() => !b.groups.has(group) && b.chats.get(chat)?.groupId === null);
+  expect(b.chats.get(chat)).toEqual({ ...pinned, groupId: null });
+  expect(fake.calls.remove).toBeUndefined();
+  await expect(call('delete_group', { group })).rejects.toThrow(/group not found/i);
+  await call('move_chat', { group: target.group, chats: [chat] });
+  await call('delete_chat', { chat });
+  expect(await call('list_groups')).toEqual([{ ...target, chats: [] }]);
+});
+
+test('thread groups: validate all permissions before deleting and freeze membership while stopping agents', async () => {
+  const fake = fakeOpencode('chat');
+  const { post, server } = await boot(fake.oc);
+  const { body: ask } = await post('/api/chats', { text: 'Ask', model: MODEL, access: 'ask' });
+  const session = fake.sessionId();
+  const { group } = await fake.useTool('create_group', { name: 'Both' }, session);
+  const { body: full } = await post('/api/chats', { text: 'Full', model: MODEL, access: 'full' });
+  const admin = fake.sessionId();
+  const move = { group, chats: [ask.id, full.id] };
+  await expect(fake.useTool('move_chat', move, session)).rejects.toThrow(/full access/);
+  expect(server.runner.chat(ask.id)?.groupId).toBeNull();
+  await fake.useTool('move_chat', move, admin);
+  const remove = (id: string) => fake.useTool('delete_group', { group, deleteChats: true }, id);
+  await expect(remove(session)).rejects.toThrow(/full access/);
+  expect(fake.calls.remove).toBeUndefined();
+  let release!: () => void;
+  const stop = new Promise<void>((resolve) => (release = resolve));
+  const original = fake.oc.client.session.remove;
+  vi.spyOn(fake.oc.client.session, 'remove').mockImplementationOnce(async (args) => {
+    await stop;
+    return original(args);
+  });
+  const deleting = remove(admin);
+  await expect(fake.useTool('delete_chat', { chat: ask.id }, admin)).rejects.toThrow(/in progress/);
+  await expect(fake.useTool('send_message', { chat: ask.id, text: 'Again' }, admin)).rejects.toThrow(/in progress/);
+  expect((await post(`/api/chats/${full.id}/messages`, { text: 'Resume' })).status).not.toBe(200);
+  expect((await post(`/api/chats/${full.id}/delete`, {})).status).not.toBe(200);
+  await expect(fake.useTool('remove_chat_from_group', {}, session)).rejects.toThrow(/in progress/);
+  await expect(fake.useTool('start_chat', { text: 'late', group }, admin)).rejects.toThrow(/in progress/);
+  await expect(server.runner.setAccess(ask.id, 'full')).rejects.toThrow(/in progress/);
+  await expect(remove(admin)).rejects.toThrow(/in progress/);
+  release();
+  await deleting;
+  expect(server.runner.chat(ask.id)).toBeUndefined();
+  expect(server.runner.chat(full.id)).toBeUndefined();
+});
+
+test('thread groups: wait for access changes and keep the remaining group on engine failure', async () => {
+  const fake = fakeOpencode('chat');
+  const { post, server } = await boot(fake.oc);
+  const { body: me } = await post('/api/chats', { text: 'Coordinator', model: MODEL });
+  const session = fake.sessionId();
+  const call = (tool: string, args = {}) => fake.useTool(tool, args, session);
+  const { group } = await call('create_group', { name: 'Plans' });
+  await call('move_chat', { group });
+  const { chat } = await call('start_chat', { text: 'Worker', group });
+  const remove = () => call('delete_group', { group, deleteChats: true });
+  const changing = server.runner.setAccess(chat, 'full');
+  await expect(remove()).rejects.toThrow(/in progress/);
+  await changing;
+  await expect(remove()).rejects.toThrow(/full access/);
+  await server.runner.setAccess(chat, 'ask');
+  vi.spyOn(fake.oc.client.session, 'remove').mockRejectedValueOnce(new Error('Connection reset'));
+  await expect(remove()).rejects.toThrow(/Connection reset/);
+  expect(server.runner.chat(chat)?.groupId).toBe(group);
+  expect(server.runner.chat(me.id)?.groupId).toBe(group);
+  vi.mocked(fake.oc.client.session.remove).mockRejectedValueOnce({ _tag: 'SessionNotFoundError' });
+  await remove();
+  expect(server.runner.groups.list()).toHaveLength(0);
+});
+
+test('thread groups: a caller changing access cannot use its old permissions on another group', async () => {
+  const fake = fakeOpencode('chat');
+  const { post, server } = await boot(fake.oc);
+  const { body: me } = await post('/api/chats', { text: 'Coordinator', model: MODEL, access: 'full' });
+  const session = fake.sessionId();
+  const call = (tool: string, args = {}) => fake.useTool(tool, args, session);
+  const { group } = await call('create_group', { name: 'Other work' });
+  const { chat } = await call('start_chat', { text: 'Worker', group });
+  const changing = server.runner.setAccess(me.id, 'ask');
+  const deletion = call('delete_group', { group, deleteChats: true });
+  const creation = call('start_chat', { group, text: 'More' });
+  await Promise.all([
+    changing,
+    expect(deletion).rejects.toThrow(/in progress/),
+    expect(creation).rejects.toThrow(/in progress/),
+  ]);
+  expect(server.runner.chat(chat)?.groupId).toBe(group);
+  expect(fake.calls.create).toHaveLength(2);
+});
+
+test('thread groups: a paired agent controls remote groups without mixing machines or access', async () => {
+  const { vm, work } = await linked();
+  const { body: local } = await vm.post('/api/chats', { text: 'Local', access: 'ask', model: MODEL });
+  const session = vm.engine.sessionId();
+  const call = (name: string, args = {}) => vm.engine.useTool(name, { machine: 'work', ...args }, session);
+  const here = await vm.engine.useTool('create_group', { name: 'Ideas' }, session);
+  const { group } = await call('create_group', { name: 'Ideas' });
+  // An older paired UI cannot handle new event types. It should still see ordinary chat updates.
+  const legacy = new WebSocket((vm.base + vm.remote).replace('http', 'ws') + '/ws');
+  closers.push(() => legacy.close());
+  const events: string[] = [];
+  legacy.on('message', (data) => events.push(JSON.parse(String(data)).type));
+  await until(() => events.includes('hello'));
+  const b = await browser(vm.base + vm.remote);
+  const { chat } = await call('start_chat', { text: 'Remote', group });
+  const id = chat.split(':')[1];
+  await until(() => b.chats.get(id)?.groupId === group);
+  expect(b.groups.get(group)).toBe('Ideas');
+  expect(await call('list_chats')).toContainEqual(expect.objectContaining({ chat, group }));
+  await call('rename_group', { group, name: 'Remote ideas' });
+  expect(await call('list_groups')).toMatchObject([{ group, name: 'Remote ideas', chats: [{ chat }] }]);
+  await expect(call('move_chat', { group })).rejects.toThrow(/another machine/);
+  await expect(call('move_chat', { group, chats: [local.id] })).rejects.toThrow(/same machine/);
+  await expect(call('start_chat', { text: 'wrong', group: here.group })).rejects.toThrow(/group not found/i);
+  await call('remove_chat_from_group', { chats: [chat] });
+  expect(work.server.runner.chat(id)?.groupId).toBeNull();
+  await call('move_chat', { group, chats: [chat] });
+  const reconnected = await browser(vm.base + vm.remote);
+  await until(() => reconnected.groups.get(group) === 'Remote ideas');
+  expect(reconnected.chats.get(id)?.groupId).toBe(group);
+  await work.server.runner.setAccess(id, 'full');
+  await expect(call('delete_group', { group, deleteChats: true })).rejects.toThrow(/matching access/);
+  await work.server.runner.setAccess(id, 'ask');
+  await call('delete_group', { group, deleteChats: true });
+  await until(() => !b.groups.has(group) && !b.chats.has(id));
+  await until(() => events.includes('deleted'));
+  expect(events).not.toContain('groups');
+  expect(vm.server.runner.groups.list()).toMatchObject([{ id: here.group }]);
+  expect(vm.server.runner.chat(local.id)).toBeDefined();
+});
+
 test('paired agents delete a remote chat only with matching access', async () => {
   const { vm, work } = await linked();
   const b = await browser(vm.base + vm.remote);
@@ -366,10 +556,11 @@ test('machine links reject administration, indirect access, browser sender forge
 
 // A browser: keeps the chat list and the items of the chat it has open, like the web app does.
 async function browser(base: string) {
-  const ws = new WebSocket(base.replace('http', 'ws') + '/ws');
+  const ws = new WebSocket(base.replace('http', 'ws') + '/ws?groups=1');
   closers.push(() => ws.close());
   const state = {
     chats: new Map<string, Chat>(),
+    groups: new Map<string, string>(),
     wakes: new Map<string, number>(),
     items: new Map<string, Item>(),
     automations: new Map<string, Automation>(),
@@ -378,6 +569,10 @@ async function browser(base: string) {
   ws.on('message', (raw) => {
     const e = JSON.parse(String(raw)) as ServerEvent;
     if (e.type === 'hello') e.chats.forEach((c) => state.chats.set(c.id, c));
+    if (e.type === 'hello' || e.type === 'groups') {
+      state.groups.clear();
+      e.groups.forEach((g) => state.groups.set(g.id, g.name));
+    }
     if (e.type === 'hello' || e.type === 'wakes') {
       state.wakes.clear();
       for (const [id, due] of Object.entries(e.wakes)) state.wakes.set(id, due);
@@ -1899,9 +2094,12 @@ test('start_chat switches from OpenCode to the saved Claude model and keeps acce
   const { body: parent } = await post('/api/chats', { text: 'hi', model: MODEL, access: 'ask' });
   const choices = await fake.useTool('list_models', { engine: 'claude' }, fake.sessionId());
   expect(choices).toMatchObject({ engine: 'claude', default: 'haiku' });
-  const { chat } = await fake.useTool('start_chat', { text: 'Review', engine: 'claude' }, fake.sessionId());
+  const { group } = await fake.useTool('create_group', { name: 'Review' }, fake.sessionId());
+  await fake.useTool('move_chat', { group }, fake.sessionId());
+  const { chat } = await fake.useTool('start_chat', { text: 'Review', engine: 'claude', group }, fake.sessionId());
   expect(send.mock.calls[0]?.[0]).toMatchObject({
     id: chat,
+    groupId: group,
     engine: 'claude',
     model: 'haiku',
     access: 'ask',
@@ -2011,6 +2209,12 @@ test('a bot can search its other chats, commands and their output too, and read 
     'read_chat',
     'list_machines',
     'list_chats',
+    'list_groups',
+    'create_group',
+    'rename_group',
+    'move_chat',
+    'remove_chat_from_group',
+    'delete_group',
     'rename_chat',
     'delete_chat',
     'list_models',
@@ -2128,6 +2332,7 @@ test('chats from before search came in are searchable, by the newest copy of eac
   const fake = fakeOpencode('chat');
   const { base, server } = await boot(fake.oc, openDb(file));
   expect(server.runner.chat('c1')?.pinnedAt).toBeNull();
+  expect(server.runner.chat('c1')?.groupId).toBeNull();
   const res = await fetch(base + '/api/search?q=restart+cli');
   expect(res.headers.get('cache-control')).toBe('no-store');
   expect(await res.json()).toMatchObject([{ chatId: 'c1', id: 'm1', at: 0, by: 'user' }]);

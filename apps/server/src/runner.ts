@@ -25,6 +25,7 @@ import type { Bots } from './bots.ts';
 import { chatCols, getSetting, saveItem, setSetting, type Db } from './db.ts';
 import type { Files } from './files.ts';
 import type { Hub } from './hub.ts';
+import { isSessionNotFoundError } from '@opencode/client';
 import type { ClientMcpConnection } from '@opencode/client/mcp';
 import { sessionOf, type Opencode } from './opencode.ts';
 import { chats, events } from './schema.ts';
@@ -32,6 +33,7 @@ import { pendingItems, settledTool, titleItems } from './pages.ts';
 import { chatTools, chatInstructions } from './history.ts';
 import type { Machines } from './machines.ts';
 import { openAutomations } from './automations.ts';
+import { openGroups } from './groups.ts';
 import { createTranslator, nextAt, type Out } from './translate.ts';
 
 // The part of a running OpenCode server the runner needs. Tests pass a stand-in.
@@ -200,6 +202,8 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     setStatus(id, 'idle', []);
   }
   const automations = openAutomations(db, hub, create);
+  const remove = (id: string): Promise<boolean> => runner.remove(id);
+  const groups = openGroups(db, hub, (id): Promise<boolean> => runner.remove(id, true));
   async function chatModels(engine: unknown) {
     if (engine !== 'opencode' && engine !== 'claude') throw new Error('Unknown engine.');
     const { models, default: fallback, error } = await runner.models(engine);
@@ -216,10 +220,11 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
       { ...message, engine, model: model.id, reasoning, botId: from.botId, access: from.access },
       null,
       from.id,
+      args.group === undefined ? null : groups.requireGroup(args.group),
     );
   };
   const tools = (lookup: typeof chatOf) =>
-    chatTools(db, lookup, chatModels, startFrom, send, rename, (id) => runner.remove(id), automations, opts.machines);
+    chatTools(db, lookup, chatModels, startFrom, send, rename, remove, automations, groups, opts.machines);
   const claude = createClaude(opts.home, {
     emit: apply,
     interrupted,
@@ -461,9 +466,15 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
   // Add collaboration and viewer instructions on first use, including for chats created before these tools existed.
   // Keep each session's original bot prompt and memory intact.
   const instructed = new Set<string>();
-  async function send(chatId: string, message: NewMessage, from?: string) {
+  function send(chatId: string, message: NewMessage, from?: string) {
     const chat = row(chatId);
     if (!chat) throw new Error('Chat not found.');
+    // Reject before accepting the HTTP request, even though delivery continues in the background.
+    groups.checkChat(chat);
+    return deliver(chat, message, from);
+  }
+  async function deliver(chat: typeof chats.$inferSelect, message: NewMessage, from?: string) {
+    const chatId = chat.id;
     const text = from ? `From acobot chat ${from}:\n${message.text}` : message.text;
     const attached = filesOf(message.files);
     const item: Item = {
@@ -612,7 +623,12 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
 
   // `body.model` must be one from models(), `body.reasoning` a level of it (or ''), and `body.botId` a bot.
   // `automationId` is the automation starting it.
-  async function create(body: Required<NewChat>, automationId: string | null = null, from?: string): Promise<Chat> {
+  async function create(
+    body: Required<NewChat>,
+    automationId: string | null = null,
+    from?: string,
+    groupId: string | null = null,
+  ): Promise<Chat> {
     const bot = bots.get(body.botId)!;
     // Read first: if the memory cannot be read, no session is left behind.
     const brief = bots.brief(bot);
@@ -625,8 +641,18 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
             ...(body.model && { model: refOf(body.model, body.reasoning) }),
             permissions: rules(body.access, bot),
           });
-    if (engine === 'opencode')
+    if (engine === 'opencode') {
       await client().session.instructions.entry.put({ sessionID: session.id, key: BOT_KEY, value: brief });
+      // The group can disappear while OpenCode creates the session.
+      if (groupId) {
+        try {
+          groups.requireGroup(groupId);
+        } catch (err) {
+          await client().session.remove({ sessionID: session.id });
+          throw err;
+        }
+      }
+    }
     const now = Date.now();
     const chat = db
       .insert(chats)
@@ -641,6 +667,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
         model: body.model,
         reasoning: body.reasoning,
         automationId,
+        groupId,
         status: 'working',
         statusAt: now,
         createdAt: now,
@@ -657,6 +684,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
   }
 
   const runner = {
+    groups,
     startFrom,
     wakes: () => wakes,
     async consolidate(engine: Engine, model: string, memory: string) {
@@ -806,10 +834,15 @@ ${memory}`;
     async setAccess(chatId: string, access: Access) {
       const chat = row(chatId);
       if (!chat) return null;
-      if (chat.engine === 'claude') claude.access(chatId, access);
-      else
-        await client().session.update({ sessionID: chat.sessionId, permissions: rules(access, bots.get(chat.botId)!) });
-      return setChat(chatId, { access }, false);
+      return groups.exclusive(chat, async () => {
+        if (chat.engine === 'claude') claude.access(chatId, access);
+        else
+          await client().session.update({
+            sessionID: chat.sessionId,
+            permissions: rules(access, bots.get(chat.botId)!),
+          });
+        return setChat(chatId, { access }, false);
+      });
     },
 
     // The next turn uses `model`. Its reasoning level is kept when the new model has it, and goes back to the model's
@@ -895,32 +928,43 @@ ${memory}`;
     // The chat as the web app sees it, or undefined.
     chat: (chatId: string) => db.select(chatCols).from(chats).where(eq(chats.id, chatId)).get(),
 
-    // Deletes the chat for good, and its OpenCode session, which also stops it. The chat goes even when OpenCode
-    // cannot remove the session (not running, or the session is already gone). False when there is no such chat.
-    async remove(chatId: string) {
+    // Single deletes still work offline. A group owns all its members during deletion and must
+    // leave the remaining chats available for retry if stopping any session fails.
+    async remove(chatId: string, deletingGroup = false) {
       const chat = row(chatId);
       if (!chat) return false;
-      if (chat.engine === 'claude')
-        await claude.remove(chat).catch((err) => console.error('Could not remove a Claude Code session:', err.message));
-      else
-        await oc?.client.session
-          .remove({ sessionID: chat.sessionId })
-          .catch((err) => console.error('Could not remove an OpenCode session:', err.message));
-      db.transaction((tx) => {
-        tx.delete(events).where(eq(events.chatId, chatId)).run();
-        tx.delete(chats).where(eq(chats.id, chatId)).run();
-      });
-      translators.delete(chatId);
-      instructed.delete(chatId);
-      sessions.delete(chat.sessionId);
-      pending.delete(chat.sessionId);
-      for (const [id, sub] of subagents)
-        if (sub.chat === chatId) {
-          subagents.delete(id);
-          pending.delete(id);
+      const erase = async () => {
+        try {
+          if (chat.engine === 'claude') await claude.remove(chat);
+          else await client().session.remove({ sessionID: chat.sessionId });
+        } catch (err) {
+          if (!isSessionNotFoundError(err)) {
+            if (deletingGroup) {
+              // Claude closes the running process before attempting to delete its transcript.
+              if (chat.engine === 'claude' && chat.status !== 'idle')
+                interrupted(chatId, 'Claude Code stopped, but the chat could not be deleted.');
+              throw err;
+            }
+            console.error('Could not remove a session:', (err as Error).message);
+          }
         }
-      hub.toAll({ type: 'deleted', id: chatId });
-      return true;
+        db.transaction((tx) => {
+          tx.delete(events).where(eq(events.chatId, chatId)).run();
+          tx.delete(chats).where(eq(chats.id, chatId)).run();
+        });
+        translators.delete(chatId);
+        instructed.delete(chatId);
+        sessions.delete(chat.sessionId);
+        pending.delete(chat.sessionId);
+        for (const [id, sub] of subagents)
+          if (sub.chat === chatId) {
+            subagents.delete(id);
+            pending.delete(id);
+          }
+        hub.toAll({ type: 'deleted', id: chatId });
+        return true;
+      };
+      return deletingGroup ? erase() : groups.exclusive(chat, erase);
     },
 
     read(chatId: string) {

@@ -27,6 +27,8 @@ import {
   FileIcon,
   FilePen,
   FileText,
+  Folder,
+  FolderOpen,
   Globe,
   Loader2,
   Mic,
@@ -65,7 +67,7 @@ import { byDay, clock, dayLabel, dayOf, elapsed } from './days';
 import { clearSentDraft, type Draft, draftOf, dropDraft, editDraft, hasContent, useDraft } from './drafts';
 import { Picture } from './picture';
 import { mergeItems } from './feed';
-import { request, useApp, useBots, useModels } from './store';
+import { request, type SidebarGroup, useApp, useBots, useModels } from './store';
 import { follows } from './scroll';
 import { components as shownComponents, shownPlugins } from './shown';
 import { fileUrl, isImage, uploadFile } from './upload';
@@ -186,6 +188,60 @@ export function Preview({ chat, wake }: { chat: Chat; wake?: number }) {
     <span className={`tabular-nums ${busy.text}`}>
       {busy.label} · {elapsed(now - chat.statusAt)}
     </span>
+  );
+}
+
+export function GroupRow({
+  group,
+  machine,
+  expanded,
+  active,
+  toggle,
+  children,
+}: {
+  group: SidebarGroup;
+  machine?: string;
+  expanded: boolean;
+  active: boolean;
+  toggle: () => void;
+  children: ReactNode;
+}) {
+  const { name, members, updatedAt } = group;
+  const unread = members.some((c) => c.unread);
+  const working = members.some((c) => c.status === 'working' || c.status === 'background');
+  const needs = members.some((c) => c.status === 'needs');
+  const Icon = expanded ? FolderOpen : Folder;
+  return (
+    <div>
+      <button
+        className="flex min-h-14 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left enabled:hover:bg-sidebar-accent/60"
+        aria-expanded={expanded}
+        disabled={active}
+        title={name}
+        onClick={toggle}
+      >
+        <span className="flex w-10 shrink-0 items-center gap-1 text-muted-foreground">
+          <ChevronRight className={`size-4 ${expanded ? 'rotate-90' : ''}`} />
+          <Icon className="size-5" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline gap-1.5">
+            <span className={`truncate ${unread ? 'font-semibold' : 'font-medium'}`}>{name}</span>
+            <span className="text-sm text-muted-foreground">({members.length})</span>
+            <span className="ml-auto shrink-0 text-xs text-muted-foreground">{when(updatedAt)}</span>
+          </span>
+          <span className="flex items-center gap-2 text-sm text-muted-foreground">
+            {machine && <span className="truncate">{machine}</span>}
+            {working && (
+              <span className="size-2 shrink-0 animate-pulse rounded-full bg-ok" aria-label="Working" title="Working" />
+            )}
+            {needs && <span className="shrink-0 text-warn">Needs you</span>}
+            {unread && <span className="ml-auto size-2 shrink-0 rounded-full bg-accent" aria-label="Unread" />}
+          </span>
+        </span>
+      </button>
+      {expanded && <div className="ml-4 border-l border-border pl-1">{children}</div>}
+    </div>
   );
 }
 

@@ -293,7 +293,8 @@ export function openMachines(dir: string, port: number, forwardSocket = tunnel) 
         let remote: WebSocket;
         return {
           onOpen(_, ws) {
-            remote = new WebSocket(`ws+unix://${target}:/ws`, {
+            const query = c.req.query('groups') === '1' ? '?groups=1' : '';
+            remote = new WebSocket(`ws+unix://${target}:/ws${query}`, {
               headers: { host: 'localhost' },
               handshakeTimeout: 10000,
             });

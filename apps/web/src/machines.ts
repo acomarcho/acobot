@@ -7,7 +7,14 @@ export const scoped = (owner: string, id: string) => (owner ? `${owner}:${id}` :
 export const endpoint = (owner: string, path: string) => (owner ? `/api/remote/${owner}${path}` : path);
 export const Owner = createContext('');
 export const useOwner = () => useContext(Owner);
-export const ownedChat = (owner: string, chat: Chat) => (owner ? { ...chat, id: scoped(owner, chat.id) } : chat);
+export const ownedChat = (owner: string, chat: Chat) =>
+  owner
+    ? {
+        ...chat,
+        id: scoped(owner, chat.id),
+        groupId: chat.groupId ? scoped(owner, chat.groupId) : null,
+      }
+    : chat;
 export function chatPath(path: string) {
   return path.replace(/^\/api\/chats\/([\da-f-]+):([^/]+)/, (_, owner, id) => endpoint(owner, `/api/chats/${id}`));
 }

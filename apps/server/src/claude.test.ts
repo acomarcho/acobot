@@ -222,6 +222,28 @@ test('a restart expires pending prompts and explains the interruption', async ()
   await runner.stop(id);
 });
 
+test('a stopped Claude chat retained after a failed group deletion no longer waits for approval', async () => {
+  const { db, runner, start } = serve(async function* (opts) {
+    await opts.canUseTool!(
+      'Bash',
+      { command: 'pwd' },
+      { requestId: crypto.randomUUID(), toolUseID: 'ask', signal: new AbortController().signal },
+    );
+    yield done;
+  });
+  const id = await start();
+  await vi.waitFor(() => expect(runner.chat(id)?.status).toBe('needs'));
+  await runner.groups.run('create_group', { name: 'Review' }, 'ask', id);
+  const group = runner.groups.list()[0].id;
+  await runner.groups.run('move_chat', { group }, 'ask', id);
+  vi.mocked(deleteSession).mockRejectedValueOnce(new Error('Permission denied'));
+  await expect(runner.groups.run('delete_group', { group, deleteChats: true }, 'ask', id)).rejects.toThrow(
+    'Permission denied',
+  );
+  expect(runner.chat(id)).toMatchObject({ groupId: group, status: 'idle' });
+  expect(pendingItems(db, id)).toEqual([]);
+});
+
 test('Claude can start, read and message a chat and manage its own automations', async () => {
   const { start, runner, automations, post } = serve(async function* () {
     yield done;
@@ -229,13 +251,29 @@ test('Claude can start, read and message a chat and manage its own automations',
   await post('settings', { engine: 'claude', defaultModel: 'haiku' });
   const first = await start();
   await vi.waitFor(() => expect(runner.chat(first)?.status).toBe('idle'));
-  const tools = vi.mocked(createSdkMcpServer).mock.calls.at(-1)![0].tools!;
+  const { instance } = vi.mocked(createSdkMcpServer).mock.results.at(-1)!.value as ReturnType<
+    typeof createSdkMcpServer
+  >;
+  // Go through the SDK's validation, including how it handles omitted and unknown fields.
+  const transport: Parameters<typeof instance.connect>[0] = {
+    async start() {},
+    async close() {},
+    async send() {},
+  };
+  await instance.connect(transport);
+  let id = 0;
   async function call(name: string, args = {}) {
-    const tool = tools.find((t) => t.name === name)!;
-    const result = await tool.handler(z.object(tool.inputSchema).parse(args), {});
-    const [reply] = result.content;
-    if (reply.type !== 'text') throw new Error('Expected a text reply');
-    return JSON.parse(reply.text);
+    const result = await new Promise<unknown>((resolve) => {
+      transport.send = async (message) => resolve(message);
+      transport.onmessage!({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } });
+    });
+    const reply = z
+      .object({
+        result: z.object({ isError: z.boolean().optional(), content: z.array(z.object({ text: z.string() })) }),
+      })
+      .parse(result).result;
+    if (reply.isError) throw new Error(reply.content[0].text);
+    return JSON.parse(reply.content[0].text);
   }
   const choices = await call('list_models');
   expect(choices).toMatchObject({
@@ -246,7 +284,12 @@ test('Claude can start, read and message a chat and manage its own automations',
       { id: 'haiku', levels: [] },
     ],
   });
+  const { group } = await call('create_group', { name: 'Build' });
+  await expect(call('move_chat', { group, chat: 'wrong' })).rejects.toThrow();
+  expect(runner.chat(first)?.groupId).toBeNull();
+  await call('move_chat', { group });
   const { chat } = await call('start_chat', {
+    group,
     text: 'Check the build',
     model: choices.models[0].id,
     reasoning: 'high',
@@ -254,7 +297,13 @@ test('Claude can start, read and message a chat and manage its own automations',
   expect(runner.chat(chat)).toMatchObject({ engine: 'claude', model: 'sonnet', reasoning: 'high' });
   await expect(call('start_chat', { text: 'Review', engine: 'opencode' })).rejects.toThrow(/OpenCode is not running/);
   await vi.waitFor(() => expect(runner.chat(chat)?.status).toBe('idle'));
-  expect(await call('list_chats')).toContainEqual(expect.objectContaining({ chat }));
+  expect(await call('list_chats')).toContainEqual(expect.objectContaining({ chat, group }));
+  await call('rename_group', { group, name: 'Check' });
+  expect(await call('list_groups')).toMatchObject([{ group, name: 'Check', chats: expect.any(Array) }]);
+  await call('remove_chat_from_group', {});
+  expect(runner.chat(first)?.groupId).toBeNull();
+  await call('delete_group', { group });
+  expect(runner.chat(chat)?.groupId).toBeNull();
   await call('rename_chat', { title: 'Build owner' });
   await call('rename_chat', { chat, title: 'Build results' });
   expect(runner.chat(first)?.title).toBe('Build owner');
@@ -273,7 +322,14 @@ test('Claude can start, read and message a chat and manage its own automations',
   expect(automations.find(job.id)?.nextAt).toBeNull();
   await call('delete_automation', { id: job.id });
   expect(automations.list()).toEqual([]);
-  for (const id of [first, chat]) await runner.stop(id);
+  const cleanup = await call('create_group', { name: 'Completed' });
+  await call('move_chat', { group: cleanup.group, chats: [first, chat] });
+  vi.mocked(deleteSession).mockImplementationOnce(async (id) => {
+    throw new Error(`Session ${id} not found in project directory`);
+  });
+  await call('delete_group', { group: cleanup.group, deleteChats: true });
+  expect(runner.chat(first)).toBeUndefined();
+  expect(runner.chat(chat)).toBeUndefined();
 });
 
 test('Claude default, effort and scheduled runs stay separate from OpenCode', async () => {

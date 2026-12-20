@@ -2,7 +2,6 @@ import {
   createSdkMcpServer,
   deleteSession,
   query,
-  tool,
   type Options,
   type SDKUserMessage,
   type SessionCronSummary,
@@ -113,17 +112,17 @@ export async function claudeText(model: string, systemPrompt: string, prompt: st
 
 // The same handlers enforce access between chats on both engines.
 function historyTools(tools: ClientMcpTool[], sessionID: string) {
-  return createSdkMcpServer({
-    name: 'acobot',
-    tools: tools.map((t) => {
-      const schema = z.fromJSONSchema({ type: 'object', ...t.inputSchema });
-      if (!(schema instanceof z.ZodObject)) throw new Error('Invalid history tool schema.');
-      return tool(t.name, t.description ?? '', schema.shape, async (args) => {
-        const result = await t.handler(args, { sessionID });
-        return { ...result, content: [...result.content] };
-      });
-    }),
-  });
+  const server = createSdkMcpServer({ name: 'acobot' });
+  for (const t of tools) {
+    const schema = z.fromJSONSchema({ type: 'object', ...t.inputSchema });
+    if (!(schema instanceof z.ZodObject)) throw new Error('Invalid history tool schema.');
+    // Passing just the shape strips unknown fields. A misspelled target would silently select the caller.
+    server.instance.registerTool(t.name, { description: t.description, inputSchema: schema.strict() }, async (args) => {
+      const result = await t.handler(args, { sessionID });
+      return { ...result, content: [...result.content] };
+    });
+  }
+  return server;
 }
 
 type Session = {
@@ -443,7 +442,13 @@ export function createClaude(
     async remove(chat: Row) {
       close(chat.id);
       await exits.get(chat.id);
-      if (!chat.sessionId.startsWith('new:')) await deleteSession(chat.sessionId, { dir: cwd });
+      if (chat.sessionId.startsWith('new:')) return;
+      try {
+        await deleteSession(chat.sessionId, { dir: cwd });
+      } catch (err) {
+        // The SDK reports a transcript that was already removed as a plain Error.
+        if (!(err instanceof Error && err.message.startsWith(`Session ${chat.sessionId} not found`))) throw err;
+      }
     },
   };
 }

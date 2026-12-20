@@ -21,6 +21,7 @@ const chat = (id: string, botId = 'bot'): Chat => ({
   updatedAt: 1,
   createdAt: 1,
   automationId: null,
+  groupId: null,
 });
 const message = (text: string): Item => ({ kind: 'message', id: 'm', at: 42, by: 'bot', text });
 const snapshot = (chatId: string, preview = false): ServerEvent => ({
@@ -156,4 +157,20 @@ test('pins are newest pin first and unpinning restores activity order without du
   const c = { ...chat('c'), pinnedAt: 20 };
   expect(chatSections([a, b, c])).toEqual({ pinned: [c, a], recent: [b] });
   expect(chatSections([chat('a'), b, c])).toEqual({ pinned: [c], recent: [chat('a'), b] });
+});
+
+test('a group takes one slot at its latest activity, or its latest pin, including across machines', () => {
+  const local = { id: 'g', name: 'Cortex', createdAt: 50 };
+  const remote = { ...local, id: 'work:g', createdAt: 2 };
+  const a = { ...chat('a'), updatedAt: 10, groupId: local.id };
+  const b = { ...chat('b'), updatedAt: 5 };
+  const c = { ...chat('c'), groupId: local.id, pinnedAt: 20 };
+  const empty = { ...remote, members: [], updatedAt: 2, pinnedAt: null };
+  const grouped = { ...local, members: [c, a], updatedAt: 10, pinnedAt: 20 };
+  expect(chatSections([a, b, c], [local, remote])).toEqual({ pinned: [grouped], recent: [b, empty] });
+  const unpinned = { ...c, pinnedAt: null };
+  expect(chatSections([a, b, unpinned], [local, remote])).toEqual({
+    pinned: [],
+    recent: [{ ...grouped, pinnedAt: null, members: [a, unpinned] }, b, empty],
+  });
 });

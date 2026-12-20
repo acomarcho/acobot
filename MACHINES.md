@@ -39,3 +39,15 @@ The agent uses `list_machines`, then `start_chat` with a `machine` and optional 
 `list_chats` with a `machine` to find an existing chat. `send_message` takes the complete
 `machineUUID:chatUUID` address, including for replies. `delete_chat` takes the same address. Remote chats need matching access. Only
 direct pairs are listed; a third machine requires a separate link.
+
+## Group related chats
+
+Ask “Group the database experiments on work-laptop under Storage, including the coordinator.”
+OpenCode and Claude Code can both manage groups. Each group lives on one machine; two groups
+with the same name on different machines stay separate. Use the same `machine` for `list_groups`,
+`create_group`, `rename_group`, `move_chat`, `remove_chat_from_group`, `delete_group` and
+`start_chat` with a `group`. Pass remote chats as full `machineUUID:chatUUID` addresses in `chats`.
+
+Deleting a group keeps its chats at the top level. Explicitly asking to delete the chats too
+(`deleteChats: true`) stops and deletes all members, including the calling chat last if it belongs
+to that group.
