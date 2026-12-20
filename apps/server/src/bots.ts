@@ -27,9 +27,14 @@ export function openBots(db: Db, dir: string) {
   return {
     readMemory,
     // A chat can edit the file while the user reviews the diff.
-    saveMemory(bot: Bot, before: string, after: string) {
+    saveMemory(bot: Bot, before: string, after: string, backup = false) {
       const temp = `${bot.memory}.${randomUUID()}`;
       try {
+        if (backup) {
+          writeFileSync(temp, before, { mode: 0o600 });
+          if (readMemory(bot) !== before) return false;
+          renameSync(temp, `${bot.memory}.bak`);
+        }
         writeFileSync(temp, after, { mode: 0o600 });
         if (readMemory(bot) !== before) return false;
         renameSync(temp, bot.memory);

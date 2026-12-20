@@ -6,6 +6,7 @@ import {
   type Command,
   type FileRef,
   type Item,
+  type MemorySettings,
   type Models,
   type Providers,
   type ServerEvent,
@@ -1719,6 +1720,88 @@ Answer in French.`;
   });
   // A name the user picked stays.
   expect(general('Buddy').name).toBe('Buddy');
+});
+
+test('daily memory uses the saved model once per day and backs up each changed file separately', async () => {
+  const fake = fakeOpencode('chat');
+  const { server, base, post, bots } = await boot(fake.oc);
+  const path = '/api/settings/memory';
+  const read = () => fetch(base + path).then((r) => r.json());
+  expect(await read()).toMatchObject({ on: false, zone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  const schedule = { on: true, engine: 'opencode', model: 'opencode/big-pickle', time: '03:00' };
+  expect((await post(path, { ...schedule, time: '24:00' })).status).toBe(400);
+  expect((await post(path, { ...schedule, model: 'unknown' })).status).toBe(400);
+  const { body } = await post(path, schedule);
+  expect(await read()).toMatchObject(schedule);
+  expect(new Date(body.nextAt).getHours()).toBe(3);
+  await post('/api/bots', { name: 'Empty', prompt: 'Help' });
+  const files = ['acobot', 'coding-agent'].map((id) => {
+    mkdirSync(join(bots, id), { recursive: true });
+    const file = join(bots, id, 'MEMORY.md');
+    writeFileSync(file, `${id} twice`);
+    return file;
+  });
+  const run = vi
+    .spyOn(server.runner, 'consolidate')
+    .mockImplementation(async (_, __, text) => text.replace(' twice', ''));
+  await server.memory.tick(body.nextAt - 1);
+  expect(run).not.toHaveBeenCalled();
+  await server.memory.tick(body.nextAt + 1000);
+  await server.memory.tick(body.nextAt + 2000);
+  expect(run).toHaveBeenCalledTimes(2);
+  for (const file of files) {
+    const id = readFileSync(file, 'utf8');
+    expect(file).toBe(join(bots, id, 'MEMORY.md'));
+    expect(run).toHaveBeenCalledWith(schedule.engine, schedule.model, `${id} twice`);
+    expect(readFileSync(file + '.bak', 'utf8')).toBe(`${id} twice`);
+  }
+  run.mockImplementation(async (_, __, id) => {
+    writeFileSync(join(bots, id, 'MEMORY.md'), 'newer');
+    return 'stale';
+  });
+  await server.memory.tick(body.nextAt + 26 * 3600000);
+  for (const file of files) expect(readFileSync(file, 'utf8')).toBe('newer');
+  await post(path, { ...schedule, on: false });
+  await server.memory.tick(body.nextAt + 50 * 3600000);
+  expect(run).toHaveBeenCalledTimes(4);
+});
+
+test('daily memory restores the chosen Claude model and continues after a failed cleanup', async ({
+  onTestFinished,
+}) => {
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  vi.spyOn(claude, 'discoverClaude').mockResolvedValue({
+    commands: [],
+    models: ['sonnet', 'haiku'].map((id) => ({ id, name: id, group: 'Claude Code', levels: [], context: 200000 })),
+  });
+  const generate = vi
+    .spyOn(claude, 'claudeText')
+    .mockResolvedValueOnce('invalid')
+    .mockResolvedValueOnce('<memory>clean</memory>');
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const fake = fakeOpencode('chat');
+  const { post, db } = await boot(fake.oc);
+  const path = '/api/settings/memory';
+  const schedule = { on: true, engine: 'claude', model: 'haiku', time: '22:45' };
+  expect((await post(path, schedule)).status).toBe(200);
+  const { base, server, bots } = await boot(fake.oc, db);
+  const read = async (query = '') => (await (await fetch(base + path + query)).json()) as MemorySettings;
+  const preview = await read('?time=03:00');
+  expect(new Date(preview.nextAt).getHours()).toBe(3);
+  const saved = await read();
+  expect(saved).toMatchObject(schedule);
+  const files = ['acobot', 'coding-agent'].map((id) => {
+    mkdirSync(join(bots, id), { recursive: true });
+    const file = join(bots, id, 'MEMORY.md');
+    writeFileSync(file, 'original');
+    return file;
+  });
+  await server.memory.tick(saved.nextAt);
+  expect(log).toHaveBeenCalledOnce();
+  expect(generate.mock.calls.map(([model]) => model)).toEqual(['haiku', 'haiku']);
+  expect(files.map((file) => readFileSync(file, 'utf8')).sort()).toEqual(['clean\n', 'original']);
 });
 
 test('memory consolidation only saves the reviewed change, never over a newer memory', async () => {

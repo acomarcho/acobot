@@ -23,7 +23,8 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { WebSocketServer } from 'ws';
-import { CHECK_MS, readAutomationFields } from './automations.ts';
+import { CHECK_MS, readAutomationFields, TIME } from './automations.ts';
+import { openMemorySchedule } from './memory.ts';
 import { openBots, type Bots } from './bots.ts';
 import { DEFAULT_BOT, getSetting, listChats, setSetting, type Db } from './db.ts';
 import { sql } from 'drizzle-orm';
@@ -104,6 +105,7 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
   const bots = openBots(db, botsDir);
   const runner = createRunner(db, hub, files, bots, { home, machines });
   const { automations } = runner;
+  const memory = openMemorySchedule(db, bots, runner);
   const voice =
     own ??
     openVoice({
@@ -329,6 +331,29 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
   app.get('/api/commands', async (c) =>
     c.json(await runner.commands(c.req.query('engine') === 'claude' ? 'claude' : 'opencode')),
   );
+
+  app.get('/api/settings/memory', (c) => {
+    const time = c.req.query('time');
+    if (time !== undefined && !TIME.test(time)) return c.json({ error: 'Use HH:MM.' }, 400);
+    return c.json(memory.settings(time));
+  });
+
+  app.post('/api/settings/memory', async (c) => {
+    const parsed = z
+      .object({
+        on: z.boolean(),
+        time: z.string().regex(TIME),
+        engine: z.enum(['opencode', 'claude']),
+        model: z.string(),
+      })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'Invalid memory schedule.' }, 400);
+    const value = parsed.data;
+    if (value.on && !(await pickable(value.model, value.engine)))
+      return c.json({ error: 'Choose an available model.' }, 400);
+    memory.save(value);
+    return c.json(memory.settings());
+  });
 
   // Saves the defaults that were sent, each of which must be one that can be picked.
   app.post('/api/settings', async (c) => {
@@ -571,26 +596,35 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     app.get('*', serveStatic({ root: web, path: 'index.html', onFound }));
   }
 
-  return { app, runner, automations };
+  return { app, runner, automations, memory };
 }
 
 // Listens on localhost only. Tailscale sits in front of it.
 export function startServer(port: number, deps: Deps) {
-  const { app, runner, automations } = createApp(deps);
-  const check = setInterval(() => void automations.tick(Date.now()), CHECK_MS);
+  const { app, runner, automations, memory } = createApp(deps);
+  const check = setInterval(() => {
+    const now = Date.now();
+    void automations.tick(now);
+    void memory.tick(now);
+  }, CHECK_MS);
   const wakes = setInterval(() => void runner.refreshWakes(), 5000);
   const websocket = { server: new WebSocketServer({ noServer: true }) };
-  return new Promise<{ port: number; runner: typeof runner; automations: typeof automations; close: () => void }>(
-    (resolve) => {
-      const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1', websocket }, (info) => {
-        const closeMachines = deps.machines?.start(app);
-        resolve({
-          port: info.port,
-          runner,
-          automations,
-          close: () => (clearInterval(check), clearInterval(wakes), closeMachines?.(), server.close()),
-        });
+  return new Promise<{
+    port: number;
+    runner: typeof runner;
+    automations: typeof automations;
+    memory: typeof memory;
+    close: () => void;
+  }>((resolve) => {
+    const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1', websocket }, (info) => {
+      const closeMachines = deps.machines?.start(app);
+      resolve({
+        port: info.port,
+        runner,
+        automations,
+        memory,
+        close: () => (clearInterval(check), clearInterval(wakes), closeMachines?.(), server.close()),
       });
-    },
-  );
+    });
+  });
 }
