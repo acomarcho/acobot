@@ -93,7 +93,7 @@ export function loadItems(db: Db, chatId: string): Item[] {
 }
 
 // The settings saved in the settings table. `hiddenProviders` is a JSON list of provider ids kept out of the picker.
-type SettingKey = keyof Settings | 'hiddenProviders';
+type SettingKey = keyof Settings | 'hiddenProviders' | 'memorySchedule';
 
 // A setting, or '' when it was never set.
 export const getSetting = (db: Db, key: SettingKey) =>

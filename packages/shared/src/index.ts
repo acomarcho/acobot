@@ -156,6 +156,8 @@ const LEVEL_NAMES: Record<string, string> = {
 export const reasoningName = (id: string) => LEVEL_NAMES[id] ?? (id ? id[0].toUpperCase() + id.slice(1) : 'Default');
 
 export type Settings = { claudeModel: string; defaultModel: string; defaultAccess: Access; voiceModel: string };
+export type MemorySchedule = { on: boolean; time: string; engine: Engine; model: string };
+export type MemorySettings = MemorySchedule & { zone: string; nextAt: number };
 
 // When an automation runs: at `time` ('HH:MM', 24 hours) on `days` of the week (0 is Monday, 6 is Sunday), on the
 // server machine's own clock. The first WebSocket message says which clock that is (`utcOffset`).

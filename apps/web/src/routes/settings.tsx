@@ -2,6 +2,7 @@ import {
   ACCESS,
   ENGINES,
   type Engine,
+  type MemorySettings,
   VOICE_PATH,
   type Bot,
   type NewBot,
@@ -31,6 +32,133 @@ function Section({ title, hint, children }: { title: string; hint: string; child
 const field = 'w-full rounded-lg border border-border bg-background px-3 py-2 text-base outline-none md:text-sm';
 
 type Review = { before: string; after: string };
+
+const memoryPath = '/api/settings/memory';
+
+function DailyMemory() {
+  const [saved, setSaved] = useState<MemorySettings>();
+  const [draft, setDraft] = useState<MemorySettings>();
+  const [preview, setPreview] = useState<MemorySettings>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const value = draft ?? saved;
+  const { models } = useModels(value?.engine);
+  const time = value?.time;
+
+  useEffect(() => {
+    request<MemorySettings>(memoryPath).then(setSaved, (err) => setError(err.message));
+  }, []);
+  useEffect(() => {
+    if (!time || time === saved?.time) return;
+    const controller = new AbortController();
+    request<MemorySettings>(`${memoryPath}?time=${time}`, undefined, controller.signal).then(setPreview, (err) => {
+      if (!controller.signal.aborted) setError(err.message);
+    });
+    return () => controller.abort();
+  }, [time, saved?.time]);
+
+  if (!saved || !value) return <p role="status">{error || 'Loading schedule…'}</p>;
+  const next = [saved, preview].find((item) => item?.time === time)?.nextAt;
+  const model = value.model || models?.default || '';
+  const save = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      setSaved(await request<MemorySettings>(memoryPath, { ...value, model }));
+      setDraft(undefined);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <fieldset disabled={busy} className="mt-3 min-w-0 space-y-3 rounded-xl border border-border bg-card p-3 text-sm">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={value.on}
+        className="flex w-full items-center justify-between font-medium"
+        onClick={() => setDraft({ ...value, on: !value.on, time: value.time || saved.time })}
+      >
+        Auto-consolidate memory
+        <Toggle on={value.on} />
+      </button>
+      {value.on && (
+        <>
+          <p className="text-xs text-muted-foreground">
+            Automatically apply daily cleanup to all bots on this machine. Each bot keeps its previous memory in
+            MEMORY.md.bak.
+          </p>
+          <label className="flex items-center justify-between gap-2">
+            Daily at ({value.zone})
+            <input
+              type="time"
+              className="rounded-lg border border-border bg-background px-2 py-1"
+              value={value.time}
+              onChange={(e) => setDraft({ ...value, time: e.target.value })}
+            />
+          </label>
+          {next && (
+            <p className="text-xs text-muted-foreground">
+              In your browser:{' '}
+              {new Date(next).toLocaleString(undefined, {
+                weekday: 'short',
+                hour: '2-digit',
+                minute: '2-digit',
+                hourCycle: 'h23',
+                timeZoneName: 'short',
+              })}
+            </p>
+          )}
+          <label className="flex items-center justify-between gap-2">
+            Harness
+            <select
+              className="rounded-lg border border-border bg-background px-2 py-1"
+              value={value.engine}
+              onChange={(e) => setDraft({ ...value, engine: e.target.value as Engine, model: '' })}
+            >
+              {Object.entries(ENGINES).map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {models?.error ? (
+            <p role="alert" className="text-bad">
+              {models.error}
+            </p>
+          ) : (
+            models && (
+              <ModelPicker
+                models={models.models}
+                value={model}
+                onChange={(id) => setDraft({ ...value, model: id })}
+                className="flex w-full items-center gap-2 rounded-lg border border-border px-3 py-2 text-left [&>span]:flex-1"
+              />
+            )
+          )}
+        </>
+      )}
+      {error && (
+        <p role="alert" className="text-bad">
+          {error}
+        </p>
+      )}
+      {draft && (
+        <button
+          type="button"
+          disabled={!time || (value.on && !model)}
+          onClick={save}
+          className="rounded-lg border border-border px-3 py-1.5 hover:bg-muted disabled:opacity-50"
+        >
+          {busy ? 'Saving…' : 'Save schedule'}
+        </button>
+      )}
+    </fieldset>
+  );
+}
 
 function Memory({ bot, engine }: { bot: Bot; engine: Engine }) {
   const [review, setReview] = useState<Review>();
@@ -560,6 +688,7 @@ function Settings() {
       <Machines />
       <Section title="Bots" hint="Each bot has its own prompt and its own memory. Pick one when you start a chat.">
         <Bots engine={engine} />
+        <DailyMemory />
       </Section>
       <div className="mx-auto max-w-xl px-4 pt-4">
         <div role="group" aria-label="Engine settings" className="flex rounded-xl bg-muted p-1">

@@ -17,7 +17,7 @@ import { automations, chats } from './schema.ts';
 // How often the server looks for automations that are due.
 export const CHECK_MS = 60_000;
 
-const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+export const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 // A time and days as they are kept, or null if they cannot be used.
 export function readSchedule({ time, days }: Partial<Schedule>): Schedule | null {
