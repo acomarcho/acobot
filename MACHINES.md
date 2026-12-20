@@ -37,5 +37,5 @@ If delivery is uncertain, check the chat before sending again.
 For agent handoffs, ask “Have work-laptop check the latest commit with Claude Code and reply here.”
 The agent uses `list_machines`, then `start_chat` with a `machine` and optional `engine`, or
 `list_chats` with a `machine` to find an existing chat. `send_message` takes the complete
-`machineUUID:chatUUID` address, including for replies. Remote chats need matching access. Only
+`machineUUID:chatUUID` address, including for replies. `delete_chat` takes the same address. Remote chats need matching access. Only
 direct pairs are listed; a third machine requires a separate link.

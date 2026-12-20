@@ -175,6 +175,14 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     return c.json({ chat: made.id });
   });
 
+  app.post('/peer/delete', async (c) => {
+    const { chat, access } = await c.req.json();
+    const target = typeof chat === 'string' && runner.chat(chat);
+    if (!target) return c.json({ error: 'Chat not found.' }, 404);
+    if (target.access !== access) return c.json({ error: 'Remote chats need matching access.' }, 403);
+    return (await runner.remove(chat)) ? c.json({ ok: true }) : c.json({ error: 'Chat not found.' }, 404);
+  });
+
   app.post('/api/chats', async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const message = readMessage(body, known);

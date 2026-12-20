@@ -73,7 +73,7 @@ const answer = (value: unknown) => ({ content: [{ type: 'text' as const, text: J
 
 export const chatInstructions = `Use acobot's list_chats to find chats, start_chat to start a separate conversation, and send_message to continue one. Each message starts a turn there and includes your chat ID.
 For another machine use list_machines, then pass machine to start_chat or list_chats. Always keep the full machine:chat address when replying with send_message.
-Use rename_chat when asked to rename a chat. Omit the chat ID for this conversation.
+Use rename_chat when asked to rename a chat. Omit the chat ID for this conversation. Use delete_chat when asked to delete other chats.
 For two-way exchanges, choose a chat with the same access. When you need a reply, ask the other chat to send its result back with send_message, then end your turn. The reply resumes this chat. Don't poll. When asked to reply back, send the result to the chat ID in the message and stop.
 For recurring chats in acobot's Automations tab, use acobot's list_automations, create_automation, edit_automation and delete_automation.`;
 
@@ -122,6 +122,7 @@ export function chatTools(
   ) => Promise<Chat>,
   send: (id: string, message: NewMessage, from: string) => Promise<void>,
   rename: (id: string, title: string) => Chat | undefined,
+  remove: (id: string) => Promise<boolean>,
   automations: Automations,
   machines?: Machines,
 ): ClientMcpTool[] {
@@ -244,6 +245,32 @@ export function chatTools(
         if (!title) throw new Error(`Provide a one-line title of up to ${CHAT_TITLE_MAX} characters.`);
         rename(target.id, title);
         return answer({ chat: target.id, title });
+      },
+    },
+    {
+      name: 'delete_chat',
+      description:
+        'Delete another acobot chat for good, stopping it if busy. Ask first chats cannot delete Full access chats; remote chats need matching access.',
+      inputSchema: {
+        properties: { chat: { type: 'string', description: 'A chat ID or machine:chat address from list_chats.' } },
+        required: ['chat'],
+      },
+      handler: async (args, ctx) => {
+        const from = caller(ctx.sessionID);
+        if (typeof args.chat === 'string' && args.chat.includes(':')) {
+          const [machine, chat] = args.chat.split(':');
+          const target = remote(machine);
+          await target.call('delete', { chat, access: from.access });
+          return answer({ chat: `${target.id}:${chat}`, deleted: true });
+        }
+        const target = typeof args.chat === 'string' && find(args.chat);
+        if (!target) throw new Error('Chat not found.');
+        if (from.id === target.id)
+          throw new Error('A chat cannot delete itself. The user can delete it from the chat list.');
+        if (from.access === 'ask' && target.access === 'full')
+          throw new Error('Ask first chats cannot delete full access chats.');
+        if (!(await remove(target.id))) throw new Error('Chat not found.');
+        return answer({ chat: target.id, deleted: true });
       },
     },
     {
