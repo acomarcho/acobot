@@ -1014,7 +1014,7 @@ export function Messages({
 function ContextBar({ chat }: { chat: Chat }) {
   const { models } = useModels(chat.engine);
   const used = chat.contextUsed;
-  const max = models?.models.find((m) => m.id === chat.model)?.context ?? 0;
+  const max = chat.contextWindow ?? models?.models.find((m) => m.id === chat.model)?.context ?? 0;
   if (used === null || !max) return null;
   return (
     <div

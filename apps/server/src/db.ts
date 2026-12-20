@@ -69,6 +69,7 @@ export const chatCols = {
   model: chats.model,
   reasoning: chats.reasoning,
   contextUsed: chats.contextUsed,
+  contextWindow: chats.contextWindow,
   status: chats.status,
   statusAt: chats.statusAt,
   unread: chats.unread,

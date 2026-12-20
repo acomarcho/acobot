@@ -33,8 +33,10 @@ export type Chat = {
   // default (OpenCode calls it `default`).
   reasoning: string;
   // How many tokens the model's latest call took: what it read plus what it wrote. Null until it answers once since
-  // this was added. The window it fills is the model's `context`.
+  // this was added. The window it fills is `contextWindow`, else the model's `context`.
   contextUsed: number | null;
+  // The window as Claude Code reported it for this chat's model. Null until it answers, and for OpenCode chats.
+  contextWindow: number | null;
   status: Status;
   // When `status` last changed.
   statusAt: number;
