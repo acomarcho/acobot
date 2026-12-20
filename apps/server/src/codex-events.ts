@@ -123,6 +123,16 @@ export function events(emit: (outs: Out[]) => void) {
       asks.set(id, { nativeId, thread: sessionId, turn: p.turnId, expire, answer });
     }
     if (method === 'item/tool/requestUserInput') {
+      // Older MCP prompts omit the arguments and can offer persistent approval.
+      if (
+        p.questions?.some(
+          (q: Wire) => q.id?.startsWith('mcp_tool_call_approval_') || q.header === 'Approve app tool call?',
+        )
+      ) {
+        reply({ answers: {} });
+        note('Codex could not show the complete app request. Declined.', 'error');
+        return;
+      }
       if (!p.questions?.length || p.questions.some((q: Wire) => q.isSecret)) {
         reply({ answers: {} });
         note('Codex requested an unsupported or secret answer.', 'error');
@@ -191,6 +201,7 @@ export function events(emit: (outs: Out[]) => void) {
     if (
       !detail ||
       detail.length > 64000 ||
+      (app && p._meta?.codex_approval_kind === 'mcp_tool_call' && p._meta.tool_params == null) ||
       (patch && (current?.kind !== 'tool' || !current.output || current.output.length >= 64000)) ||
       (p.availableDecisions && !p.availableDecisions.includes('accept'))
     ) {
@@ -207,7 +218,7 @@ export function events(emit: (outs: Out[]) => void) {
       detail,
       output: detail,
       state: 'running',
-      ask: { canAlways: false, requestId: id, sessionId, state: 'pending' },
+      ask: { canAlways: false, scope: permissions ? 'turn' : undefined, requestId: id, sessionId, state: 'pending' },
     };
     save(tool);
     pending(

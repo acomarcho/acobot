@@ -18,6 +18,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   const reply = (result) => send({ id, result });
   if (id == null) continue;
   if (result) {
+    if (id === 'legacy') {
+      finish(result.answers?.mcp_tool_call_approval_mail ? 'approved' : 'declined');
+      continue;
+    }
     if (id === 'question') finish(result.answers.color.answers[0]);
     else if (id === 'approval') finish(result.decision);
     else if (id === 'permissions') finish(result.permissions?.network?.enabled ? 'granted' : 'denied');
@@ -73,7 +77,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       cwd: process.cwd(),
       approvalsReviewer: 'user',
       approvalPolicy: p.approvalPolicy,
-      sandbox: { type: p.sandbox === 'read-only' ? 'readOnly' : 'dangerFullAccess' },
+      activePermissionProfile: p.permissions && !process.env.FIXTURE_IGNORE_PROFILE ? { id: p.permissions } : null,
+      sandbox: { type: p.sandbox === 'danger-full-access' ? 'dangerFullAccess' : 'readOnly' },
     });
   } else if (method === 'thread/goal/set') {
     const goal = { objective: 'Run checks', status: p.status };
@@ -130,7 +135,28 @@ for await (const line of createInterface({ input: process.stdin })) {
     event('thread/tokenUsage/updated', { tokenUsage: { last: { totalTokens: 37 }, modelContextWindow: 100000 } });
     const text = p.input[0]?.text;
     const ask = (id, method, params) => send({ id, method, params: { threadId, turnId: String(turn), ...params } });
-    if (text === 'just in time') finish('Follow-up reply');
+    if (text === 'legacy approval') {
+      event('item/started', {
+        item: {
+          type: 'mcpToolCall',
+          id: 'mail',
+          server: 'demo',
+          tool: 'send_email',
+          arguments: { body: 'x'.repeat(1500), to: 'recipient' },
+        },
+      });
+      ask('legacy', 'item/tool/requestUserInput', {
+        itemId: 'mail',
+        questions: [
+          {
+            id: 'mcp_tool_call_approval_mail',
+            header: 'Approve app tool call?',
+            question: 'Allow send_email?',
+            options: [{ label: 'Allow' }, { label: 'Cancel' }],
+          },
+        ],
+      });
+    } else if (text === 'just in time') finish('Follow-up reply');
     else if (text === 'connector policy') {
       const calendar = approvals?.apps?.calendar;
       finish(

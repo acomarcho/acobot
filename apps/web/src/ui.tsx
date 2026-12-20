@@ -646,7 +646,7 @@ function AskCard({ chatId, part }: { chatId: string; part: Tool }) {
           onClick={() => reply('once')}
           className="rounded-full bg-primary px-3.5 py-1.5 font-medium text-primary-foreground disabled:opacity-50"
         >
-          Allow once
+          {part.ask?.scope === 'turn' ? 'Allow for this turn' : 'Allow once'}
         </button>
         {part.ask?.canAlways !== false && (
           <button

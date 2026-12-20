@@ -122,6 +122,46 @@ test('a native turn can be steered between acceptance and the start notification
   expect(s.chat(id)?.preview).toBe('steered: new instruction');
 });
 
+test('Ask first refuses a resume that falls back to plain read-only without the protected profile', async () => {
+  const s = boot(),
+    id = await s.start('first');
+  await s.wait(id);
+  s.restart();
+  vi.stubEnv('FIXTURE_IGNORE_PROFILE', '1');
+  await s.call(`chats/${id}/messages`, { text: 'again' });
+  await s.wait(id);
+  expect(s.items(id).at(-1)).toMatchObject({ text: expect.stringContaining('requested access') });
+  expect(s.items(id).filter((i) => i.kind === 'message' && i.by === 'bot')).toHaveLength(1);
+});
+
+test('legacy MCP approval questions cannot authorize a call without showing its arguments', async () => {
+  const s = boot(),
+    id = await s.start('legacy approval');
+  await s.wait(id);
+  expect(s.chat(id)?.preview).toBe('declined');
+  expect(s.items(id).some((i) => i.kind === 'form')).toBe(false);
+});
+
+test.each([
+  ['model', 'small persistent null'],
+  ['reasoning', 'astra null priority'],
+  ['speed', 'astra ultra null'],
+])('a follow-up with changed %s waits for a new native turn', async (setting, expected) => {
+  const s = boot(),
+    id = await s.start('ask');
+  await s.wait(id, 'needs');
+  const [tool] = s.pending(id);
+  if (tool.kind !== 'tool' || !tool.ask) throw Error('Missing approval');
+  if (setting === 'model') {
+    await s.call(`chats/${id}/model`, { model: 'small' });
+    await s.call(`chats/${id}/reasoning`, { reasoning: 'persistent' });
+  } else await s.call(`chats/${id}/reasoning`, { [setting]: '' });
+  await s.call(`chats/${id}/messages`, { text: 'new task' });
+  await s.call(`chats/${id}/asks/${tool.ask.requestId}`, { decision: 'reject' });
+  await s.wait(id);
+  expect(s.chat(id)?.preview).toContain(expected);
+});
+
 test('a follow-up rejected just before the completion notification is sent once', async () => {
   const s = boot(),
     id = await s.start('slow start');

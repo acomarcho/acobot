@@ -93,6 +93,7 @@ export type Item = { id: string; at: number; parent?: string } & (
       // chat's own session or one of its subagents'.
       ask?: {
         canAlways?: boolean;
+        scope?: 'turn';
         requestId: string;
         sessionId: string;
         state: 'pending' | 'once' | 'always' | 'reject' | 'expired';

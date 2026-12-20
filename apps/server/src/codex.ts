@@ -1,4 +1,5 @@
 import type { ClientMcpTool } from '@opencode/client/mcp';
+import { join } from 'node:path';
 import { z } from 'zod';
 import { imageType, type Decision, type Status, type Tool } from '@acobot/shared';
 import { appServer, command, skills, withClient, NonSteerableTurn, type Wire } from './codex-client.ts';
@@ -24,43 +25,51 @@ type Host = {
   row: (id: string) => Row | undefined;
   instructions: string;
 };
-function permissions(chat: Row) {
-  const full = chat.access === 'full';
-  return {
-    approvalPolicy: full ? 'never' : 'on-request',
-    approvalsReviewer: 'user',
-    sandbox: full ? 'danger-full-access' : 'read-only',
-  };
-}
+function permissions(chat: Row, home: string, config: Wire) {
+  if (chat.access === 'full')
+    return { approvalPolicy: 'never', approvalsReviewer: 'user', sandbox: 'danger-full-access' };
 
-// Codex resolves tool and linked-account settings before app and server defaults.
-// Only override approval fields, leaving disabled tools and accounts alone.
-function askConfig(config: Wire) {
+  // Codex resolves tool and linked-account settings before app and server defaults.
+  // Only override approval fields, leaving disabled tools and accounts alone.
   const prompt = { default_tools_approval_mode: 'prompt' };
   const user = { ...prompt, approvals_reviewer: 'user' };
   const tools = (entry: Wire) =>
     Object.fromEntries(Object.keys(entry.tools ?? {}).map((name) => [name, { approval_mode: 'prompt' }]));
   const apps = Object.entries<Wire>(config.apps ?? {}).filter(([name]) => name !== '_default');
   return {
-    apps: {
-      _default: user,
-      ...Object.fromEntries(
-        apps.map(([name, app]) => [
+    approvalPolicy: 'on-request',
+    approvalsReviewer: 'user',
+    permissions: 'acobot-ask',
+    config: {
+      // A plain read-only sandbox can be bypassed by saved prefix rules. Codex
+      // must retain the sandbox when a protected file is excluded from reads.
+      'permissions.acobot-ask': {
+        filesystem: { ':root': 'read', [join(process.env.CODEX_HOME || join(home, '.codex'), 'auth.json')]: 'none' },
+        network: { enabled: false },
+      },
+      'features.request_permissions_tool': true,
+      'features.exec_permission_approvals': false,
+      'features.tool_call_mcp_elicitation': true,
+      apps: {
+        _default: user,
+        ...Object.fromEntries(
+          apps.map(([name, app]) => [
+            name,
+            {
+              ...user,
+              tools: tools(app),
+              links: Object.fromEntries(Object.keys(app.links ?? {}).map((link) => [link, user])),
+            },
+          ]),
+        ),
+      },
+      mcp_servers: Object.fromEntries(
+        Object.entries<Wire>(config.mcp_servers ?? {}).map(([name, server]) => [
           name,
-          {
-            ...user,
-            tools: tools(app),
-            links: Object.fromEntries(Object.keys(app.links ?? {}).map((link) => [link, user])),
-          },
+          { ...prompt, tools: tools(server) },
         ]),
       ),
     },
-    mcp_servers: Object.fromEntries(
-      Object.entries<Wire>(config.mcp_servers ?? {}).map(([name, server]) => [
-        name,
-        { ...prompt, tools: tools(server) },
-      ]),
-    ),
   };
 }
 const wakeTool = {
@@ -103,20 +112,27 @@ export function createCodex(host: Host) {
       stopping = false;
     let idle: ReturnType<typeof setTimeout> | undefined;
     let plan = initial.plan;
+    let turnSettings = initial;
     const client = appServer(host.home, receive, fail, access === 'ask' ? ['features.hooks=false'] : []);
     const { request } = client;
     const ready = start();
     async function start() {
       await client.initialize();
-      const { config } = await request('config/read');
+      const { config } = await request('config/read', { cwd: host.home });
       configuredModel = config.model;
       configuredEffort = config.model_reasoning_effort;
       const options = {
         // The process already starts in home. Passing cwd explicitly can make
         // Codex permanently trust this directory when Full access is selected.
-        ...permissions(initial),
-        config: access === 'ask' ? askConfig(config) : undefined,
-        developerInstructions: [initial.brief, host.instructions].join('\n\n'),
+        ...permissions(initial, host.home, config),
+        developerInstructions: [
+          initial.brief,
+          host.instructions,
+          access === 'ask' &&
+            'Use request_permissions for the smallest directory or network access needed this turn. The shell stays sandboxed.',
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
       };
       const dynamicTools = [
         {
@@ -143,7 +159,8 @@ export function createCodex(host: Host) {
         opened.approvalsReviewer !== 'user' ||
         opened.approvalPolicy !== options.approvalPolicy ||
         opened.sandbox?.type !== (access === 'ask' ? 'readOnly' : 'dangerFullAccess') ||
-        (access === 'ask' && opened.sandbox.networkAccess)
+        (access === 'ask' &&
+          (opened.sandbox.networkAccess || opened.activePermissionProfile?.id !== options.permissions))
       )
         throw new Error('Codex could not open this conversation with the requested access.');
       threadId = opened.thread.id;
@@ -423,6 +440,7 @@ export function createCodex(host: Host) {
           throw new Error(`/${name} does not take these attachments or arguments.`);
         if (['compact', 'review'].includes(name) || (name === 'goal' && args && !['pause', 'clear'].includes(args))) {
           await request('thread/settings/update', options);
+          if (!active) turnSettings = chat;
           if (stopping || closed) throw new Error('Codex stopped.');
         }
         switch (name) {
@@ -521,6 +539,7 @@ export function createCodex(host: Host) {
         }
       }
       const before = latestTurn;
+      turnSettings = chat;
       const { turn } = await request('turn/start', {
         ...options,
         input,
@@ -542,8 +561,18 @@ export function createCodex(host: Host) {
         while (queue.length && !exclusiveTurn && !closed && !stopping) {
           // Steering may skip a pending wake, but never another user command.
           const index = active ? queue.findIndex((m) => !m.wake) : 0;
-          if (index < 0 || (active && ['compact', 'review', 'plan'].includes(command(queue[index].text)?.name ?? '')))
-            break;
+          if (index < 0) break;
+          if (active) {
+            const { text, chat } = queue[index];
+            const cmd = command(text);
+            // turn/steer only accepts input. A different model, effort or tier
+            // needs its own turn, just like a change of collaboration mode.
+            const changed =
+              chat.model !== turnSettings.model ||
+              chat.reasoning !== turnSettings.reasoning ||
+              chat.speed !== turnSettings.speed;
+            if (cmd ? ['compact', 'review', 'plan'].includes(cmd.name) : changed) break;
+          }
           const [message] = queue.splice(index, 1);
           try {
             await dispatch(message);
@@ -643,9 +672,10 @@ export function createCodex(host: Host) {
         await withClient(host.home, (c) => c.request('thread/delete', { threadId: chat.sessionId }));
     },
     async fork(chat: Row) {
-      const { thread } = await withClient(host.home, (c) =>
-        c.request('thread/fork', { threadId: chat.sessionId, ...permissions(chat) }),
-      );
+      const { thread } = await withClient(host.home, async (c) => {
+        const { config } = await c.request('config/read', { cwd: host.home });
+        return c.request('thread/fork', { threadId: chat.sessionId, ...permissions(chat, host.home, config) });
+      });
       return thread.id as string;
     },
   };

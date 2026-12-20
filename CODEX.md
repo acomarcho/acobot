@@ -7,6 +7,8 @@ computer's service `PATH`. On a [paired machine](MACHINES.md), pick the machine 
 Pick a model, then open the control next to it for reasoning and speed. The choices come
 from that machine's Codex. **Default** resets reasoning and **Standard** clears the speed
 tier. Switching models drops unsupported choices. Set the default model in **Settings**.
+While Codex works, send a correction to steer it. If you change the model, reasoning or
+speed first, your message waits for the current turn to finish so it can use your choices.
 
 ![Desktop chat with Ultra reasoning and Fast speed](docs/codex/desktop-picker.png)
 
@@ -14,8 +16,9 @@ tier. Switching models drops unsupported choices. Set the default model in **Set
 
 ## Working in a chat
 
-- **Ask first** runs commands in a read-only sandbox. Review requests for broader access
-  in the chat. **Full access** allows unsandboxed commands. Stop active work before switching.
+- **Ask first** runs commands in a read-only sandbox, even with saved command rules.
+  Review requests in the chat. Directory and network grants end with the current turn.
+  **Full access** allows unsandboxed commands. Stop active work before switching.
 - Type `$` for installed skills or `/` for commands and skills. Use `/plan` to toggle
   Plan mode, or `/plan task` to start planning. Answer questions in the chat.
 - `/review` checks uncommitted changes. `/review branch` compares against a base branch.
