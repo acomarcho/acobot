@@ -390,6 +390,26 @@ test('thread groups: wait for access changes and keep the remaining group on eng
   expect(server.runner.groups.list()).toHaveLength(0);
 });
 
+test('thread groups: a caller changing access cannot use its old permissions on another group', async () => {
+  const fake = fakeOpencode('chat');
+  const { post, server } = await boot(fake.oc);
+  const { body: me } = await post('/api/chats', { text: 'Coordinator', model: MODEL, access: 'full' });
+  const session = fake.sessionId();
+  const call = (tool: string, args = {}) => fake.useTool(tool, args, session);
+  const { group } = await call('create_group', { name: 'Other work' });
+  const { chat } = await call('start_chat', { text: 'Worker', group });
+  const changing = server.runner.setAccess(me.id, 'ask');
+  const deletion = call('delete_group', { group, deleteChats: true });
+  const creation = call('start_chat', { group, text: 'More' });
+  await Promise.all([
+    changing,
+    expect(deletion).rejects.toThrow(/in progress/),
+    expect(creation).rejects.toThrow(/in progress/),
+  ]);
+  expect(server.runner.chat(chat)?.groupId).toBe(group);
+  expect(fake.calls.create).toHaveLength(2);
+});
+
 test('thread groups: a paired agent controls remote groups without mixing machines or access', async () => {
   const { vm, work } = await linked();
   const { body: local } = await vm.post('/api/chats', { text: 'Local', access: 'ask', model: MODEL });

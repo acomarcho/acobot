@@ -152,6 +152,8 @@ export function chatTools(
     const id = session && chatOf(session);
     const from = id && find(id);
     if (!from) throw new Error('Calling chat not found.');
+    // All local and paired actions below derive their permissions from this row.
+    groups.checkChat(from);
     return from;
   }
   function editable(session: string | undefined, id: unknown) {
