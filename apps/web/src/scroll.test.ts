@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import { follows, markerWindow } from './scroll';
+import { follows, markerPreview, markerWindow } from './scroll';
 
 test('jump window follows the reader and clamps at both ends, including shorter touch lists', () => {
   const turns = Array.from({ length: 200 }, (_, i) => i + 1);
@@ -8,6 +8,28 @@ test('jump window follows the reader and clamps at both ends, including shorter 
   expect(markerWindow(turns, 199, 31)).toEqual(turns.slice(169));
   expect(markerWindow(turns, 99, 5)).toEqual([98, 99, 100, 101, 102]);
   expect(markerWindow([1, 2], 1, 31)).toEqual([1, 2]);
+});
+test('the message list shows what another chat sent, not its header', () => {
+  // Markers are the first 120 characters, the way the server stores them.
+  const relayed =
+    'From acobot chat 7f0e7ae2-e7aa-409d-b19e-61fe82130c91:\nIdea: Pull tab + list (worktree ~/rail-work/pull-tab)'.slice(
+      0,
+      120,
+    );
+  expect(markerPreview(relayed)).toEqual({
+    relayed: true,
+    text: 'Idea: Pull tab + list (worktree ~/rail-work/pull-tab)',
+  });
+  expect(markerPreview('From acobot chat acobox:28d85209-36b8-4086-87d1-40ecc5f9f956:\nDone.').text).toBe('Done.');
+  expect(markerPreview('pull tab + list is nice actually')).toEqual({
+    relayed: false,
+    text: 'pull tab + list is nice actually',
+  });
+  expect(markerPreview('From acobot chat is a phrase I typed myself')).toEqual({
+    relayed: false,
+    text: 'From acobot chat is a phrase I typed myself',
+  });
+  expect(markerPreview('')).toEqual({ relayed: false, text: 'Attachment' });
 });
 // A chat's scroll box the way useStickToBottom drives it: new text makes the page taller and, while following,
 // jumps to the bottom (remembering where it landed). The reader's scrolls come in as scroll events.

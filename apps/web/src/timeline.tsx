@@ -1,5 +1,5 @@
 import type { Chat, ChatPage, UserMarker } from '@acobot/shared';
-import { ArrowDown } from 'lucide-react';
+import { ArrowDown, X } from 'lucide-react';
 import {
   memo,
   type RefObject,
@@ -10,7 +10,8 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { markerWindow } from './scroll';
+import { clock, dayOf } from './days';
+import { markerPreview, markerWindow } from './scroll';
 import { request, useApp } from './store';
 import { Messages, useStickToBottom } from './ui';
 import { mergeItems } from './feed';
@@ -164,7 +165,7 @@ function Window({ chat, latest, target, jump, markers }: TimelineProps & { lates
   );
   const more = 'mx-auto block rounded-full px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted';
   return (
-    <div className="flex min-h-0 flex-1">
+    <div className="relative flex min-h-0 flex-1">
       <div ref={ref} onScroll={scrolled} onWheel={onWheel} className="min-h-0 flex-1 overflow-y-auto scroll-thin">
         <div className="px-3 py-4 md:px-6">
           {error && (
@@ -300,39 +301,123 @@ function JumpRail({
       behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
     });
   }
+  const toBottom = (!bottom || gap) && (
+    <button
+      aria-label="Scroll to bottom"
+      onClick={latest}
+      className="grid size-10 place-items-center rounded-full border border-border bg-background hover:bg-muted"
+    >
+      <ArrowDown className="size-4" />
+    </button>
+  );
   return (
-    <nav aria-label="Chat navigation" className="flex w-10 shrink-0 flex-col items-center pb-1">
-      <div className="flex min-h-0 flex-1 flex-col justify-center">
-        {markerWindow(markers, active, count).map((marker) => {
-          const current = marker === markers[active];
-          const preview = marker.text.slice(0, 120) || 'Attachment';
-          return (
+    <>
+      <nav aria-label="Chat navigation" className="hidden w-10 shrink-0 flex-col items-center pb-1 md:flex">
+        <div className="flex min-h-0 flex-1 flex-col justify-center">
+          {markerWindow(markers, active, count).map((marker) => {
+            const current = marker === markers[active];
+            const preview = marker.text.slice(0, 120) || 'Attachment';
+            return (
+              <button
+                key={marker.id}
+                title={preview}
+                aria-label={`Jump to: ${preview}`}
+                aria-current={current || undefined}
+                className="group grid h-10 w-10 place-items-center md:h-4 pointer-coarse:h-10"
+                onClick={() => pick(marker)}
+              >
+                <span
+                  className={`h-0.5 rounded-full group-hover:bg-foreground ${current ? 'w-5 bg-foreground' : 'w-2.5 bg-muted-foreground/40'}`}
+                />
+              </button>
+            );
+          })}
+        </div>
+        <div className="h-10">{toBottom}</div>
+      </nav>
+      <PullTab markers={markers} active={active} pick={pick} />
+      {toBottom && <div className="absolute right-3 bottom-3 rounded-full shadow-md md:hidden">{toBottom}</div>}
+    </>
+  );
+}
+
+const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+const stamp = (at: number) => (dayOf(at) === dayOf(Date.now()) ? clock(at) : `${shortDate.format(at)}, ${clock(at)}`);
+
+// Phones have no room for the rail. A slim tab in the page's right padding opens a list of your messages instead.
+// Tap it or swipe left from it; picking a row jumps there and closes the list.
+function PullTab({ markers, active, pick }: { markers: UserMarker[]; active: number; pick: (m: UserMarker) => void }) {
+  const panel = useRef<HTMLDialogElement>(null);
+  const start = useRef<number | null>(null);
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    if (!open) return;
+    panel.current?.showModal();
+    panel.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'center' });
+  }, [open]);
+  if (!markers.length) return null;
+  return (
+    <>
+      <button
+        aria-label="Your messages"
+        onClick={() => setOpen(true)}
+        onPointerDown={(e) => (start.current = e.clientX)}
+        onPointerMove={(e) => {
+          if (start.current !== null && start.current - e.clientX > 16) {
+            start.current = null;
+            setOpen(true);
+          }
+        }}
+        onPointerUp={() => (start.current = null)}
+        className="absolute top-1/2 right-0 grid h-16 w-3 -translate-y-1/2 touch-none place-items-center md:hidden"
+      >
+        <span className="h-12 w-1 rounded-full bg-muted-foreground/70" />
+      </button>
+      {open && (
+        <dialog
+          ref={panel}
+          aria-label="Your messages"
+          onClose={() => setOpen(false)}
+          onClick={(e) => e.target === panel.current && panel.current?.close()}
+          className="fixed inset-y-0 right-0 left-auto m-0 flex h-dvh max-h-none w-[85vw] max-w-sm flex-col border-l border-border bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-foreground shadow-xl transition-transform duration-200 backdrop:bg-black/40 starting:translate-x-full md:hidden"
+        >
+          <div className="flex shrink-0 items-center gap-2 border-b border-border py-1 pr-1 pl-4">
+            <p className="flex-1 text-sm font-medium">
+              Your messages <span className="text-muted-foreground">{markers.length}</span>
+            </p>
             <button
-              key={marker.id}
-              title={preview}
-              aria-label={`Jump to: ${preview}`}
-              aria-current={current || undefined}
-              className="group grid h-10 w-10 place-items-center md:h-4 pointer-coarse:h-10"
-              onClick={() => pick(marker)}
+              aria-label="Close"
+              onClick={() => panel.current?.close()}
+              className="grid size-10 place-items-center rounded-full hover:bg-muted"
             >
-              <span
-                className={`h-0.5 rounded-full group-hover:bg-foreground ${current ? 'w-5 bg-foreground' : 'w-2.5 bg-muted-foreground/40'}`}
-              />
+              <X className="size-4" />
             </button>
-          );
-        })}
-      </div>
-      <div className="h-10">
-        {(!bottom || gap) && (
-          <button
-            aria-label="Scroll to bottom"
-            onClick={latest}
-            className="grid size-10 place-items-center rounded-full border border-border bg-background hover:bg-muted"
-          >
-            <ArrowDown className="size-4" />
-          </button>
-        )}
-      </div>
-    </nav>
+          </div>
+          <ol className="min-h-0 flex-1 overflow-y-auto py-1">
+            {markers.map((marker, i) => {
+              const preview = markerPreview(marker.text);
+              return (
+                <li key={marker.id}>
+                  <button
+                    aria-current={i === active || undefined}
+                    onClick={() => {
+                      panel.current?.close();
+                      pick(marker);
+                    }}
+                    className="flex w-full flex-col gap-0.5 px-4 py-2.5 text-left text-sm hover:bg-muted aria-[current]:bg-muted aria-[current]:font-medium"
+                  >
+                    <span className="line-clamp-2">{preview.text}</span>
+                    <span className="text-xs font-normal text-muted-foreground">
+                      {stamp(marker.at)}
+                      {preview.relayed && ' · from another chat'}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </dialog>
+      )}
+    </>
   );
 }
