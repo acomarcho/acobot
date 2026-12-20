@@ -222,6 +222,28 @@ test('a restart expires pending prompts and explains the interruption', async ()
   await runner.stop(id);
 });
 
+test('a stopped Claude chat retained after a failed group deletion no longer waits for approval', async () => {
+  const { db, runner, start } = serve(async function* (opts) {
+    await opts.canUseTool!(
+      'Bash',
+      { command: 'pwd' },
+      { requestId: crypto.randomUUID(), toolUseID: 'ask', signal: new AbortController().signal },
+    );
+    yield done;
+  });
+  const id = await start();
+  await vi.waitFor(() => expect(runner.chat(id)?.status).toBe('needs'));
+  await runner.groups.run('create_group', { name: 'Review' }, 'ask', id);
+  const group = runner.groups.list()[0].id;
+  await runner.groups.run('move_chat', { group }, 'ask', id);
+  vi.mocked(deleteSession).mockRejectedValueOnce(new Error('Permission denied'));
+  await expect(runner.groups.run('delete_group', { group, deleteChats: true }, 'ask', id)).rejects.toThrow(
+    'Permission denied',
+  );
+  expect(runner.chat(id)).toMatchObject({ groupId: group, status: 'idle' });
+  expect(pendingItems(db, id)).toEqual([]);
+});
+
 test('Claude can start, read and message a chat and manage its own automations', async () => {
   const { start, runner, automations, post } = serve(async function* () {
     yield done;

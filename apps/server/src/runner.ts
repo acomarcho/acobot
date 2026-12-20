@@ -939,7 +939,12 @@ ${memory}`;
           else await client().session.remove({ sessionID: chat.sessionId });
         } catch (err) {
           if (!isSessionNotFoundError(err)) {
-            if (deletingGroup) throw err;
+            if (deletingGroup) {
+              // Claude closes the running process before attempting to delete its transcript.
+              if (chat.engine === 'claude' && chat.status !== 'idle')
+                interrupted(chatId, 'Claude Code stopped, but the chat could not be deleted.');
+              throw err;
+            }
             console.error('Could not remove a session:', (err as Error).message);
           }
         }

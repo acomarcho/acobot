@@ -525,7 +525,7 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     WS_PATH,
     upgradeWebSocket((c) => ({
       onOpen(_, ws) {
-        hub.add(ws, !!c.env?.peer);
+        hub.add(ws, !!c.env?.peer, c.req.query('groups') === '1');
         hub.send(ws, {
           type: 'hello',
           chats: listChats(db),

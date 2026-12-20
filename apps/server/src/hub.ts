@@ -6,12 +6,15 @@ type Socket = { send(data: string): void };
 export function createHub() {
   const sockets = new Map<Socket, string | null>();
   const chatOnly = new WeakSet<Socket>();
+  // Older tabs and paired browsers only understand the original chat events.
+  const groupUpdates = new WeakSet<Socket>();
   const send = (socket: Socket, event: ServerEvent) => socket.send(JSON.stringify(event));
   return {
     send,
     connected: () => sockets.size > 0,
-    add(socket: Socket, remote = false) {
+    add(socket: Socket, remote: boolean, groups: boolean) {
       if (remote) chatOnly.add(socket);
+      if (groups) groupUpdates.add(socket);
       sockets.set(socket, null);
     },
     remove: (socket: Socket) => sockets.delete(socket),
@@ -21,6 +24,7 @@ export function createHub() {
     toAll(event: ServerEvent) {
       for (const socket of sockets.keys()) {
         if ((event.type === 'automation' || event.type === 'automation-gone') && chatOnly.has(socket)) continue;
+        if (event.type === 'groups' && !groupUpdates.has(socket)) continue;
         send(socket, event);
       }
     },

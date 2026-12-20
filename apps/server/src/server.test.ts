@@ -397,6 +397,12 @@ test('thread groups: a paired agent controls remote groups without mixing machin
   const call = (name: string, args = {}) => vm.engine.useTool(name, { machine: 'work', ...args }, session);
   const here = await vm.engine.useTool('create_group', { name: 'Ideas' }, session);
   const { group } = await call('create_group', { name: 'Ideas' });
+  // An older paired UI cannot handle new event types. It should still see ordinary chat updates.
+  const legacy = new WebSocket((vm.base + vm.remote).replace('http', 'ws') + '/ws');
+  closers.push(() => legacy.close());
+  const events: string[] = [];
+  legacy.on('message', (data) => events.push(JSON.parse(String(data)).type));
+  await until(() => events.includes('hello'));
   const b = await browser(vm.base + vm.remote);
   const { chat } = await call('start_chat', { text: 'Remote', group });
   const id = chat.split(':')[1];
@@ -419,6 +425,8 @@ test('thread groups: a paired agent controls remote groups without mixing machin
   await work.server.runner.setAccess(id, 'ask');
   await call('delete_group', { group, deleteChats: true });
   await until(() => !b.groups.has(group) && !b.chats.has(id));
+  await until(() => events.includes('deleted'));
+  expect(events).not.toContain('groups');
   expect(vm.server.runner.groups.list()).toMatchObject([{ id: here.group }]);
   expect(vm.server.runner.chat(local.id)).toBeDefined();
 });
@@ -528,7 +536,7 @@ test('machine links reject administration, indirect access, browser sender forge
 
 // A browser: keeps the chat list and the items of the chat it has open, like the web app does.
 async function browser(base: string) {
-  const ws = new WebSocket(base.replace('http', 'ws') + '/ws');
+  const ws = new WebSocket(base.replace('http', 'ws') + '/ws?groups=1');
   closers.push(() => ws.close());
   const state = {
     chats: new Map<string, Chat>(),

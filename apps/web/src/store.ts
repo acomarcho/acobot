@@ -173,7 +173,7 @@ export function useAppState() {
       let stopped = false;
       let delay = 1000;
       const connect = () => {
-        const ws = new WebSocket(location.origin.replace(/^http/, 'ws') + endpoint(owner, WS_PATH));
+        const ws = new WebSocket(location.origin.replace(/^http/, 'ws') + endpoint(owner, WS_PATH) + '?groups=1');
         socket = ws;
         ws.onmessage = (message) => {
           if (stopped) return;
