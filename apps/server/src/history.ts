@@ -3,7 +3,15 @@
 // The `history` table they search is kept by the triggers in drizzle/0007_history.sql.
 import type { ClientMcpTool } from '@opencode/client/mcp';
 import { eq, sql } from 'drizzle-orm';
-import { CHAT_TITLE_MAX, type Chat, type Engine, type Item, type Model, type NewMessage } from '@acobot/shared';
+import {
+  CHAT_TITLE_MAX,
+  ENGINES,
+  type Chat,
+  type Engine,
+  type Item,
+  type Model,
+  type NewMessage,
+} from '@acobot/shared';
 import { listChats, type Db } from './db.ts';
 import { chats } from './schema.ts';
 import { readAutomationFields, type Automations } from './automations.ts';
@@ -81,7 +89,7 @@ For recurring chats in acobot's Automations tab, use acobot's list_automations, 
 
 const engineField = {
   type: 'string',
-  enum: ['opencode', 'claude'],
+  enum: Object.keys(ENGINES),
   description: 'Defaults to the current chat’s engine.',
 };
 const machineField = {
@@ -307,7 +315,7 @@ export function chatTools(
         return answer({
           engine,
           default: fallback,
-          models: models.map(({ id, name, levels }) => ({ id, name, levels })),
+          models: models.map(({ id, name, levels, speeds }) => ({ id, name, levels, speeds })),
         });
       },
     },
@@ -326,6 +334,7 @@ export function chatTools(
             description: 'ID from list_models for that engine. Omit to use its default from Settings.',
           },
           reasoning: { type: 'string', description: 'Reasoning level supported by the model. Omit for its default.' },
+          speed: { type: 'string', description: 'Codex speed ID from list_models. Omit for standard.' },
         },
         required: ['text'],
       },
@@ -342,6 +351,7 @@ export function chatTools(
               engine: args.engine ?? from.engine,
               model: args.model,
               reasoning: args.reasoning,
+              speed: args.speed,
             }),
           );
           return answer({ chat: `${target.id}:${made.chat}` });
@@ -384,9 +394,17 @@ export function chatTools(
       description: 'Schedule a recurring acobot chat with this bot, model, reasoning and access. Enabled by default.',
       inputSchema: { properties: fields, required: ['text', 'time', 'days'] },
       handler: (args, ctx) => {
-        const { engine, botId, model, reasoning, access } = caller(ctx.sessionID);
+        const { engine, botId, model, reasoning, access, speed } = caller(ctx.sessionID);
         return answer(
-          automations.add({ ...automationFields({ on: true, ...args }), engine, botId, model, reasoning, access }),
+          automations.add({
+            ...automationFields({ on: true, ...args }),
+            engine,
+            botId,
+            model,
+            reasoning,
+            access,
+            speed,
+          }),
         );
       },
     },

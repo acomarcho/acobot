@@ -10,8 +10,9 @@ import { bots } from './schema.ts';
 // stays the same for every turn (and OpenCode's prompt cache keeps working).
 const memoryNote = (
   file: string,
+  codex: boolean,
 ) => `Your memory is the file ${file}. It is shown below as it was when this chat started.
-When you learn something worth keeping for later chats (about the user, what they like, ongoing work, decisions), add it to that file with your edit tool. Keep it short and tidy: one fact per line, and remove what is no longer true. You may change it without asking. Changes show up from your next chat on.
+When you learn something worth keeping for later chats (about the user, what they like, ongoing work, decisions), add it to that file with your edit tool. Keep it short and tidy: one fact per line, and remove what is no longer true. ${codex ? 'Request approval if the sandbox requires it.' : 'You may change it without asking.'} Changes show up from your next chat on.
 Your past chats with the user are kept too. When the user mentions something that is neither in this chat nor in your memory, look it up before answering: search them with acobot's search_chats tool, then read the best match with its read_chat tool.`;
 
 // The bots, kept in the database, and their memory: one file per bot, `<dir>/<id>/MEMORY.md`.
@@ -65,11 +66,11 @@ export function openBots(db: Db, dir: string) {
     },
     // What a chat with `bot` starts with: its prompt, where its memory lives, then the memory as it is now.
     // The file is made, empty, on the bot's first chat.
-    brief(bot: Bot) {
+    brief(bot: Bot, codex = false) {
       mkdirSync(dirname(bot.memory), { recursive: true });
       writeFileSync(bot.memory, '', { flag: 'a' });
       const memory = readFileSync(bot.memory, 'utf8').trim();
-      return `${bot.prompt}\n\n${memoryNote(bot.memory)}\n\n<memory>\n${memory}\n</memory>`;
+      return `${bot.prompt}\n\n${memoryNote(bot.memory, codex)}\n\n<memory>\n${memory}\n</memory>`;
     },
   };
 }

@@ -23,6 +23,13 @@ test('a slash that starts the message suggests the commands, then every skill', 
   expect(typed('  \n/')?.names).toHaveLength(LIST.length);
 });
 
+test('Codex dollar mentions offer only skills and replace the complete word', () => {
+  expect(suggest(LIST, '$com', 4, true)?.items.map((item) => item.name)).toEqual(['computer-use']);
+  expect(suggest(LIST, 'use $cave', 9, true)?.start).toBe(4);
+  expect(suggest(LIST, '$com', 4)).toBeNull();
+  expect(suggest(LIST, '/com', 4, true)?.items[0].name).toBe('compact');
+});
+
 test('a slash later in the message suggests skills only', () => {
   expect(typed('make it short /conc')).toEqual({ start: 14, names: ['concise-mode'] });
   expect(typed('first line\n/cave')).toEqual({ start: 11, names: ['caveman'] });

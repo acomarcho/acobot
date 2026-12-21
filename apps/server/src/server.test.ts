@@ -14,7 +14,7 @@ import {
 } from '@acobot/shared';
 import Database from 'better-sqlite3';
 import { eq } from 'drizzle-orm';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
@@ -260,6 +260,40 @@ test('paired agents use the destination memory and reply to the original chat wi
   await expect(
     vm.engine.useTool('start_chat', { machine: 'unknown', text: 'No local fallback' }, session),
   ).rejects.toThrow(/not linked/);
+});
+
+test('a paired Codex chat uses the destination catalog and replies across engines', async ({ onTestFinished }) => {
+  const { vm, work } = await linked();
+  cpSync(fileURLToPath(new URL('./fixtures/codex.mjs', import.meta.url)), join(work.home, 'codex'));
+  chmodSync(join(work.home, 'codex'), 0o700);
+  vi.stubEnv('PATH', `${work.home}:${process.env.PATH}`);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const { body: source } = await vm.post('/api/chats', { text: 'Check', access: 'ask', model: MODEL });
+  const session = vm.engine.sessionId();
+  const target = { machine: 'work', engine: 'codex' };
+  expect(await vm.engine.useTool('list_models', target, session)).toMatchObject({
+    default: 'astra',
+    models: expect.arrayContaining([expect.objectContaining({ speeds: [{ id: 'priority', name: 'Fast' }] })]),
+  });
+  const { chat } = await vm.engine.useTool(
+    'start_chat',
+    { ...target, text: 'reply to sender', reasoning: 'ultra', speed: 'priority' },
+    session,
+  );
+  const [owner, id] = chat.split(':');
+  expect(owner).toBe(work.id);
+  expect(work.server.runner.chat(id)).toMatchObject({
+    engine: 'codex',
+    access: 'ask',
+    reasoning: 'ultra',
+    speed: 'priority',
+  });
+  await vi.waitFor(() =>
+    expect(JSON.stringify(loadItems(vm.db, source.id))).toContain(`From acobot chat ${chat}:\\nremote report`),
+  );
+  expect((await vm.post(`${vm.remote}/api/chats/${id}/reasoning`, { speed: '' })).body.speed).toBe('');
 });
 
 test('thread groups: a coordinator starts ten explorations, extracts one and deletes itself last after restart', async () => {

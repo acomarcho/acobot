@@ -1,5 +1,6 @@
 import {
   ACCESS,
+  codexAskHint,
   CHAT_TITLE_MAX,
   ENGINES,
   type Engine,
@@ -46,6 +47,7 @@ import {
   Terminal,
   Trash2,
   Wrench,
+  Zap,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -71,7 +73,7 @@ import { request, type SidebarGroup, useApp, useBots, useModels } from './store'
 import { follows } from './scroll';
 import { components as shownComponents, shownPlugins } from './shown';
 import { fileUrl, isImage, uploadFile } from './upload';
-import { useOwner } from './machines';
+import { scoped, useOwner } from './machines';
 import { useVoice } from './voice';
 import { tokens } from './usage';
 
@@ -628,12 +630,14 @@ function AskCard({ chatId, part }: { chatId: string; part: Tool }) {
           ? 'Run command'
           : ['edit', 'write', 'patch'].includes(part.name)
             ? 'Change a file'
-            : `Use ${part.name}`}
+            : part.name.startsWith('Allow ')
+              ? part.name
+              : `Use ${part.name}`}
         <span className="ml-auto flex items-center gap-1.5 text-xs font-normal text-warn">
           <span className="size-1.5 rounded-full bg-warn" /> Needs approval
         </span>
       </div>
-      <pre className="mt-2 rounded-lg bg-background/60 px-2.5 py-2 font-mono text-xs break-all whitespace-pre-wrap">
+      <pre className="mt-2 max-h-72 overflow-auto rounded-lg bg-background/60 px-2.5 py-2 font-mono text-xs break-all whitespace-pre-wrap">
         {part.detail}
       </pre>
       <div className="mt-3 flex flex-wrap gap-2 text-sm">
@@ -642,7 +646,7 @@ function AskCard({ chatId, part }: { chatId: string; part: Tool }) {
           onClick={() => reply('once')}
           className="rounded-full bg-primary px-3.5 py-1.5 font-medium text-primary-foreground disabled:opacity-50"
         >
-          Allow once
+          {part.ask?.scope === 'turn' ? 'Allow for this turn' : 'Allow once'}
         </button>
         {part.ask?.canAlways !== false && (
           <button
@@ -1104,7 +1108,17 @@ function Blocks({ chatId, blocks, target }: { chatId: string; blocks: Block[]; t
 // ---------- Composer ----------
 
 // Only the shield shows, to keep the box small. Its name and what it means are in the tooltip and for screen readers.
-function AccessPill({ access, onChange }: { access: Access; onChange: (a: Access) => void }) {
+function AccessPill({
+  access,
+  onChange,
+  codex,
+  disabled,
+}: {
+  access: Access;
+  onChange: (a: Access) => void;
+  codex: boolean;
+  disabled: boolean;
+}) {
   const full = access === 'full';
   const Icon = full ? ShieldAlert : ShieldCheck;
   const mode = ACCESS.find((a) => a.id === access)!;
@@ -1113,7 +1127,10 @@ function AccessPill({ access, onChange }: { access: Access; onChange: (a: Access
       type="button"
       onClick={() => onChange(full ? 'ask' : 'full')}
       aria-label={mode.name}
-      title={`${mode.name}: ${mode.hint}`}
+      disabled={disabled}
+      title={
+        disabled ? 'Stop Codex before changing access' : `${mode.name}: ${codex && !full ? codexAskHint : mode.hint}`
+      }
       className={`grid size-8 shrink-0 place-items-center rounded-full ${full ? 'bg-warn/15 text-warn' : 'text-muted-foreground hover:bg-muted'}`}
     >
       <Icon className="size-4" />
@@ -1121,8 +1138,24 @@ function AccessPill({ access, onChange }: { access: Access; onChange: (a: Access
   );
 }
 
-// The engine's own mark: Claude's orange spark, or OpenCode's square.
+// The engine's own mark.
 export function EngineLogo({ engine, className }: { engine: Engine; className?: string }) {
+  if (engine === 'codex')
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        className={className}
+        aria-hidden
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M7 19a5.5 5.5 0 0 1-2.2-10.54A7.4 7.4 0 0 1 19 9a5.1 5.1 0 0 1-1.9 10Z" />
+        <path d="m8 10 2.5 2.5L8 15m5 0h3" />
+      </svg>
+    );
   if (engine === 'claude')
     return (
       <svg viewBox="0 0 24 24" className={className} aria-hidden>
@@ -1154,10 +1187,10 @@ function EnginePill({ value, onChange }: { value: Engine; onChange?: (engine: En
   return (
     <label
       title={ENGINES[value]}
-      className="relative flex shrink-0 items-center gap-0.5 rounded-full px-2 py-1.5 text-muted-foreground has-[select]:hover:bg-muted"
+      className="relative flex shrink-0 items-center gap-0.5 rounded-full px-2 py-1.5 text-muted-foreground has-[select]:hover:bg-muted @max-[350px]:px-1"
     >
-      <EngineLogo engine={value} className="size-4" />
-      <span className="sr-only">{ENGINES[value]}</span>
+      <EngineLogo engine={value} className={value === 'codex' ? 'size-4 @max-[310px]:hidden' : 'size-4'} />
+      <span className={value === 'codex' ? 'pl-1 text-xs @max-[310px]:pl-0' : 'sr-only'}>{ENGINES[value]}</span>
       {onChange && (
         <>
           <ChevronDown className="size-3.5 shrink-0" />
@@ -1183,9 +1216,9 @@ function EnginePill({ value, onChange }: { value: Engine; onChange?: (engine: En
 // that it only says which bot it is, since a chat keeps its bot.
 function BotPill({ bots, value, onChange }: { bots: Bot[]; value: string; onChange?: (id: string) => void }) {
   return (
-    <label className="relative flex min-w-0 shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-xs text-muted-foreground has-[select]:hover:bg-muted">
-      <BotIcon className="size-3.5 shrink-0" />
-      <span className="max-w-28 truncate">{bots.find((b) => b.id === value)?.name}</span>
+    <label className="relative flex min-w-0 shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-xs text-muted-foreground has-[select]:hover:bg-muted @max-[350px]:px-1">
+      <BotIcon className="size-3.5 shrink-0 @max-[350px]:hidden" />
+      <span className="max-w-28 truncate @max-[350px]:max-w-24">{bots.find((b) => b.id === value)?.name}</span>
       {onChange && (
         <>
           <ChevronDown className="size-3.5 shrink-0" />
@@ -1216,18 +1249,22 @@ function Popup({
   onClose,
   up,
   children,
+  right,
 }: {
   open: boolean;
   onClose: () => void;
   up?: boolean;
   children: ReactNode;
+  right?: boolean;
 }) {
-  // Escape closes the list, also when nothing in it has the focus. In a dialog it closes that too, since the browser
-  // handles the key as well.
+  // Escape dismisses the picker without discarding an automation being edited behind it.
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -1237,7 +1274,7 @@ function Popup({
     <>
       <div onClick={onClose} className="fixed inset-0 z-30 bg-black/40 md:bg-transparent" />
       <div
-        className={`fixed inset-x-0 bottom-0 z-40 flex max-h-[75dvh] flex-col rounded-t-2xl border border-border bg-card pb-[env(safe-area-inset-bottom)] shadow-xl md:absolute md:inset-x-auto md:left-0 md:max-h-96 md:w-full md:min-w-80 md:rounded-xl md:pb-0 ${up ? 'md:top-auto md:bottom-full md:mb-2' : 'md:top-full md:bottom-auto md:mt-2'}`}
+        className={`fixed inset-x-0 bottom-0 z-40 flex max-h-[75dvh] flex-col rounded-t-2xl border border-border bg-card pb-[env(safe-area-inset-bottom)] shadow-xl md:absolute md:inset-x-auto ${right ? 'md:right-0' : 'md:left-0'} md:max-h-96 md:w-full md:min-w-80 md:rounded-xl md:pb-0 ${up ? 'md:top-auto md:bottom-full md:mb-2' : 'md:top-full md:bottom-auto md:mt-2'}`}
       >
         {children}
       </div>
@@ -1301,7 +1338,7 @@ export function ModelPicker({
   return (
     <div className="relative min-w-0">
       <button type="button" onClick={toggle} aria-expanded={open} className={className}>
-        <Sparkles className="size-3.5 shrink-0" />
+        <Sparkles className="size-3.5 shrink-0 @max-[350px]:hidden" />
         <span className="truncate">{nameOf(models, value)}</span>
         <ChevronDown className="size-3.5 shrink-0" />
       </button>
@@ -1408,6 +1445,121 @@ export function ReasoningPicker({
   );
 }
 
+// A single control for the two independent Codex choices, even on a narrow phone.
+export function CodexOptions({
+  model,
+  reasoning,
+  speed,
+  onReasoning,
+  onSpeed,
+  up,
+}: {
+  model: Model;
+  reasoning: string;
+  speed: string;
+  onReasoning: (value: string) => void;
+  onSpeed: (value: string) => void;
+  up?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const speeds = model.speeds ?? [];
+  if (!model.levels.length && !speeds.length) return null;
+  const current = speeds.find((s) => s.id === speed);
+  const level = reasoningName(reasoning || model.defaultLevel || '');
+  return (
+    <div className="relative shrink-0">
+      <button
+        type="button"
+        aria-label="Reasoning and speed"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className={
+          up
+            ? 'flex items-center gap-1.5 rounded-full px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted aria-expanded:bg-muted @max-[350px]:gap-1 @max-[350px]:px-1'
+            : 'flex w-full items-center gap-2 rounded-xl border border-border px-3 py-2 text-sm'
+        }
+      >
+        {!!model.levels.length && (
+          <>
+            <Brain className="size-3.5 @max-[350px]:hidden" />
+            {level}
+          </>
+        )}
+        {!!speeds.length && (
+          <span className={`flex items-center gap-1 ${current ? 'text-amber-600 dark:text-amber-400' : ''}`}>
+            <Zap className={`size-3.5 ${current ? 'fill-current' : ''}`} />
+            {(current || !up || !model.levels.length) && (current?.name ?? 'Standard')}
+          </span>
+        )}
+        <ChevronDown className="size-3.5" />
+      </button>
+      <Popup open={open} onClose={() => setOpen(false)} up={up} right={up}>
+        <div className="space-y-4 overflow-y-auto p-4">
+          {!!model.levels.length && (
+            <div role="group" aria-label="Reasoning level">
+              <div className="mb-2 flex items-center gap-2 text-sm font-medium">
+                <Brain className="size-4" />
+                Reasoning
+                <button
+                  type="button"
+                  onClick={() => onReasoning('')}
+                  aria-pressed={!reasoning}
+                  className="ml-auto rounded-full border border-border px-2.5 py-1 text-xs font-normal text-muted-foreground hover:bg-muted aria-pressed:bg-muted aria-pressed:text-foreground"
+                >
+                  Default{model.defaultLevel && ` · ${reasoningName(model.defaultLevel)}`}
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {model.levels.map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={value === reasoning}
+                    className="grow basis-[30%] rounded-lg border border-border py-2.5 text-xs hover:bg-muted aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+                    onClick={() => onReasoning(value)}
+                  >
+                    {reasoningName(value)}
+                  </button>
+                ))}
+              </div>
+              {(reasoning === 'ultra' || reasoning === 'persistent') && (
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {reasoning === 'ultra'
+                    ? 'Maximum reasoning with automatic delegation.'
+                    : 'Works longer on a task and may use more of your limits.'}
+                </p>
+              )}
+            </div>
+          )}
+          {!!speeds.length && (
+            <div role="group" aria-label="Speed" className="border-t border-border pt-3">
+              <p className="mb-1 flex items-center gap-2 text-sm font-medium">
+                <Zap className="size-4" />
+                Speed
+              </p>
+              {[{ id: '', name: 'Standard', description: 'Regular usage' }, ...speeds].map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  aria-pressed={speed === s.id}
+                  onClick={() => onSpeed(s.id)}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-muted aria-pressed:bg-muted"
+                >
+                  <span className="flex-1">
+                    {s.name}
+                    {s.description && <span className="block text-xs text-muted-foreground">{s.description}</span>}
+                  </span>
+                  {speed === s.id && <Check className="size-4" />}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </Popup>
+    </div>
+  );
+}
+
 // A message being sent belongs to the draft, not to this box: opening another chat replaces the box while the
 // request is still running, and the box that comes back must not send the same words again.
 const flying = new Set<string>();
@@ -1485,7 +1637,7 @@ export function Composer({
   onCreated?: (id: string, fromDraft: string) => void;
   onReply?: () => void;
 }) {
-  const { createChat, sendMessage, setAccess, setModel, setReasoning, stop } = useApp();
+  const { createChat, sendMessage, setAccess, setModel, setReasoning, setSpeed, stop } = useApp();
   const owner = useOwner();
   // What was typed here and has not been sent yet. It outlives this screen.
   const draft = useDraft(draftId);
@@ -1500,7 +1652,10 @@ export function Composer({
   const model = chat?.model ?? draft.model ?? models?.default ?? '';
   // The reasoning level for it: one of the model's, or '' for the model's own default.
   const reasoning = chat?.reasoning ?? draft.reasoning ?? '';
-  const levels = models?.models.find((m) => m.id === model)?.levels ?? [];
+  const selected = models?.models.find((m) => m.id === model);
+  const levels = selected?.levels ?? [];
+  const speed = chat?.speed ?? draft.speed ?? '';
+  const codex = engine === 'codex';
   // The bot a new chat will talk to, once picked. Until then the first one, which is acobot.
   const { bots } = useBots();
   const botId = chat?.botId ?? draft.botId ?? bots[0]?.id ?? '';
@@ -1509,7 +1664,7 @@ export function Composer({
   const picker = useRef<HTMLInputElement>(null);
   // A chat waiting for an answer can be stopped too.
   const busy =
-    chat?.status === 'working' || chat?.status === 'needs' || (engine === 'claude' && chat?.status === 'background');
+    chat?.status === 'working' || chat?.status === 'needs' || (engine !== 'opencode' && chat?.status === 'background');
   const uploading = uploads.some((u) => !u.ref);
   const ready = (text.trim() || uploads.length) && !uploading && !sending;
   const commands = useCommands(engine, owner);
@@ -1546,8 +1701,8 @@ export function Composer({
   const [lit, setLit] = useState(0);
   const [closed, setClosed] = useState(false);
   // A `/name` is being typed, so the list is needed, even before it arrives and even when nothing fits it yet.
-  const picking = !closed && naming(text, caret);
-  const menu = picking ? suggest(commands, text, caret) : null;
+  const picking = !closed && naming(text, caret, codex);
+  const menu = picking ? suggest(commands, text, caret, codex) : null;
   // The list can get shorter while the menu is open (a skill removed, or the first one landing), so the lit one is
   // kept inside it rather than pointing at nothing.
   const active = menu ? Math.min(lit, menu.items.length - 1) : 0;
@@ -1579,7 +1734,7 @@ export function Composer({
   // Swaps the word the caret is in for the whole name, and leaves the caret after it.
   const pick = (command: Command) => {
     const end = caret + text.slice(caret).search(/\s|$/);
-    ref.current!.setRangeText(`/${command.name} `, menu!.start, end, 'end');
+    ref.current!.setRangeText(`${codex && command.skill ? '$' : '/'}${command.name} `, menu!.start, end, 'end');
     // Told to the box the way typing is, so it is taken in like any other change.
     ref.current!.dispatchEvent(new Event('input', { bubbles: true }));
   };
@@ -1616,7 +1771,8 @@ export function Composer({
       let id: string | undefined;
       if (chat) {
         onReply?.();
-        await sendMessage(chat.id, body);
+        const result = await sendMessage(chat.id, body);
+        if (result?.fork) onCreated?.(scoped(owner, result.fork), chat.id);
       } else
         id = (
           await createChat(
@@ -1627,7 +1783,7 @@ export function Composer({
               botId: draft.botId,
               // Name the model once one (or a level) is picked; until then the chat starts on the server's default,
               // even when the list could not be loaded.
-              ...(draft.model || draft.reasoning ? { model, reasoning: draft.reasoning } : {}),
+              ...(draft.model || draft.reasoning || speed ? { model, reasoning: draft.reasoning, speed } : {}),
             },
             owner,
           )
@@ -1654,7 +1810,11 @@ export function Composer({
   const chooseModel = (id: string) => {
     if (chat) return void setModel(chat.id, id).catch((err) => alert(err.message));
     const keepsReasoning = (models?.models.find((m) => m.id === id)?.levels ?? []).includes(draft.reasoning ?? '');
-    edit({ model: id, reasoning: keepsReasoning ? draft.reasoning : '' });
+    edit({
+      model: id,
+      reasoning: keepsReasoning ? draft.reasoning : '',
+      speed: models?.models.find((m) => m.id === id)?.speeds?.some((s) => s.id === speed) ? speed : '',
+    });
   };
   const chooseReasoning = (level: string) => {
     if (chat) return void setReasoning(chat.id, level).catch((err) => alert(err.message));
@@ -1670,7 +1830,7 @@ export function Composer({
       }}
       className="@container relative rounded-[22px] border border-border bg-card p-1.5"
     >
-      {menu && <CommandMenu items={menu.items} active={active} onActive={setLit} onPick={pick} />}
+      {menu && <CommandMenu codex={codex} items={menu.items} active={active} onActive={setLit} onPick={pick} />}
       {models?.error && (
         <p role="alert" className="px-2.5 py-1.5 text-xs text-bad">
           {models.error}{' '}
@@ -1703,7 +1863,13 @@ export function Composer({
             ref={ref}
             rows={1}
             value={text}
-            placeholder={chat ? 'Reply' : `Message ${bots.find((b) => b.id === botId)?.name ?? 'acobot'}`}
+            placeholder={
+              chat?.plan
+                ? 'Reply in Plan mode'
+                : chat
+                  ? 'Reply'
+                  : `Message ${bots.find((b) => b.id === botId)?.name ?? 'acobot'}`
+            }
             onChange={edited}
             onSelect={(e) => e.currentTarget.selectionStart !== caret && setClosed(true)}
             onBlur={() => setClosed(true)}
@@ -1750,10 +1916,16 @@ export function Composer({
               )}
               <EnginePill
                 value={engine}
-                onChange={chat ? undefined : (engine) => edit({ engine, model: undefined, reasoning: undefined })}
+                onChange={
+                  chat
+                    ? undefined
+                    : (engine) => edit({ engine, model: undefined, reasoning: undefined, speed: undefined })
+                }
               />
               <AccessPill
                 access={access}
+                codex={codex}
+                disabled={codex && busy}
                 onChange={(a) =>
                   chat ? void setAccess(chat.id, a).catch((err) => alert(err.message)) : edit({ access: a })
                 }
@@ -1769,15 +1941,28 @@ export function Composer({
                     models={models.models}
                     value={model}
                     onChange={chooseModel}
-                    className="flex max-w-full items-center gap-1 rounded-full px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted"
+                    className="flex max-w-full items-center gap-1 rounded-full px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted @max-[350px]:px-1"
                   />
-                  <ReasoningPicker
-                    up
-                    levels={levels}
-                    value={reasoning}
-                    onChange={chooseReasoning}
-                    className="flex max-w-full items-center gap-1 rounded-full px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted"
-                  />
+                  {codex && selected ? (
+                    <CodexOptions
+                      model={selected}
+                      reasoning={reasoning}
+                      speed={speed}
+                      up
+                      onReasoning={chooseReasoning}
+                      onSpeed={(value) =>
+                        chat ? void setSpeed(chat.id, value).catch((err) => alert(err.message)) : edit({ speed: value })
+                      }
+                    />
+                  ) : (
+                    <ReasoningPicker
+                      up
+                      levels={levels}
+                      value={reasoning}
+                      onChange={chooseReasoning}
+                      className="flex max-w-full items-center gap-1 rounded-full px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted"
+                    />
+                  )}
                 </fieldset>
               )}
             </div>
