@@ -54,6 +54,7 @@ import {
 import {
   createContext,
   memo,
+  useCallback,
   useLayoutEffect,
   useContext,
   useEffect,
@@ -853,13 +854,11 @@ function Copyable({ text, at, mine, children }: { text: string; at: number; mine
   );
 }
 
-// One day of a chat. Its date pill stays at the top while the day scrolls by, and the next day's section
-// pushes it away, since a sticky thing never leaves its section. Rows under the pill that are off screen are not
-// laid out or painted (content-visibility), so a long chat stays quick while a reply streams in. Each keeps the
-// height it last had, so the scroll bar does not jump.
+// Keep each row's layout and paint isolated, but measure its full height even offscreen.
+// Loading history can replace a tool card with a much taller one before we restore the scroll position.
 function Day({ at, children }: { at: number; children: ReactNode }) {
   return (
-    <section className="relative space-y-2 before:absolute before:inset-x-0 before:top-3.5 before:border-t before:border-border [&>*+*]:[contain-intrinsic-size:auto_120px] [&>*+*]:[content-visibility:auto]">
+    <section className="relative space-y-2 before:absolute before:inset-x-0 before:top-3.5 before:border-t before:border-border [&>*+*]:[contain:content]">
       <div className="pointer-events-none sticky top-0 z-10 flex h-7 items-center justify-center">
         <span className="rounded-full border border-border bg-background px-3 py-0.5 text-xs font-medium shadow-sm">
           {dayLabel(at)}
@@ -2097,12 +2096,16 @@ export function useStickToBottom(dep: unknown, key?: string | null, follow = tru
   const ref = useRef<HTMLDivElement>(null);
   const near = useRef(follow);
   const lastTop = useRef(0);
+  // Restoring history can also move scrollTop down. Only the reader should resume following.
+  const setTop = useCallback((el: HTMLDivElement, top: number) => {
+    el.scrollTop = top;
+    lastTop.current = el.scrollTop;
+  }, []);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || !near.current) return;
-    el.scrollTop = el.scrollHeight;
-    lastTop.current = el.scrollTop;
-  }, [dep]);
+    setTop(el, el.scrollHeight);
+  }, [dep, setTop]);
   // The content can also grow without `dep` changing: the context bar appearing once the model list arrives, an
   // image finishing loading. Stay at the bottom then too, unless the reader has scrolled up.
   useEffect(() => {
@@ -2111,12 +2114,11 @@ export function useStickToBottom(dep: unknown, key?: string | null, follow = tru
     if (!el || !content) return;
     const observer = new ResizeObserver(() => {
       if (!near.current) return;
-      el.scrollTop = el.scrollHeight;
-      lastTop.current = el.scrollTop;
+      setTop(el, el.scrollHeight);
     });
     observer.observe(content);
     return () => observer.disconnect();
-  }, [key]);
+  }, [key, setTop]);
   const onScroll = () => {
     const el = ref.current!;
     near.current =
@@ -2129,6 +2131,7 @@ export function useStickToBottom(dep: unknown, key?: string | null, follow = tru
   };
   return {
     ref,
+    setTop,
     onScroll,
     onWheel,
     pause: () => {

@@ -47,16 +47,6 @@ function cutBefore(page: ChatPage, count: number, end = Infinity) {
   return roots.length > count ? roots[roots.length - count].at : 0;
 }
 
-// Offscreen answers have estimated heights. Align again after the browser paints the newly visible rows.
-function alignMessage(message: Element) {
-  const align = () => message.scrollIntoView({ block: 'start' });
-  align();
-  let frame = requestAnimationFrame(() => {
-    frame = requestAnimationFrame(align);
-  });
-  return () => cancelAnimationFrame(frame);
-}
-
 // Search opens a window around a single message. Keep receiving the latest page independently,
 // so Jump to latest never has to fetch the messages in between.
 function Window({ chat, latest, target, jump, markers }: TimelineProps & { latest: ChatPage; markers: UserMarker[] }) {
@@ -68,7 +58,7 @@ function Window({ chat, latest, target, jump, markers }: TimelineProps & { lates
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
   const [cut, setCut] = useState(() => (target ? 0 : cutBefore(latest, 18)));
-  const { ref, onScroll, onWheel, pause } = useStickToBottom(latest, chat.id, !target);
+  const { ref, onScroll, onWheel, pause, setTop } = useStickToBottom(latest, chat.id, !target);
   // A long live session can add hundreds of cards. Trim in batches only while at the
   // bottom, leaving an expanded history or a reader who scrolled up alone.
   function scrolled() {
@@ -97,7 +87,7 @@ function Window({ chat, latest, target, jump, markers }: TimelineProps & { lates
   useLayoutEffect(() => {
     if (!target || waiting) return;
     const match = ref.current?.querySelector('[data-match]');
-    if (match) return alignMessage(match);
+    match?.scrollIntoView({ block: 'start' });
   }, [ref, target, waiting]);
   const remember = () => {
     const el = ref.current;
@@ -108,10 +98,10 @@ function Window({ chat, latest, target, jump, markers }: TimelineProps & { lates
   useLayoutEffect(() => {
     const el = ref.current;
     if (el && anchor.current !== null) {
-      el.scrollTop = el.scrollHeight - anchor.current;
+      setTop(el, el.scrollHeight - anchor.current);
       anchor.current = null;
     }
-  }, [history, cut, ref]);
+  }, [history, cut, ref, setTop]);
 
   async function extend(direction: 'before' | 'after') {
     if (loading) return;
@@ -279,14 +269,14 @@ function JumpRail({
     const el = viewport.current!;
     const bubble = el.querySelector(`[data-user-at="${marker.at}"]`);
     if (!bubble) return jump(marker.at + ':' + marker.id);
-    alignMessage(bubble);
+    bubble.scrollIntoView({ block: 'start' });
     if (el.scrollHeight - el.scrollTop - el.clientHeight > 2) pause();
   }
   function latest() {
     if (gap) return jump();
     const el = viewport.current!;
     const destination = el.scrollHeight - el.clientHeight;
-    // During the animation replies can grow or estimated heights can shrink.
+    // Replies can change height during the animation.
     el.addEventListener(
       'scrollend',
       () => {

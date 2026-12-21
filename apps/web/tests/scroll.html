@@ -1,0 +1,48 @@
+<!doctype html>
+<!-- Run pnpm --filter @acobot/web dev and open /tests/scroll.html. This needs real browser layout. -->
+<html class="t-light">
+  <title>Checking history scroll</title>
+  <div id="chat" style="display: flex; flex-direction: column; height: 360px"></div>
+  <output>Checking…</output>
+  <script type="module">
+    import { createElement } from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { createFeed } from '../src/feed';
+    import { Ctx } from '../src/store';
+    import { Timeline } from '../src/timeline';
+    import '../src/index.css';
+
+    // Opening shows 11 steps above the message. Loading the rest of the page expands that card to 41.
+    const items = Array.from({ length: 48 }, (_, i) => {
+      const item = { id: String(i), at: i + 1 };
+      return i === 41
+        ? { ...item, kind: 'message', by: 'user', text: 'Keep my place' }
+        : { ...item, kind: 'tool', name: 'shell', state: 'done', detail: 'Step ' + i };
+    });
+    const chat = { id: 'test', status: 'idle', contextUsed: null };
+    const feed = createFeed();
+    feed.open(chat.id);
+    feed.receive({ type: 'items', chatId: chat.id, items, before: null, after: null }, 0);
+    const host = document.querySelector('#chat');
+    createRoot(host).render(createElement(Ctx.Provider, { value: { feed } }, createElement(Timeline, { chat })));
+
+    const frame = () => new Promise(requestAnimationFrame);
+    async function settle() {
+      for (let i = 0; i < 10; i++) await frame();
+    }
+    await settle();
+    const message = host.querySelector('[data-user-at]');
+    const view = message.closest('.scroll-thin');
+    // Start close enough to the bottom that a mistaken "scroll down" would resume following.
+    host.style.height = view.scrollHeight - 250 + 'px';
+    await settle();
+    const top = () => message.getBoundingClientRect().top;
+    const start = top();
+    view.scrollBy(0, -64);
+    await settle();
+    const moved = top() - start;
+    const pass = host.textContent.includes('Step 0') && Math.abs(moved - 64) <= 2;
+    document.title = document.querySelector('output').textContent = (pass ? 'PASS' : 'FAIL') + ' moved ' + moved + 'px';
+    if (!pass) throw Error(document.title);
+  </script>
+</html>
