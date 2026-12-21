@@ -68,6 +68,7 @@ import { Streamdown } from 'streamdown';
 import { CommandMenu, naming, primeCommands, refreshCommands, suggest, useCommands } from './commands';
 import { byDay, clock, dayLabel, dayOf, elapsed } from './days';
 import { clearSentDraft, type Draft, draftOf, dropDraft, editDraft, hasContent, useDraft } from './drafts';
+import { hoverText } from './hover';
 import { Picture } from './picture';
 import { mergeItems } from './feed';
 import { request, type SidebarGroup, useApp, useBots, useModels } from './store';
@@ -99,6 +100,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
 const ThemeCtx = createContext<{ dark: boolean; setDark: (d: boolean) => void }>(null!);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
+  useEffect(hoverText, []);
   const [dark, set] = useState(() => localStorage.getItem('acobot-theme') !== 'light');
   const setDark = (d: boolean) => {
     localStorage.setItem('acobot-theme', d ? 'dark' : 'light');
@@ -220,7 +222,6 @@ export function GroupRow({
         className="flex min-h-14 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left enabled:hover:bg-sidebar-accent/60"
         aria-expanded={expanded}
         disabled={active}
-        title={name}
         onClick={toggle}
       >
         <span className="flex w-10 shrink-0 items-center gap-1 text-muted-foreground">
@@ -917,9 +918,7 @@ function BackgroundTask({ chatId, task, steps }: { chatId: string; task: Tool; s
   return (
     <div className="flex items-center gap-2 text-sm">
       <div className="min-w-0 flex-1">
-        <div className="truncate" title={task.detail}>
-          {task.detail}
-        </div>
+        <div className="truncate">{task.detail}</div>
         <div className="truncate text-xs text-muted-foreground">
           {elapsed(now - job.started)}
           {steps?.length ? ' · ' + steps.length + (steps.length === 1 ? ' step' : ' steps') : ''}
@@ -2230,7 +2229,6 @@ export function ChatTitle({ chat }: { chat: Chat }) {
       <button
         onClick={() => setEditing(true)}
         aria-label={`Rename chat: ${chat.title}`}
-        title="Rename chat"
         className="flex h-10 min-w-10 items-center gap-2 rounded-lg px-1 font-medium hover:bg-muted"
       >
         <span className="truncate">{chat.title}</span>
