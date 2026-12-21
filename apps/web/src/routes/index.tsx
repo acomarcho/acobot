@@ -127,6 +127,8 @@ function Home() {
   }, [waiting]);
 
   const [expanded, setExpanded] = useState<string[]>([]);
+  const [collapsed, setCollapsed] = useState<{ chat: string; group: string }>();
+  if (collapsed && (collapsed.chat !== open || collapsed.group !== chat?.groupId)) setCollapsed(undefined);
   const { pinned, recent } = chatSections(chats, groups);
   const row = (x: Chat) => (
     <Row
@@ -142,16 +144,18 @@ function Home() {
   );
   const entry = (x: Chat | SidebarGroup) => {
     if (!('members' in x)) return row(x);
-    const active = chat?.groupId === x.id;
-    const shown = active || expanded.includes(x.id);
+    const active = chat && chat.groupId === x.id;
+    const shown = (active && !collapsed) || expanded.includes(x.id);
     return (
       <GroupRow
         key={x.id}
         group={x}
         machine={machines.length ? label(ownerOf(x.id)) : undefined}
         expanded={shown}
-        active={active}
-        toggle={() => setExpanded((ids) => (shown ? ids.filter((id) => id !== x.id) : [...ids, x.id]))}
+        toggle={() => {
+          if (active) setCollapsed(shown ? { chat: chat.id, group: x.id } : undefined);
+          setExpanded((ids) => (shown ? ids.filter((id) => id !== x.id) : [...ids, x.id]));
+        }}
       >
         {shown && x.members.map(row)}
       </GroupRow>

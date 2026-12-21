@@ -198,14 +198,12 @@ export function GroupRow({
   group,
   machine,
   expanded,
-  active,
   toggle,
   children,
 }: {
   group: SidebarGroup;
   machine?: string;
   expanded: boolean;
-  active: boolean;
   toggle: () => void;
   children: ReactNode;
 }) {
@@ -217,9 +215,8 @@ export function GroupRow({
   return (
     <div>
       <button
-        className="flex min-h-14 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left enabled:hover:bg-sidebar-accent/60"
+        className="flex min-h-14 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left hover:bg-sidebar-accent/60"
         aria-expanded={expanded}
-        disabled={active}
         title={name}
         onClick={toggle}
       >
