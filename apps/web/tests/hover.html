@@ -52,27 +52,26 @@
     document.title = 'FAIL ' + reason;
     throw Error(document.title);
   }
-  async function hover(target, pointerType = 'mouse') {
+  function hover(target, pointerType = 'mouse') {
     target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType }));
-    await wait();
   }
-  await hover(name);
+  hover(name);
   check(tip()?.textContent === group.name, 'group name');
-  await hover(title);
+  hover(title);
   check(tip()?.textContent === members[0].title, 'chat title');
-  await hover(preview.firstElementChild);
+  hover(preview.firstElementChild);
   check(tip()?.textContent === preview.textContent, 'preview including machine');
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   check(!tip(), 'Escape');
-  await hover(machine);
+  hover(machine);
   check(!tip(), 'short machine name');
-  await hover(title, 'touch');
+  hover(title, 'touch');
   check(!tip(), 'touch');
   const message = document.createElement('div');
   message.className = 'line-clamp-2';
   message.textContent = 'A long message. '.repeat(600).trimEnd();
   document.body.append(message);
-  await hover(message);
+  hover(message);
   check(tip()?.textContent === message.textContent, 'two-line preview');
   message.dispatchEvent(new WheelEvent('wheel', { deltaY: 100000, cancelable: true }));
   await wait();

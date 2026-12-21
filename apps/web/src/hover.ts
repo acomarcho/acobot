@@ -6,7 +6,6 @@ export function hoverText() {
   tip.className =
     'pointer-events-none fixed inset-auto m-0 w-max max-h-[calc(100dvh-1rem)] max-w-[min(24rem,100vw-1rem)] rounded-lg border border-border bg-card px-3 py-2 text-[13px] leading-5 wrap-anywhere text-foreground shadow-lg';
   document.body.append(tip);
-  let timer = 0;
   let label: HTMLElement | null = null;
 
   // Keep clicks going to the label, even when the text is taller than the window.
@@ -19,14 +18,12 @@ export function hoverText() {
 
   function hide() {
     label?.removeEventListener('wheel', wheel);
-    clearTimeout(timer);
     label = null;
     tip.hidePopover();
   }
 
-  function show() {
-    if (!label?.isConnected || (label.scrollWidth <= label.clientWidth && label.scrollHeight <= label.clientHeight))
-      return;
+  function show(label: HTMLElement) {
+    if (label.scrollWidth <= label.clientWidth && label.scrollHeight <= label.clientHeight) return;
     tip.textContent = label.innerText;
     tip.showPopover();
     tip.scrollTop = 0;
@@ -45,7 +42,7 @@ export function hoverText() {
     if (next === label) return;
     hide();
     label = next;
-    if (label) timer = window.setTimeout(show, 350);
+    if (label) show(label);
   }
 
   function out(event: PointerEvent) {
