@@ -81,6 +81,7 @@ export function readChat(db: Db, chatId: string, around?: string, limit = READ) 
 const answer = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });
 
 export const chatInstructions = `Use acobot's list_chats to find chats, start_chat to start a separate conversation, and send_message to continue one. Each message starts a turn there and includes your chat ID.
+For start_chat, follow the user’s engine choice. Otherwise prefer Codex (codex) for OpenAI models and Claude Code (claude) for Claude models. If the preferred engine is unavailable, use OpenCode (opencode). Check list_models for the engine on the target machine to get the model ID.
 For another machine use list_machines, then pass machine to start_chat or list_chats. Always keep the full machine:chat address when replying with send_message.
 Use rename_chat when asked to rename a chat. Omit the chat ID for this conversation. Use delete_chat when asked to delete other chats.
 Organize chats only when asked. Use list_groups, create_group, rename_group, move_chat and remove_chat_from_group. Omit chats to move yourself. Pass group to start_chat to start inside it. Groups belong to one machine; pass machine for remote groups. delete_group keeps chats unless explicitly asked to delete them too (deleteChats: true, includes yourself).
