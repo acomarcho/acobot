@@ -1,6 +1,7 @@
 <!doctype html>
 <!-- Run pnpm --filter @acobot/web dev and open /tests/scroll.html. This needs real browser layout. -->
 <html class="t-light">
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Checking history scroll</title>
   <div id="chat" style="display: flex; flex-direction: column; height: 360px"></div>
   <output>Checking…</output>
@@ -41,8 +42,28 @@
     view.scrollBy(0, -64);
     await settle();
     const moved = top() - start;
-    const pass = host.textContent.includes('Step 0') && Math.abs(moved - 64) <= 2;
-    document.title = document.querySelector('output').textContent = (pass ? 'PASS' : 'FAIL') + ' moved ' + moved + 'px';
-    if (!pass) throw Error(document.title);
+    function check(ok, reason) {
+      if (ok) return;
+      document.title = document.querySelector('output').textContent = 'FAIL ' + reason;
+      throw Error(document.title);
+    }
+    check(host.textContent.includes('Step 0') && Math.abs(moved - 64) <= 2, 'moved ' + moved + 'px');
+
+    const rail = host.querySelector('nav[aria-label="Chat navigation"]').getBoundingClientRect();
+    const box = view.getBoundingClientRect();
+    if (matchMedia('(min-width: 48rem)').matches) {
+      // clientWidth excludes the native scrollbar, even when the OS gives it a permanent gutter.
+      check(Math.abs(rail.right - (box.left + view.clientWidth)) < 1, 'scrollbar should be right of the ticks');
+      check(Math.abs(rail.top - box.top) < 1, 'ticks scrolled away with the messages');
+    } else {
+      const tab = host.querySelector('button[aria-label="Your messages"]');
+      check(!rail.width && tab.offsetWidth, 'expected the mobile tab instead of ticks');
+      tab.click();
+      await settle();
+      const sheet = host.querySelector('dialog[aria-label="Your messages"]');
+      check(sheet?.open, 'message sheet did not open');
+      sheet.close();
+    }
+    document.title = document.querySelector('output').textContent = 'PASS moved ' + moved + 'px';
   </script>
 </html>
