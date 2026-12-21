@@ -1,0 +1,83 @@
+<!doctype html>
+<!-- Run the web dev server and open /tests/hover.html. Clipping needs a real browser. -->
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Checking hover</title>
+<div id="root"></div>
+<script type="module">
+  import { createElement as h } from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { GroupRow, Row, ThemeProvider } from '../src/ui';
+  import '../src/index.css';
+
+  const members = [
+    'Did We Test Cortex Without Kubernetes?',
+    'Cortex 02 · Kubernetes deployment',
+    'Cortex 06 · PostgreSQL storage',
+    'Cortex 03 · Durable task execution',
+    'Cortex 04 · Supervisor recovery',
+    'Cortex 01 · Direct connections',
+    'Notes',
+  ].map((title, i) => ({
+    id: title,
+    title,
+    updatedAt: Date.now() - i * 86400000,
+    pinnedAt: null,
+    status: i ? 'idle' : 'working',
+    statusAt: Date.now() - 232000,
+    preview: i === 1 ? 'Round 3 is complete. All deployment checks passed.' : 'Completed the review.',
+  }));
+  const group = { name: 'Cortex without Kubernetes', members, updatedAt: Date.now() };
+  createRoot(document.querySelector('#root')).render(
+    h(
+      ThemeProvider,
+      null,
+      h(
+        'aside',
+        { className: 'w-80 max-w-full bg-sidebar p-2' },
+        h('h2', { className: 'px-3 py-2 text-xs font-medium text-muted-foreground' }, 'Recent'),
+        h(
+          GroupRow,
+          { group, machine: 'Local', expanded: true },
+          members.map((chat) => h(Row, { key: chat.id, chat, machine: 'Local', preview: () => {} })),
+        ),
+      ),
+    ),
+  );
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 450));
+  await wait();
+  const [name, machine, title, , , preview] = document.querySelectorAll('.truncate');
+  const tip = () => document.querySelector('[role=tooltip]:popover-open');
+  function check(ok, reason) {
+    if (ok) return;
+    document.title = 'FAIL ' + reason;
+    throw Error(document.title);
+  }
+  function hover(target, pointerType = 'mouse') {
+    target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType }));
+  }
+  hover(name);
+  check(tip()?.textContent === group.name, 'group name');
+  hover(title);
+  check(tip()?.textContent === members[0].title, 'chat title');
+  hover(preview.firstElementChild);
+  check(tip()?.textContent === preview.textContent, 'preview including machine');
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  check(!tip(), 'Escape');
+  hover(machine);
+  check(!tip(), 'short machine name');
+  hover(title, 'touch');
+  check(!tip(), 'touch');
+  const message = document.createElement('div');
+  message.className = 'line-clamp-2';
+  message.textContent = 'A long message. '.repeat(600).trimEnd();
+  document.body.append(message);
+  hover(message);
+  check(tip()?.textContent === message.textContent, 'two-line preview');
+  message.dispatchEvent(new WheelEvent('wheel', { deltaY: 100000, cancelable: true }));
+  await wait();
+  check(tip() && tip().scrollTop + tip().clientHeight >= tip().scrollHeight, 'end of long message');
+  message.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
+  check(!tip(), 'pointer left');
+  message.remove();
+  document.title = 'PASS';
+</script>

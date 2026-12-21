@@ -626,8 +626,8 @@ function Machines() {
     >
       {machines.map((m) => (
         <div key={m.id} className="mb-2 flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-sm">
-          <div className="min-w-0 flex-1 truncate">
-            {m.host}
+          <div className="min-w-0 flex-1">
+            <div className="truncate">{m.host}</div>
             <div className="text-xs text-muted-foreground">{connected.includes(m.id) ? 'Connected' : 'Offline'}</div>
           </div>
           <button disabled={busy} onClick={() => void change(m.id)} className="text-bad">
