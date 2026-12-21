@@ -156,8 +156,13 @@ function Window({ chat, latest, target, jump, markers }: TimelineProps & { lates
   const more = 'mx-auto block rounded-full px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted';
   return (
     <div className="relative flex min-h-0 flex-1">
-      <div ref={ref} onScroll={scrolled} onWheel={onWheel} className="min-h-0 flex-1 overflow-y-auto scroll-thin">
-        <div className="px-3 py-4 md:px-6">
+      <div
+        ref={ref}
+        onScroll={scrolled}
+        onWheel={onWheel}
+        className="min-h-0 flex-1 items-start overflow-y-auto scroll-thin md:flex"
+      >
+        <div className="min-w-0 flex-1 px-3 py-4 md:px-6">
           {error && (
             <p role="alert" className="p-2 text-sm text-bad">
               Could not load messages.{' '}
@@ -192,18 +197,18 @@ function Window({ chat, latest, target, jump, markers }: TimelineProps & { lates
             </>
           )}
         </div>
+        {!waiting && (
+          <JumpRail
+            viewport={ref}
+            markers={markers}
+            jump={jump}
+            pause={pause}
+            gap={gap}
+            target={target}
+            first={cut || before || 0}
+          />
+        )}
       </div>
-      {!waiting && (
-        <JumpRail
-          viewport={ref}
-          markers={markers}
-          jump={jump}
-          pause={pause}
-          gap={gap}
-          target={target}
-          first={cut || before || 0}
-        />
-      )}
     </div>
   );
 }
@@ -228,7 +233,8 @@ function JumpRail({
   const [position, setPosition] = useState(first);
   const [bottom, setBottom] = useState(true);
   const [count, setCount] = useState(31);
-  useLayoutEffect(() => {
+  // The parent scroll view gets its ref after its children run their layout effects.
+  useEffect(() => {
     const el = viewport.current!;
     const measure = () => {
       const end = el.scrollHeight - el.scrollTop - el.clientHeight <= 2;
@@ -302,7 +308,10 @@ function JumpRail({
   );
   return (
     <>
-      <nav aria-label="Chat navigation" className="hidden w-10 shrink-0 flex-col items-center pb-1 md:flex">
+      <nav
+        aria-label="Chat navigation"
+        className="sticky top-0 hidden h-full w-10 shrink-0 flex-col items-center pb-1 md:flex"
+      >
         <div className="flex min-h-0 flex-1 flex-col justify-center">
           {markerWindow(markers, active, count).map((marker) => {
             const current = marker === markers[active];
