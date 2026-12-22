@@ -54,11 +54,11 @@ export function allowed(path: string, method: string) {
   if (/%2f|%5c|%2e|\\|\.\./i.test(path)) return false;
   return (
     (method === 'GET' &&
-      /^\/(?:ws|api\/(?:models|bots|commands|health|search|shown|files\/[^/]+|chats\/[^/]+\/(?:items|activity|markers|tools\/[^/]+|jobs\/[^/]+\/output)))$/.test(
+      /^\/(?:ws|api\/(?:models|bots|commands|health|search|history|chats|threads\/[^/]+|shown|files\/[^/]+|chats\/[^/]+\/(?:items|activity|markers|tools\/[^/]+|jobs\/[^/]+\/output)))$/.test(
         path,
       )) ||
     (method === 'POST' &&
-      /^\/api\/(?:files|chats(?:\/[^/]+\/(?:messages|access|model|reasoning|stop|pin|rename|title|delete|asks\/[^/]+|forms\/[^/]+|jobs\/[^/]+\/cancel))?)$/.test(
+      /^\/api\/(?:files|groups\/[^/]+|threads(?:\/[^/]+\/(?:messages|stop|rename|delete|wake))?|chats(?:\/[^/]+\/(?:messages|access|model|reasoning|stop|pin|rename|title|delete|asks\/[^/]+|forms\/[^/]+|jobs\/[^/]+\/cancel))?)$/.test(
         path,
       ))
   );
@@ -67,7 +67,7 @@ export function allowed(path: string, method: string) {
 function forward(path: string, req: Request) {
   const url = new URL(req.url);
   const headers: Record<string, string> = { host: 'localhost' };
-  for (const key of ['content-type', 'content-length', 'x-file-name']) {
+  for (const key of ['content-type', 'content-length', 'x-file-name', 'x-acobot-access']) {
     const value = req.headers.get(key);
     if (value) headers[key] = value;
   }

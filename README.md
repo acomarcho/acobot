@@ -1,0 +1,94 @@
+# acobot
+
+Use the same chats from the web app, a terminal, an MCP client or an agent working inside acobot. The server runs under your Linux account, including when you log out.
+
+## Install
+
+Use Linux or WSL with systemd, a user session, Node.js 24 and npm. Run as your own user. Your account needs permission to enable lingering, which lets user services run at boot.
+
+```sh
+npx acobot@latest install
+acobot status
+```
+
+The installer enables and starts the existing `acobot-stable` user service. The UI is at http://127.0.0.1:5375 by default. It installs a command in a writable bin directory on your PATH, preferring `~/.local/bin`. If none is available, add `~/.local/bin` to PATH. The service uses the Node executable and PATH available at install time. Reinstall after removing a Node version.
+
+Install and sign into at least one engine on the machine that runs the chat. Use [Codex](https://github.com/acomarcho/acobot/blob/main/CODEX.md) or Claude Code on PATH, or OpenCode 2 at `~/.opencode/bin/opencode`. Set `OPENCODE_BIN` in `~/.acobot/env` for a different location. Run `acobot restart` after changing service settings.
+
+Upgrading from `scripts/stable.sh` uses the same service name, port, `~/.acobot/env`, database, bots, schedules and paired machines. The old checkout stays on disk. If you set a relative `ACOBOT_DB`, keep that directory in place. Fresh installs resolve relative paths from your home directory. Stop any older standalone server using the port first. Restarting interrupts active work. Finish it first.
+
+```sh
+acobot update
+acobot restart
+acobot logs
+acobot uninstall
+```
+
+Uninstall removes the managed service, command and installed release. It keeps your data under `~/.acobot` and leaves account-wide lingering alone. Set `ACOBOT_PORT` for the first install or to direct client calls to another port. Lifecycle commands always use the stable service. To change its port, set `ACOBOT_PORT` in `~/.acobot/env` and restart. Machine links are stored per port.
+
+## Chats
+
+```sh
+acobot --help
+acobot threads create --help
+acobot models list --engine codex
+acobot bots list
+acobot threads create "Investigate this bug"
+acobot threads list
+acobot threads read CHAT
+acobot threads send CHAT "Continue working"
+acobot threads wait CHAT --timeout 60
+acobot threads search "bug"
+acobot threads rename CHAT "Investigation"
+acobot threads stop CHAT
+acobot threads delete CHAT
+```
+
+`--json` writes a single JSON value to stdout. Errors go to stderr with a nonzero exit code. For example, with jq installed you can start work and read the result without a browser.
+
+```sh
+chat=$(acobot threads create "Run the tests" --engine codex --json | jq -er .chat)
+acobot threads wait "$chat" --timeout 120 --json | jq '{status, items}'
+```
+
+Read shows live progress and the latest 48 entries. Pass the returned `before` timestamp to `--before` for earlier pages. Use `--limit N` for a short history or `--around ITEM` with a search hit to get that item in full. Wait follows background work until the chat is idle or needs input. It times out after 30 seconds by default and leaves work running. Inspect the returned items for replies or errors. A `needs` status leaves the question or approval for a person in acobot. For a live Codex session, `acobot threads wake CHAT "Check again" --after-seconds 60` schedules one wake. Stopping the session cancels it.
+
+New chats use the target's selected engine and model. Override with `--engine`, `--model`, `--reasoning`, `--speed` and `--bot-id`. Use the IDs returned by models and bots. CLI and MCP default to Ask first even when the UI default is Full access. Add `--access full` only for a trusted caller. Ask first cannot modify Full access chats or schedules. Remote changes require matching access.
+
+## Machines, groups and automations
+
+[Pairing](https://github.com/acomarcho/acobot/blob/main/MACHINES.md) requires trusted, non-interactive SSH and curl in both directions. Update both machines to use the new commands. The CLI and MCP use the same saved direct pairs as the UI.
+
+```sh
+acobot machines pair --ssh workstation --back laptop
+acobot machines list
+acobot machines status
+acobot threads list --machine workstation
+acobot threads create --machine workstation "Run the tests"
+acobot groups create "Checks" --machine workstation
+acobot groups move GROUP CHAT1,CHAT2 --machine workstation
+acobot groups list --machine workstation
+acobot machines disconnect workstation
+acobot automations create "Summarize changes" --time 09:00 --days 0,1,2,3,4
+acobot automations edit ID --on false
+acobot automations list
+acobot automations delete ID
+```
+
+Keep the complete `machineUUID:chatUUID` address returned as `chat` for future calls. Groups belong to one machine. Use `--group GROUP` at creation to start inside one. Deleting a group keeps its chats unless you explicitly use `--delete-chats true`. Schedules use the local server clock, Monday 0 through Sunday 6. Machine administration and schedules stay local. After an uncertain delivery, read the target before retrying.
+
+## MCP
+
+Configure a standard stdio server in your MCP client. It starts a small client of the running service. No web session is needed.
+
+```json
+{ "mcpServers": { "acobot": { "command": "acobot", "args": ["mcp"] } } }
+```
+
+The client discovers tools including `list_machines`, `list_models`, `start_chat`, `send_message`, `wait_chat`, `search_chats` and `read_chat`. Pass `machine` for remote work. Results are JSON in MCP text content. Failures set `isError`. Set the client timeout above the requested wait.
+
+Only trusted clients should have access to your conversations. Add `"--access","full"` to the server arguments to allow Full access work and expose `pair_machine` and `disconnect_machine`. Tool arguments cannot raise this setting. Full access allows unsandboxed commands. Keep the HTTP service private.
+
+## Release
+
+From the checkout, run `pnpm install --frozen-lockfile` and `pnpm package`. The private workspace builds into `dist/acobot` with compiled server and CLI, web assets, migrations and runtime dependencies listed in the manifest. Run `npm pack ./dist/acobot` to inspect the release. Publish that directory to npm to make the install command available. The workspace root is marked private so npm only publishes the built package.
