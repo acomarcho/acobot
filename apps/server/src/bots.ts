@@ -33,14 +33,14 @@ export const MEMORY_RULES = `- ${GLOBAL} holds only how to work with the user in
 // stays the same for every turn (and OpenCode's prompt cache keeps working).
 const memoryNote = (
   dir: string,
-  codex: boolean,
 ) => `Your memory is the folder ${dir}. Its ${GLOBAL} is shown below as it was when this chat started. When the task matches a line there that says to read another file, read that file from the folder before you act, and follow its lines the same way. Find files only by following these lines, not by searching the folder, and skip the ones the task does not need.
-When you learn something worth keeping for later chats (how the user likes to work, their projects, decisions), save it in the right file with your edit tool. Follow these rules:
+When you learn something worth keeping for later chats (how the user likes to work, their projects, decisions), save it in the right file with acobot's save_memory tool, not by editing the files yourself. Follow these rules:
 ${MEMORY_RULES}
-${codex ? 'Request approval if the sandbox requires it.' : 'You may change these files without asking.'} Changes to ${GLOBAL} show up from your next chat on.
+save_memory refuses a change that would take a file over the line limit; then shorten lines or move some to narrower files. Changes to ${GLOBAL} show up from your next chat on.
 Your past chats with the user are kept too. When the user mentions something that is neither in this chat nor in your memory, look it up before answering: search them with acobot's search_chats tool, then read the best match with its read_chat tool.`;
 
-const sameMemory = (a: Memory, b: Memory) => JSON.stringify(a) === JSON.stringify(b);
+// Exact contents, so a file only tidied (like a blank line removed) still counts as changed.
+export const sameMemory = (a: Memory, b: Memory) => JSON.stringify(a) === JSON.stringify(b);
 
 // A file's lines, blank ones included. The newline that ends the last line does not start another.
 export const linesOf = (text: string) => (text ? text.replace(/\n$/, '').split('\n') : []);
@@ -131,6 +131,42 @@ export function openBots(db: Db, dir: string) {
     hasMemory: (bot: Bot) => Object.values(readMemory(bot)).some((text) => text.trim()) || pending(bot).length > 0,
     // Whether a memory file is longer than the rules allow, as a chat can make it.
     tooLong: (bot: Bot) => Object.values(readMemory(bot)).some((text) => linesOf(text).length > MAX_LINES),
+    // How chats change memory, through acobot's save_memory tool: take out lines the file has now, and put new ones
+    // where the first removed line was, or at the end. Lines saved meanwhile by another chat or by consolidation stay.
+    // Refused, with nothing saved, when the name is bad, a line to remove is not there, or the file would be too long.
+    // A file left empty is removed, except GLOBAL.md.
+    write(bot: Bot, name: string, remove: string[], add: string[]) {
+      // No quotes or brackets, so the name still reads back from showMemory.
+      if (!MEMORY_FILE.test(name) || /["<>]/.test(name))
+        throw new Error('Use a file name like AREA.md, with no folder.');
+      const file = join(bot.memory, name);
+      const lines: (string | null)[] = linesOf(existsSync(file) ? readFileSync(file, 'utf8') : '');
+      for (const line of remove) {
+        const at = lines.findIndex((kept) => kept !== null && kept.trim() === line.trim());
+        if (at < 0) throw new Error(`${name} has no line "${line}". Nothing was saved. Read the file again.`);
+        lines[at] = null;
+      }
+      const first = lines.indexOf(null);
+      lines.splice(first < 0 ? lines.length : first, 0, ...add);
+      const text = lines
+        .filter((line) => line !== null)
+        .join('\n')
+        .trim();
+      const count = linesOf(text).length;
+      if (count > MAX_LINES)
+        throw new Error(
+          `${name} would have ${count} lines, more than ${MAX_LINES}. Nothing was saved. Shorten lines, or move some to a narrower file and point to it.`,
+        );
+      mkdirSync(bot.memory, { recursive: true });
+      if (!text && name !== GLOBAL) {
+        rmSync(file, { force: true });
+        return `Removed ${name}.`;
+      }
+      const temp = `${file}.${randomUUID()}`;
+      writeFileSync(temp, text ? text + '\n' : '', { mode: 0o600 });
+      renameSync(temp, file);
+      return `Saved ${name} (${count} lines).`;
+    },
     // Call once `lines` from pending() are in the folder.
     sorted(bot: Bot, lines: string[]) {
       if (lines.length)
@@ -157,7 +193,7 @@ export function openBots(db: Db, dir: string) {
     },
     // What a chat with `bot` starts with: its prompt, how its memory works, then GLOBAL.md as it is now.
     // The folder and an empty GLOBAL.md are made on the bot's first chat.
-    brief(bot: Bot, codex = false) {
+    brief(bot: Bot) {
       mkdirSync(bot.memory, { recursive: true });
       const file = join(bot.memory, GLOBAL);
       writeFileSync(file, '', { flag: 'a' });
@@ -167,7 +203,7 @@ export function openBots(db: Db, dir: string) {
         lines.length > MAX_LINES
           ? `\n${GLOBAL} has ${lines.length} lines, more than the ${MAX_LINES} shown. Read the rest from the file when the task needs it.`
           : '';
-      return `${bot.prompt}\n\n${memoryNote(bot.memory, codex)}\n\n<memory>\n${lines.slice(0, MAX_LINES).join('\n')}\n</memory>${over}`;
+      return `${bot.prompt}\n\n${memoryNote(bot.memory)}\n\n<memory>\n${lines.slice(0, MAX_LINES).join('\n')}\n</memory>${over}`;
     },
   };
 }

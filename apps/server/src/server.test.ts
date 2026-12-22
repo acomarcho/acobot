@@ -701,7 +701,7 @@ test('a new chat starts a session with the bot prompt and streams the answer to 
   expect(fake.calls.create[0]).toEqual({
     location: { directory: home },
     model: { providerID: 'opencode-go', id: 'kimi-k3.1-pro' },
-    permissions: rulesOf('ask', '.acobot/bots/acobot/memories/*.md'),
+    permissions: rulesOf('ask', '.acobot/bots/acobot/MEMORY.md'),
   });
   expect(fake.calls.instructions[0]).toMatchObject({ sessionID: fake.sessionId(), key: 'acobot.bot' });
   expect(fake.calls.instructions[0].value.startsWith(DEFAULT_BOT.prompt)).toBe(true);
@@ -987,7 +987,7 @@ test('switching to full access changes the session rules', async () => {
   expect(res.body.access).toBe('full');
   expect(fake.calls.update[0]).toEqual({
     sessionID: fake.sessionId(),
-    permissions: rulesOf('full', '.acobot/bots/acobot/memories/*.md'),
+    permissions: rulesOf('full', '.acobot/bots/acobot/MEMORY.md'),
   });
   await until(() => b.chats.get(chat.id)?.access === 'full');
   expect((await post(`/api/chats/${chat.id}/access`, { access: 'root' })).status).toBe(400);
@@ -1377,7 +1377,7 @@ test('the default access is saved in settings, and a chat without one starts on 
   expect((await post('/api/settings', { defaultAccess: 'root' })).status).toBe(400);
   const plain = await post('/api/chats', { text: 'hi', files: [], model: MODEL });
   expect(plain.body.access).toBe('full');
-  expect(fake.calls.create[0].permissions).toEqual(rulesOf('full', '.acobot/bots/acobot/memories/*.md'));
+  expect(fake.calls.create[0].permissions).toEqual(rulesOf('full', '.acobot/bots/acobot/MEMORY.md'));
   // An access sent with the chat is used instead, so a bad one is refused.
   expect((await post('/api/chats', { text: 'hi', files: [], access: 'root' })).status).toBe(400);
 });
@@ -2090,7 +2090,36 @@ test('a memory file a chat made too long shows only 20 lines in new chats, loses
   expect(sorts(fake)).toHaveLength(2);
 });
 
-test('a chat starts with its bot and only GLOBAL.md; it may write any of its memory files and only its own', async () => {
+test('a file one blank line over the limit is saved tidied, and tidy unchanged files are not swapped again', async () => {
+  const fake = fakeOpencode('chat');
+  const { post, bots, db, server } = await boot(fake.oc);
+  setSetting(db, 'defaultModel', MODEL);
+  const dir = join(bots, 'acobot', 'memories');
+  const global =
+    Array.from({ length: 19 }, (_, i) => `- Preference ${i}.\n`).join('') + '- For Acme work, read ACME.md.\n';
+  const acme = '- Acme repositories live under acme-co.\n';
+  // 20 lines that each end in a newline, then one more newline: 21 lines. The project file ends the same way.
+  const before: Memory = { 'ACME.md': acme + '\n', 'GLOBAL.md': global + '\n' };
+  writeMemory(dir, before);
+  // The model returns the same lines. Only the blank line at the end is gone.
+  fake.titleReply(reply({ 'ACME.md': acme, 'GLOBAL.md': global }));
+  await server.memory.tick(Date.now());
+  expect(sorts(fake)).toHaveLength(1);
+  expect(readMemory(dir)).toEqual({ 'ACME.md': acme, 'GLOBAL.md': global });
+  expect(readMemory(dir + '.bak')).toEqual(before);
+  // Within the limit now, so the next check leaves it alone.
+  await server.memory.tick(Date.now());
+  expect(sorts(fake)).toHaveLength(1);
+  // The same reply for tidy files changes nothing: no swap, so memories.bak still holds the version from before.
+  expect((await post('/api/bots/acobot/memory', { engine: 'opencode' })).body).toEqual({
+    files: ['ACME.md', 'GLOBAL.md'],
+    changed: false,
+  });
+  expect(sorts(fake)).toHaveLength(2);
+  expect(readMemory(dir + '.bak')).toEqual(before);
+});
+
+test('a chat starts with its bot and only GLOBAL.md, and saves memory through save_memory, only its own', async () => {
   const fake = fakeOpencode('chat');
   const { post, bots } = await boot(fake.oc);
   const { body: coder } = await post('/api/bots', { name: 'Coder', prompt: 'You write code.' });
@@ -2117,13 +2146,42 @@ test('a chat starts with its bot and only GLOBAL.md; it may write any of its mem
   expect(brief.trimEnd().endsWith(`<memory>\n${TREE['GLOBAL.md']}</memory>`)).toBe(true);
   for (const name of ['ACME.md', 'ANVIL.md', 'HOME.md', 'ROCKET.md'])
     expect(brief).not.toContain(TREE[name].split('\n')[0]);
-  // Ask first, but the bot may write its own memory files, and only its own.
-  expect(fake.calls.create[0].permissions).toEqual(rulesOf('ask', `.acobot/bots/${coder.id}/memories/*.md`));
+  expect(brief).toContain("acobot's save_memory tool");
+  // Ask first, but the bot may write its old single file, which acobot sorts; the folder goes through save_memory.
+  expect(fake.calls.create[0].permissions).toEqual(rulesOf('ask', `.acobot/bots/${coder.id}/MEMORY.md`));
   expect(fake.calls.create[0].permissions.at(-1)).toEqual({
     action: 'edit',
-    resource: `.acobot/bots/${coder.id}/memories/*.md`,
+    resource: `.acobot/bots/${coder.id}/MEMORY.md`,
     effect: 'allow',
   });
+
+  // save_memory checks the name, the lines to remove and the line limit, blank lines included, before anything is saved.
+  const session = fake.sessionId();
+  const save = (file: string, remove: string[], add: string[], from = session) =>
+    fake.useTool('save_memory', { file, remove, add }, from);
+  const facts = (n: number) => Array.from({ length: n }, (_, i) => `- Rocket fact ${i}.`);
+  // The file has 1 line; 9 + a blank + 10 more make 21.
+  await expect(save('ROCKET.md', [], [...facts(9), '', ...facts(10)])).rejects.toThrow(
+    'ROCKET.md would have 21 lines, more than 20. Nothing was saved.',
+  );
+  await expect(save('../GLOBAL.md', [], ['- Outside.'])).rejects.toThrow('no folder');
+  await expect(save('A"B.md', [], ['- Odd.'])).rejects.toThrow('no folder');
+  await expect(save('ROCKET.md', ['- Rocket ships on Mondays.'], ['- Rocket ships daily.'])).rejects.toThrow(
+    'ROCKET.md has no line "- Rocket ships on Mondays.". Nothing was saved.',
+  );
+  expect(readMemory(memory)).toEqual(TREE);
+  expect(await save('ROCKET.md', [], [...facts(8), '', ...facts(10)])).toBe('Saved ROCKET.md (20 lines).');
+  expect(readFileSync(join(memory, 'ROCKET.md'), 'utf8')).toBe(
+    ['- Rocket ships on Fridays.', ...facts(8), '', ...facts(10)].join('\n') + '\n',
+  );
+  // Two chats that each started from the same GLOBAL.md keep both their lines; a changed line stays in its place.
+  await save('GLOBAL.md', [], ['- Answer in English.']);
+  await save('GLOBAL.md', ['- Use short, plain words.'], ['- Use short, plain words, no jargon.']);
+  expect(readFileSync(join(memory, 'GLOBAL.md'), 'utf8')).toBe(
+    '- Use short, plain words, no jargon.\n- For Acme work, read ACME.md.\n- For personal projects, read HOME.md.\n- Answer in English.\n',
+  );
+  expect(await save('ANVIL.md', ['- Anvil runs on Postgres.'], [])).toBe('Removed ANVIL.md.');
+  expect(existsSync(join(memory, 'ANVIL.md'))).toBe(false);
 
   // acobot gets its own folder, with an empty GLOBAL.md made on its first chat, and never sees the coder's.
   await post('/api/chats', { text: 'hi', files: [], access: 'ask', model: MODEL });
@@ -2138,6 +2196,10 @@ test('a chat starts with its bot and only GLOBAL.md; it may write any of its mem
   expect(plain).toContain(join(bots, 'acobot', 'memories'));
   expect(plain).not.toContain('For Acme work');
   expect(readMemory(join(bots, 'acobot', 'memories'))).toEqual({ 'GLOBAL.md': '' });
+  // Its save_memory writes there, not into the coder's folder.
+  await save('GLOBAL.md', [], ['- Say hi first.'], fake.sessionId());
+  expect(readMemory(join(bots, 'acobot', 'memories'))).toEqual({ 'GLOBAL.md': '- Say hi first.\n' });
+  expect(readFileSync(join(memory, 'GLOBAL.md'), 'utf8')).not.toContain('Say hi');
 
   expect((await post('/api/chats', { text: 'hi', files: [], model: MODEL, botId: 'nope' })).status).toBe(400);
 });
@@ -2252,7 +2314,7 @@ test("Run now starts a fresh chat with the automation's message, bot, model and 
     title: 'say hi',
   });
   await until(() => b.chats.get(chat.id)?.status === 'idle');
-  expect(fake.calls.create[0].permissions).toEqual(rulesOf('ask', '.acobot/bots/coding-agent/memories/*.md'));
+  expect(fake.calls.create[0].permissions).toEqual(rulesOf('ask', '.acobot/bots/coding-agent/MEMORY.md'));
   expect(fake.calls.prompt[0]).toMatchObject({ sessionID: fake.sessionId(), text: 'say hi', files: [] });
   // Nobody watched it run, so it waits as unread.
   expect(b.chats.get(chat.id)).toMatchObject({ automationId: auto.id, unread: true });
@@ -2538,6 +2600,7 @@ test('a bot can search its other chats, commands and their output too, and read 
   expect(fake.tools()).toEqual([
     'search_chats',
     'read_chat',
+    'save_memory',
     'list_machines',
     'list_chats',
     'list_groups',

@@ -24,8 +24,8 @@ import { createCodex } from './codex.ts';
 import { codexText, commands as codexCommands, models as codexModels } from './codex-client.ts';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { join, relative } from 'node:path';
-import { GLOBAL, MEMORY_RULES, mentions, parseMemory, showMemory, type Bots, type Memory } from './bots.ts';
+import { dirname, join, relative } from 'node:path';
+import { GLOBAL, MEMORY_RULES, mentions, parseMemory, sameMemory, showMemory, type Bots, type Memory } from './bots.ts';
 import { chatCols, getSetting, saveItem, setSetting, type Db } from './db.ts';
 import type { Files } from './files.ts';
 import type { Hub } from './hub.ts';
@@ -54,8 +54,9 @@ export const RULES: Record<Access, { action: string; resource: string; effect: '
   full: [{ action: '*', resource: '*', effect: 'allow' }],
 };
 
-// The rules for a chat: its access, and the bot may always change its own memory files. OpenCode names files by their
-// path from the session's folder, so that is how `memory` (a pattern for the files) must be given.
+// The rules for a chat: its access, and the bot may always change its old single memory file, which chats started
+// before the memory folder still write (acobot sorts what they add). New memory goes through save_memory. OpenCode
+// names files by their path from the session's folder, so that is how `memory` must be given.
 export const rulesOf = (access: Access, memory: string) => [
   ...RULES[access],
   { action: 'edit', resource: memory, effect: 'allow' as const },
@@ -236,7 +237,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     );
   };
   const tools = (lookup: typeof chatOf) =>
-    chatTools(db, lookup, chatModels, startFrom, send, rename, remove, automations, groups, opts.machines);
+    chatTools(db, lookup, chatModels, startFrom, send, rename, remove, automations, groups, bots, opts.machines);
   const claude = createClaude(opts.home, {
     emit: apply,
     interrupted,
@@ -454,7 +455,8 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     }
   }
 
-  const rules = (access: Access, bot: Bot) => rulesOf(access, join(relative(opts.home, bot.memory), '*.md'));
+  const rules = (access: Access, bot: Bot) =>
+    rulesOf(access, relative(opts.home, join(dirname(bot.memory), 'MEMORY.md')));
 
   const client = () => {
     if (!oc) throw new Error('OpenCode is not running right now.');
@@ -663,7 +665,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     const bot = bots.get(body.botId)!;
     // Read first: if the memory cannot be read, no session is left behind.
     const engine = body.engine;
-    const brief = bots.brief(bot, engine === 'codex');
+    const brief = bots.brief(bot);
     const session =
       engine !== 'opencode'
         ? { id: 'new:' + randomUUID() }
@@ -781,7 +783,7 @@ ${showMemory(memory)}${notes.length ? `\n\nNotes not yet in any file. Sort each 
       // A file that is left out but still pointed to was most likely dropped by mistake.
       const lost = Object.keys(memory).find((name) => !revised[name] && mentions(showMemory(revised), name));
       if (lost) throw new Error(`The model dropped ${lost}, which is still pointed to. Try again.`);
-      return showMemory(revised) === showMemory(memory) ? memory : revised;
+      return sameMemory(revised, memory) ? memory : revised;
     },
     refreshWakes,
     // Starts following a (new) OpenCode server. The old one, if any, is let go.

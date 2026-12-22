@@ -218,11 +218,13 @@ export function createClaude(
       if (!current() || signal.aborted) return deny;
       const allow = { behavior: 'allow' as const, updatedInput: input };
       const asking = name === 'AskUserQuestion';
-      // Its memory files, and the single file chats used before; acobot moves what is written there into the folder.
-      const file = typeof input.file_path === 'string' ? resolve(input.file_path) : '';
+      // acobot's checked memory tool, and the single file chats used before the memory folder (acobot sorts it).
       const ownMemory =
-        (dirname(file) === resolve(memory) && file.endsWith('.md')) || file === resolve(dirname(memory), 'MEMORY.md');
-      if (!asking && (s.access === 'full' || (['Edit', 'Write'].includes(name) && ownMemory))) return allow;
+        name === 'mcp__acobot__save_memory' ||
+        (['Edit', 'Write'].includes(name) &&
+          typeof input.file_path === 'string' &&
+          resolve(input.file_path) === resolve(dirname(memory), 'MEMORY.md'));
+      if (!asking && (s.access === 'full' || ownMemory)) return allow;
       const canAlways =
         !!suggestions?.length && !suppressAlwaysAllowRule && !matchedAskRule && !ASK_TOOLS.includes(name);
       let form: Form | undefined;

@@ -194,26 +194,28 @@ test('nested approvals and questions survive reopening, including a long command
   await runner.stop(id);
 });
 
-test('in Ask first, Claude writes any file in its memory folder without asking, but nothing next to it', async () => {
+test('in Ask first, Claude saves memory through save_memory without asking, but editing the folder asks', async () => {
   const replies: unknown[] = [];
-  const edit = (opts: Options, file_path: string) =>
-    opts.canUseTool!(
-      'Write',
-      { file_path, content: '- Ships on Fridays.\n' },
-      { requestId: crypto.randomUUID(), toolUseID: file_path, signal: new AbortController().signal },
-    );
+  const use = (opts: Options, name: string, input: Record<string, unknown>) =>
+    opts.canUseTool!(name, input, {
+      requestId: crypto.randomUUID(),
+      toolUseID: crypto.randomUUID(),
+      signal: new AbortController().signal,
+    });
   const { deps, runner, start } = serve(async function* (opts) {
     const memory = join(deps.bots, 'acobot', 'memories');
-    replies.push(await edit(opts, join(memory, 'ROCKET.md')));
-    replies.push(await edit(opts, join(memory, 'GLOBAL.md')));
-    // Chats from before the folder still write the old file. acobot moves what they write.
-    replies.push(await edit(opts, join(memory, '..', 'MEMORY.md')));
-    void edit(opts, join(memory, '..', 'notes.md'));
+    replies.push(await use(opts, 'mcp__acobot__save_memory', { file: 'ROCKET.md', text: '- Ships on Fridays.' }));
+    // Chats from before the folder still write the old file. acobot sorts what they add.
+    replies.push(
+      await use(opts, 'Write', { file_path: join(memory, '..', 'MEMORY.md'), content: '- Ships on Fridays.\n' }),
+    );
+    // The folder itself is only written through save_memory, which checks the rules.
+    void use(opts, 'Write', { file_path: join(memory, 'ROCKET.md'), content: '- Ships on Fridays.\n' });
     yield done;
   });
   const id = await start();
   await vi.waitFor(() => expect(runner.chat(id)?.status).toBe('needs'));
-  expect(replies).toMatchObject([{ behavior: 'allow' }, { behavior: 'allow' }, { behavior: 'allow' }]);
+  expect(replies).toMatchObject([{ behavior: 'allow' }, { behavior: 'allow' }]);
   await runner.stop(id);
 });
 

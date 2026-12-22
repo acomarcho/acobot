@@ -16,6 +16,7 @@ import { listChats, type Db } from './db.ts';
 import { chats } from './schema.ts';
 import { readAutomationFields, type Automations } from './automations.ts';
 import type { Machines } from './machines.ts';
+import { GLOBAL, MAX_LINES, type Bots } from './bots.ts';
 import { groupTools, type Groups } from './groups.ts';
 import { z } from 'zod';
 
@@ -148,6 +149,7 @@ export function chatTools(
   remove: (id: string) => Promise<boolean>,
   automations: Automations,
   groups: Groups,
+  bots: Bots,
   machines?: Machines,
 ): ClientMcpTool[] {
   function remote(name: unknown) {
@@ -221,6 +223,28 @@ export function chatTools(
             Number(args.limit) || READ,
           ),
         ),
+    },
+    {
+      name: 'save_memory',
+      description: `Change one of your memory files, or make a new one: remove exact lines it has now, and add lines where the first removed line was, or at the end. To change a line, remove it and add the new one. Refused, with nothing saved, if a line to remove is not in the file or the file would go over ${MAX_LINES} lines, blank lines included. A file left empty is removed, except ${GLOBAL}.`,
+      inputSchema: {
+        properties: {
+          file: { type: 'string', description: `A file in your memory folder, like ${GLOBAL} or ACME.md.` },
+          remove: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Lines to take out, exactly as in the file.',
+          },
+          add: { type: 'array', items: { type: 'string' }, description: 'Lines to put in.' },
+        },
+        required: ['file'],
+      },
+      handler: (args, ctx) => {
+        const bot = bots.get(caller(ctx.sessionID).botId);
+        if (!bot) throw new Error('This chat has no bot.');
+        const lines = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
+        return answer(bots.write(bot, String(args.file ?? ''), lines(args.remove), lines(args.add)));
+      },
     },
     {
       name: 'list_machines',
