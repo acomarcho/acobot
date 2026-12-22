@@ -9,6 +9,7 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import { imageType } from '@acobot/shared';
 import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import type { Access, Command, Decision, Item, Model, Status } from '@acobot/shared';
 import type { ClientMcpTool } from '@opencode/client/mcp';
 import { spawn } from 'node:child_process';
@@ -217,8 +218,13 @@ export function createClaude(
       if (!current() || signal.aborted) return deny;
       const allow = { behavior: 'allow' as const, updatedInput: input };
       const asking = name === 'AskUserQuestion';
-      if (!asking && (s.access === 'full' || (['Edit', 'Write'].includes(name) && input.file_path === memory)))
-        return allow;
+      // acobot's checked memory tool, and the single file chats used before the memory folder (acobot sorts it).
+      const ownMemory =
+        name === 'mcp__acobot__save_memory' ||
+        (['Edit', 'Write'].includes(name) &&
+          typeof input.file_path === 'string' &&
+          resolve(input.file_path) === resolve(dirname(memory), 'MEMORY.md'));
+      if (!asking && (s.access === 'full' || ownMemory)) return allow;
       const canAlways =
         !!suggestions?.length && !suppressAlwaysAllowRule && !matchedAskRule && !ASK_TOOLS.includes(name);
       let form: Form | undefined;

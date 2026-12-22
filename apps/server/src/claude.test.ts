@@ -194,6 +194,31 @@ test('nested approvals and questions survive reopening, including a long command
   await runner.stop(id);
 });
 
+test('in Ask first, Claude saves memory through save_memory without asking, but editing the folder asks', async () => {
+  const replies: unknown[] = [];
+  const use = (opts: Options, name: string, input: Record<string, unknown>) =>
+    opts.canUseTool!(name, input, {
+      requestId: crypto.randomUUID(),
+      toolUseID: crypto.randomUUID(),
+      signal: new AbortController().signal,
+    });
+  const { deps, runner, start } = serve(async function* (opts) {
+    const memory = join(deps.bots, 'acobot', 'memories');
+    replies.push(await use(opts, 'mcp__acobot__save_memory', { file: 'ROCKET.md', text: '- Ships on Fridays.' }));
+    // Chats from before the folder still write the old file. acobot sorts what they add.
+    replies.push(
+      await use(opts, 'Write', { file_path: join(memory, '..', 'MEMORY.md'), content: '- Ships on Fridays.\n' }),
+    );
+    // The folder itself is only written through save_memory, which checks the rules.
+    void use(opts, 'Write', { file_path: join(memory, 'ROCKET.md'), content: '- Ships on Fridays.\n' });
+    yield done;
+  });
+  const id = await start();
+  await vi.waitFor(() => expect(runner.chat(id)?.status).toBe('needs'));
+  expect(replies).toMatchObject([{ behavior: 'allow' }, { behavior: 'allow' }]);
+  await runner.stop(id);
+});
+
 test('stop and resume use the original Claude conversation, then compact and delete it', async () => {
   const launches: Options[] = [];
   const { db, runner, start, deps } = serve(async function* (opts, msg) {

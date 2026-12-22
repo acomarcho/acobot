@@ -11,7 +11,6 @@ import {
   type VoiceModels,
 } from '@acobot/shared';
 import { createFileRoute, Link } from '@tanstack/react-router';
-import { diffLines } from 'diff';
 import { ArrowLeft, Bot as BotIcon, Check, ChevronRight, Plus } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { request, useApp, useBots, useModels, useProviders } from '../store';
@@ -31,8 +30,6 @@ function Section({ title, hint, children }: { title: string; hint: string; child
 }
 
 const field = 'w-full rounded-lg border border-border bg-background px-3 py-2 text-base outline-none md:text-sm';
-
-type Review = { before: string; after: string };
 
 const memoryPath = '/api/settings/memory';
 
@@ -89,7 +86,7 @@ function DailyMemory() {
         <>
           <p className="text-xs text-muted-foreground">
             Automatically apply daily cleanup to all bots on this machine. Each bot keeps its previous memory in
-            MEMORY.md.bak.
+            memories.bak.
           </p>
           <label className="flex items-center justify-between gap-2">
             Daily at ({value.zone})
@@ -162,24 +159,22 @@ function DailyMemory() {
 }
 
 function Memory({ bot, engine }: { bot: Bot; engine: Engine }) {
-  const [review, setReview] = useState<Review>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
-  const path = `/api/bots/${bot.id}/memory`;
   const run = async () => {
     setBusy(true);
     setNotice('');
     try {
-      if (review) {
-        await request(path, review);
-        setReview(undefined);
-        setNotice('Memory updated for new chats.');
-      } else {
-        const next = await request<Review>(path + '/preview', { engine });
-        if (!next.before.trim()) setNotice('No memories yet.');
-        else if (next.before === next.after) setNotice('No changes suggested.');
-        else setReview(next);
-      }
+      const { files, changed } = await request<{ files: string[]; changed: boolean }>(`/api/bots/${bot.id}/memory`, {
+        engine,
+      });
+      setNotice(
+        !files.length
+          ? 'No memories yet.'
+          : changed
+            ? `Saved as ${files.join(', ')}.`
+            : 'Already tidy. Nothing changed.',
+      );
     } catch (err) {
       setNotice((err as Error).message);
     } finally {
@@ -189,51 +184,17 @@ function Memory({ bot, engine }: { bot: Bot; engine: Engine }) {
   return (
     <div className="space-y-2 border-t border-border px-3 py-3 text-sm">
       <p className="text-xs break-words text-muted-foreground">
-        {review
-          ? 'Review changes: − original, + proposed. Unmarked lines stay.'
-          : `Preview a cleanup of ${bot.memory} with the default ${ENGINES[engine]} model.`}
+        {`Sort ${bot.memory} into short files with the default ${ENGINES[engine]} model. The old files stay in memories.bak.`}
       </p>
-      {review && (
-        <div className="max-h-[45vh] overflow-y-auto rounded-lg border border-border bg-background font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
-          {diffLines(review.before, review.after).map(({ added, removed, value }, i) => (
-            <div key={i} className={added ? 'bg-green-500/15' : removed ? 'bg-red-500/15' : ''}>
-              {value
-                .replace(/\n$/, '')
-                .split('\n')
-                .map((line, j) => (
-                  <div key={j} className="flex gap-2 px-2 py-0.5">
-                    <span>{added ? '+' : removed ? '−' : ' '}</span>
-                    <span>{line}</span>
-                  </div>
-                ))}
-            </div>
-          ))}
-        </div>
-      )}
       {notice && <p role="status">{notice}</p>}
-      <div className="flex gap-2">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={run}
-          className="rounded-lg border border-border px-3 py-1.5 hover:bg-muted disabled:opacity-50"
-        >
-          {review ? (busy ? 'Applying…' : 'Apply changes') : busy ? 'Consolidating…' : 'Consolidate memory'}
-        </button>
-        {review && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              setReview(undefined);
-              setNotice('');
-            }}
-            className="rounded-lg px-3 py-1.5 hover:bg-muted"
-          >
-            Discard
-          </button>
-        )}
-      </div>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={run}
+        className="rounded-lg border border-border px-3 py-1.5 hover:bg-muted disabled:opacity-50"
+      >
+        {busy ? 'Consolidating…' : 'Consolidate memory'}
+      </button>
     </div>
   );
 }
