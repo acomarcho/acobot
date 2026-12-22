@@ -673,6 +673,60 @@ function Machines() {
   );
 }
 
+function DefaultHarness() {
+  const [engine, setEngine] = useState<Engine>();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const path = '/api/settings/harness';
+  const load = () => {
+    void request<{ engine: Engine }>(path)
+      .then((saved) => {
+        setError('');
+        setEngine(saved.engine);
+      })
+      .catch((err) => setError(err.message));
+  };
+  useEffect(load, []);
+  const save = async (value: Engine) => {
+    setSaving(true);
+    try {
+      await request(path, { engine: value });
+      setEngine(value);
+    } catch (err) {
+      alert((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Section title="Default harness" hint="Used for new chats with any bot.">
+      {error ? (
+        <p role="alert" className="text-sm text-bad">
+          {error}{' '}
+          <button className="underline" onClick={load}>
+            Retry
+          </button>
+        </p>
+      ) : (
+        <select
+          aria-label="Default harness"
+          className={field}
+          disabled={!engine || saving}
+          value={engine ?? ''}
+          onChange={(e) => void save(e.target.value as Engine)}
+        >
+          {!engine && <option value="">Loading…</option>}
+          {Object.entries(ENGINES).map(([id, name]) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
+        </select>
+      )}
+    </Section>
+  );
+}
+
 function Settings() {
   const [engine, setEngine] = useState<Engine>('opencode');
   const { models, setDefault, reload } = useModels(engine);
@@ -691,6 +745,7 @@ function Settings() {
         <Bots engine={engine} />
         <DailyMemory />
       </Section>
+      <DefaultHarness />
       <div className="mx-auto max-w-xl px-4 pt-4">
         <div role="group" aria-label="Engine settings" className="flex rounded-xl bg-muted p-1">
           {Object.entries(ENGINES).map(([id, name]) => (

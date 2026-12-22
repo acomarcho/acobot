@@ -172,6 +172,7 @@ export const reasoningName = (id: string) => LEVEL_NAMES[id] ?? (id ? id[0].toUp
 export type Settings = {
   codexModel: string;
   claudeModel: string;
+  defaultEngine: Engine;
   defaultModel: string;
   defaultAccess: Access;
   voiceModel: string;

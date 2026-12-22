@@ -1,5 +1,6 @@
 import {
   ACCESS,
+  ENGINES,
   isEngine,
   AUTOMATIONS_PATH,
   CHAT_TITLE_MAX,
@@ -131,6 +132,29 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
   // A model that can be picked right now, or undefined.
   const pickable = async (id: unknown, engine: Engine = 'opencode') =>
     (await runner.models(engine)).models.find((m) => m.id === id);
+  const preferredEngine = () => {
+    const saved = getSetting(db, 'defaultEngine');
+    return isEngine(saved) ? saved : undefined;
+  };
+  async function newChatModels() {
+    const saved = preferredEngine();
+    const engine = saved ?? 'opencode';
+    const first = await runner.models(engine).catch((err: Error) => ({
+      models: [],
+      default: '',
+      defaultAccess: 'ask' as const,
+      error: err.message,
+    }));
+    // Only automatic picks can fall back. Keep the saved choice for when it works again.
+    if (saved && !first.default) {
+      for (const other of Object.keys(ENGINES) as Engine[]) {
+        if (other === engine) continue;
+        const result = await runner.models(other).catch(() => null);
+        if (result?.default) return { engine: other, ...result };
+      }
+    }
+    return { engine, ...first };
+  }
   const app = new Hono<{ Bindings: Bindings }>();
 
   // Only our own pages may talk to the server, so another website open in the same browser cannot drive the
@@ -206,9 +230,16 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
   app.post('/api/chats', async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const message = readMessage(body, known);
-    const engine = body.engine ?? 'opencode';
-    if (!isEngine(engine)) return c.json({ error: 'Unknown engine.' }, 400);
-    const { models, default: fallback, defaultAccess, error } = await runner.models(engine);
+    if (body.engine !== undefined && !isEngine(body.engine)) return c.json({ error: 'Unknown engine.' }, 400);
+    const {
+      engine,
+      models,
+      default: fallback,
+      defaultAccess,
+      error,
+    } = body.engine === undefined
+      ? await newChatModels()
+      : { engine: body.engine, ...(await runner.models(body.engine)) };
     if (error) return c.json({ error }, 503);
     const model = models.find((m) => m.id === (body.model ?? fallback));
     const access = body.access ?? defaultAccess;
@@ -355,9 +386,18 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
   for (const name of ['models', 'commands'] as const)
     app.get(`/api/${name}`, async (c) => {
       const engine = c.req.query('engine') ?? 'opencode';
+      if (name === 'models' && engine === 'default') return c.json(await newChatModels());
       if (!isEngine(engine)) return c.json({ error: 'Unknown engine.' }, 400);
       return c.json(await runner[name](engine));
     });
+
+  app.get('/api/settings/harness', (c) => c.json({ engine: preferredEngine() ?? 'opencode' }));
+  app.post('/api/settings/harness', async (c) => {
+    const body = await c.req.json().catch(() => null);
+    if (!isEngine(body?.engine)) return c.json({ error: 'Unknown engine.' }, 400);
+    setSetting(db, 'defaultEngine', body.engine);
+    return c.json({ engine: body.engine });
+  });
 
   app.get('/api/settings/memory', (c) => {
     const time = c.req.query('time');

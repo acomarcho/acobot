@@ -1322,6 +1322,35 @@ test('the default model is saved in settings, and only a model from the list can
   expect(((await (await fetch(base + '/api/models')).json()) as Models).default).toBe(DEFAULT_MODEL);
 });
 
+test('new chats use the global harness after restart, with independent model defaults and temporary fallback', async () => {
+  const dir = mkdtempSync(WORK + '-');
+  closers.push(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'settings.db');
+  const first = await boot(fakeOpencode('chat').oc, openDb(file));
+  const path = '/api/settings/harness';
+  const read = async (base: string, url = path) => (await fetch(base + url)).json();
+  expect(await read(first.base)).toEqual({ engine: 'opencode' });
+  await first.post('/api/settings', { defaultModel: MODEL });
+  const discover = vi.spyOn(claude, 'discoverClaude').mockResolvedValue({
+    commands: [],
+    models: ['sonnet', 'haiku'].map((id) => ({ id, name: id, group: 'Claude Code', levels: [], context: 200000 })),
+  });
+  await first.post('/api/settings', { engine: 'claude', defaultModel: 'haiku' });
+  expect((await first.post(path, { engine: 'claude' })).status).toBe(200);
+  expect((await first.post(path, { engine: 'unknown' })).status).toBe(400);
+  first.server.close();
+  const { base, post } = await boot(fakeOpencode('chat').oc, openDb(file));
+  const auto = '/api/models?engine=default';
+  expect(await read(base, auto)).toMatchObject({ engine: 'claude', default: 'haiku' });
+  const manual = await post('/api/chats', { text: 'hi', engine: 'opencode' });
+  expect(manual.body).toMatchObject({ engine: 'opencode', model: MODEL });
+  discover.mockRejectedValue(new Error('offline'));
+  expect(await read(base, auto)).toMatchObject({ engine: 'opencode', default: MODEL });
+  expect((await post('/api/chats', { text: 'hi' })).body).toMatchObject({ engine: 'opencode', model: MODEL });
+  expect(await read(base)).toEqual({ engine: 'claude' });
+  discover.mockRestore();
+});
+
 test('the default access is saved in settings, and a chat without one starts on it', async () => {
   const fake = fakeOpencode('chat');
   const { base, post } = await boot(fake.oc);
