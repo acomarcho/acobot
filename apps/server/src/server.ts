@@ -280,7 +280,7 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     if (!bot) return c.json({ error: 'Bot not found.' }, 404);
     const engine = (await c.req.json().catch(() => null))?.engine;
     if (!isEngine(engine)) return c.json({ error: 'Unknown engine.' }, 400);
-    if (!Object.values(bots.readMemory(bot)).some((text) => text.trim())) return c.json({ files: [], changed: false });
+    if (!bots.hasMemory(bot)) return c.json({ files: [], changed: false });
     const { default: model, error } = await runner.models(engine);
     if (!model) return c.json({ error: error || 'Choose a default model first.' }, 503);
     const result = await memory.consolidate(bot, engine, model);

@@ -9,7 +9,7 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import { imageType } from '@acobot/shared';
 import { readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import type { Access, Command, Decision, Item, Model, Status } from '@acobot/shared';
 import type { ClientMcpTool } from '@opencode/client/mcp';
 import { spawn } from 'node:child_process';
@@ -221,7 +221,7 @@ export function createClaude(
       // Its memory files, and the single file chats used before; acobot moves what is written there into the folder.
       const file = typeof input.file_path === 'string' ? resolve(input.file_path) : '';
       const ownMemory =
-        (dirname(file) === memory && file.endsWith('.md')) || file === join(dirname(memory), 'MEMORY.md');
+        (dirname(file) === resolve(memory) && file.endsWith('.md')) || file === resolve(dirname(memory), 'MEMORY.md');
       if (!asking && (s.access === 'full' || (['Edit', 'Write'].includes(name) && ownMemory))) return allow;
       const canAlways =
         !!suggestions?.length && !suppressAlwaysAllowRule && !matchedAskRule && !ASK_TOOLS.includes(name);

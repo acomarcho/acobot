@@ -1,7 +1,16 @@
 import type { Bot, NewBot } from '@acobot/shared';
 import { asc, eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import type { Db } from './db.ts';
 import { bots } from './schema.ts';
@@ -15,9 +24,9 @@ export const MEMORY_FILE = /^[^/\\]+\.md$/;
 export type Memory = Record<string, string>;
 
 // How the files are kept. Chats follow these when they write, and consolidation when it reorganizes.
-export const MEMORY_RULES = `- ${GLOBAL} holds only what applies to every task: how to work with the user, like how to talk and what to always or never do, and lasting facts about them. It also points to each broad area's file, like "For <area> work, read <AREA>.md."
-- Knowledge about one area goes in that area's file, named after it in capitals. Once a project inside an area has a few lines, it gets its own file, pointed to from the area's file the same way, not from ${GLOBAL}.
-- Keep every file at ${MAX_LINES} lines or fewer, not counting empty ones. Write one short, plain sentence per line. Keep general lessons, not single events.
+export const MEMORY_RULES = `- ${GLOBAL} holds only how to work with the user in any task, like how to talk and what to always or never do, and one line for each broad area saying which file to read, like "For <area> work, read <AREA>.md."
+- Knowledge about one area goes in that area's file, named after it in capitals. Each project in an area gets its own file from its first fact, pointed to from the area's file the same way, like "For <project> work, read <PROJECT>.md."
+- Keep every file at ${MAX_LINES} lines or fewer, blank lines included. Write one short, plain sentence per line. Keep general lessons, not single events.
 - Change or remove a line that is outdated instead of adding another. Split a file that gets too long into narrower files in the same folder.`;
 
 // Told to every bot after its own prompt. Only GLOBAL.md is read when the chat starts, so the start of the chat
@@ -26,12 +35,15 @@ const memoryNote = (
   dir: string,
   codex: boolean,
 ) => `Your memory is the folder ${dir}. Its ${GLOBAL} is shown below as it was when this chat started. When the task matches a line there that says to read another file, read that file from the folder before you act, and follow its lines the same way. Find files only by following these lines, not by searching the folder, and skip the ones the task does not need.
-When you learn something worth keeping for later chats (about the user, what they like, their projects, decisions), save it in the right file with your edit tool. Follow these rules:
+When you learn something worth keeping for later chats (how the user likes to work, their projects, decisions), save it in the right file with your edit tool. Follow these rules:
 ${MEMORY_RULES}
 ${codex ? 'Request approval if the sandbox requires it.' : 'You may change these files without asking.'} Changes to ${GLOBAL} show up from your next chat on.
 Your past chats with the user are kept too. When the user mentions something that is neither in this chat nor in your memory, look it up before answering: search them with acobot's search_chats tool, then read the best match with its read_chat tool.`;
 
 const sameMemory = (a: Memory, b: Memory) => JSON.stringify(a) === JSON.stringify(b);
+
+// A file's lines, blank ones included. The newline that ends the last line does not start another.
+export const linesOf = (text: string) => (text ? text.replace(/\n$/, '').split('\n') : []);
 
 // The files as one text, the way consolidation reads and returns them.
 export const showMemory = (memory: Memory) =>
@@ -50,8 +62,8 @@ export function parseMemory(text: string): Memory {
   const broken = (why: string) => new Error(`The model broke the memory rules: ${why}. Try again.`);
   for (const [, name, body] of text.matchAll(/<file name="([^"]*)">(.*?)<\/file>/gs)) {
     if (!MEMORY_FILE.test(name) || name in memory || body.includes('<file')) throw broken(`bad file ${name}`);
-    const lines = body.split('\n').filter((line) => line.trim());
-    if (lines.length > MAX_LINES) throw broken(`${name} has ${lines.length} lines`);
+    const lines = linesOf(body.trim()).length;
+    if (lines > MAX_LINES) throw broken(`${name} has ${lines} lines`);
     if (body.trim() || name === GLOBAL) memory[name] = body.trim() + '\n';
   }
   if (!memory[GLOBAL]?.trim()) throw broken(`no ${GLOBAL}`);
@@ -100,38 +112,30 @@ export function openBots(db: Db, dir: string) {
       rmSync(temp, { recursive: true, force: true });
     }
   };
+  // Before memory was a folder, it was one file, `<dir>/<id>/MEMORY.md`. It stays as it was, and chats started
+  // before then may still write it. Its lines wait there, out of every chat, until consolidation sorts them into
+  // the folder; `MEMORY.md.migrated` lists the lines already sorted. These are the ones still waiting.
+  const pending = (bot: Bot) => {
+    const legacy = join(dir, bot.id, 'MEMORY.md');
+    if (!existsSync(legacy)) return [];
+    const done = new Set(existsSync(`${legacy}.migrated`) ? linesOf(readFileSync(`${legacy}.migrated`, 'utf8')) : []);
+    return linesOf(readFileSync(legacy, 'utf8')).filter((line) => line.trim() && !done.has(line));
+  };
   const list = () => db.select().from(bots).orderBy(asc(bots.createdAt)).all().map(withMemory);
   return {
     readMemory,
     saveMemory,
     list,
-    // Before memory was a folder, it was one file, `<dir>/<id>/MEMORY.md`. It stays, since chats started before then
-    // may still write it. Its new lines go into GLOBAL.md (the whole file, as is, when GLOBAL.md is empty) and are
-    // added to `MEMORY.md.migrated`, the lines already taken. Returns the bots whose GLOBAL.md got lines.
-    // With `all`, it also returns the bots whose GLOBAL.md is still only that copy, because sorting it was cut short.
-    migrate: (all = false) =>
-      list().filter((bot) => {
-        const legacy = join(dir, bot.id, 'MEMORY.md');
-        const kept = `${legacy}.migrated`;
-        try {
-          const old = existsSync(kept) ? readFileSync(kept, 'utf8') : '';
-          if (existsSync(legacy)) {
-            const text = readFileSync(legacy, 'utf8');
-            const known = new Set(old.split('\n'));
-            const added = text.split('\n').filter((line) => line.trim() && !known.has(line));
-            const before = readMemory(bot);
-            const global = before[GLOBAL]?.trim() ? `${before[GLOBAL].trimEnd()}\n${added.join('\n')}\n` : text;
-            if (added.length && !saveMemory(bot, before, { ...before, [GLOBAL]: global })) return false;
-            if (added.length || !existsSync(kept))
-              writeFileSync(kept, old ? `${old.trimEnd()}\n${added.join('\n')}\n` : text, { mode: 0o600 });
-            if (added.length) return true;
-          }
-          return all && old.trim() !== '' && sameMemory(readMemory(bot), { [GLOBAL]: old });
-        } catch (err) {
-          console.error(`Could not move the old memory of ${bot.id}`, err);
-          return false;
-        }
-      }),
+    pending,
+    // Whether the bot has anything to consolidate: a memory file with words in it, or lines waiting in MEMORY.md.
+    hasMemory: (bot: Bot) => Object.values(readMemory(bot)).some((text) => text.trim()) || pending(bot).length > 0,
+    // Whether a memory file is longer than the rules allow, as a chat can make it.
+    tooLong: (bot: Bot) => Object.values(readMemory(bot)).some((text) => linesOf(text).length > MAX_LINES),
+    // Call once `lines` from pending() are in the folder.
+    sorted(bot: Bot, lines: string[]) {
+      if (lines.length)
+        appendFileSync(join(dir, bot.id, 'MEMORY.md.migrated'), lines.join('\n') + '\n', { mode: 0o600 });
+    },
     // The bot, or null if `id` is not one.
     get(id: unknown): Bot | null {
       if (typeof id !== 'string') return null;
@@ -157,8 +161,13 @@ export function openBots(db: Db, dir: string) {
       mkdirSync(bot.memory, { recursive: true });
       const file = join(bot.memory, GLOBAL);
       writeFileSync(file, '', { flag: 'a' });
-      const memory = readFileSync(file, 'utf8').trim();
-      return `${bot.prompt}\n\n${memoryNote(bot.memory, codex)}\n\n<memory>\n${memory}\n</memory>`;
+      const lines = linesOf(readFileSync(file, 'utf8'));
+      // A chat may have made it too long. Show what fits and say so; consolidation shortens it on its next check.
+      const over =
+        lines.length > MAX_LINES
+          ? `\n${GLOBAL} has ${lines.length} lines, more than the ${MAX_LINES} shown. Read the rest from the file when the task needs it.`
+          : '';
+      return `${bot.prompt}\n\n${memoryNote(bot.memory, codex)}\n\n<memory>\n${lines.slice(0, MAX_LINES).join('\n')}\n</memory>${over}`;
     },
   };
 }

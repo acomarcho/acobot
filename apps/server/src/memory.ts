@@ -1,6 +1,6 @@
 import type { Bot, Engine, MemorySchedule, MemorySettings } from '@acobot/shared';
 import { nextRun } from './automations.ts';
-import type { Bots } from './bots.ts';
+import { linesOf, type Bots } from './bots.ts';
 import { getSetting, setSetting, type Db } from './db.ts';
 import type { Runner } from './runner.ts';
 
@@ -19,19 +19,28 @@ export function openMemorySchedule(
     : { on: false, time: '03:00', engine: 'opencode', model: '' };
   let nextAt = daily(schedule.time, Date.now());
   let running = false;
-  // Bots whose GLOBAL.md got lines from their old single memory file. They are sorted into files on the next check
-  // that has a model.
-  let moved = bots.migrate(true);
-  const tries = new Map<string, number>();
+  // Failed background sorts in a row, by bot. After three, a bot waits for the daily run, the button or a restart.
+  const failures = new Map<string, number>();
 
-  // Reorganizes `bot`'s memory and saves it straight away. Returns its files after, and whether they changed, or
-  // null when a chat changed the memory meanwhile (nothing is saved then).
+  // Reorganizes `bot`'s memory, with the lines still waiting in its old MEMORY.md, and saves it straight away.
+  // Returns its files after, and whether they changed, or null when a chat changed the memory meanwhile (nothing is
+  // saved then, and the waiting lines keep waiting).
   async function consolidate(bot: Bot, engine: Engine, model: string) {
+    if (!bots.hasMemory(bot)) return { files: [], changed: false };
     const before = bots.readMemory(bot);
-    if (!Object.values(before).some((text) => text.trim())) return { files: [], changed: false };
-    const after = await runner.consolidate(engine, model, before);
+    const notes = bots.pending(bot);
+    // Lines already in a file as they are need no sorting.
+    const present = new Set(Object.values(before).flatMap(linesOf));
+    const after = await runner.consolidate(
+      engine,
+      model,
+      before,
+      notes.filter((line) => !present.has(line)),
+    );
     const changed = after !== before;
     if (changed && !bots.saveMemory(bot, before, after)) return null;
+    bots.sorted(bot, notes);
+    failures.delete(bot.id);
     return { files: Object.keys(after), changed };
   }
 
@@ -53,34 +62,39 @@ export function openMemorySchedule(
     },
     async tick(now: number) {
       if (running) return;
-      for (const bot of bots.migrate()) if (!moved.some((b) => b.id === bot.id)) moved.push(bot);
-      const due = schedule.on && now >= nextAt;
-      if (!due && !moved.length) return;
       running = true;
       try {
-        const use = moved.length && (schedule.on && schedule.model ? schedule : await fallback().catch(() => null));
+        const due = schedule.on && now >= nextAt;
+        // Old lines still waiting, or a file a chat made too long, are sorted on the next check that has a model.
+        const waiting = bots
+          .list()
+          .filter((bot) => (bots.pending(bot).length || bots.tooLong(bot)) && (failures.get(bot.id) ?? 0) < 3);
+        const use = waiting.length && (schedule.on && schedule.model ? schedule : await fallback().catch(() => null));
+        const sorted = new Set<string>();
         if (use)
-          for (const bot of [...moved]) {
+          for (const bot of waiting) {
             const done = await consolidate(bot, use.engine, use.model).catch((err) => {
-              console.error(`Memory migration could not sort ${bot.id} into files`, err);
+              console.error(`Could not sort the memory of ${bot.id}`, err);
               return null;
             });
-            // A failed sort is tried again on the next checks, at most three times in a row.
-            const failed = done ? 0 : (tries.get(bot.id) ?? 0) + 1;
-            tries.set(bot.id, failed % 3);
-            if (!failed || failed === 3) moved = moved.filter((b) => b.id !== bot.id);
+            if (done) sorted.add(bot.id);
+            else failures.set(bot.id, (failures.get(bot.id) ?? 0) + 1);
           }
         if (!due) return;
         nextAt = daily(schedule.time, now);
         const current = schedule;
         for (const bot of bots.list()) {
           if (current !== schedule) break;
+          if (sorted.has(bot.id)) continue;
           try {
             await consolidate(bot, current.engine, current.model);
           } catch (err) {
             console.error(`Memory consolidation failed for ${bot.id}`, err);
           }
         }
+      } catch (err) {
+        // Like an unreadable memory folder. The next check tries again.
+        console.error('Memory check failed', err);
       } finally {
         running = false;
       }
