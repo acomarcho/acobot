@@ -1,7 +1,7 @@
 import {
   createSdkMcpServer,
   deleteSession,
-  query,
+  query as sdkQuery,
   type Options,
   type SDKUserMessage,
   type SessionCronSummary,
@@ -51,6 +51,11 @@ function queue<T>() {
       }
     },
   };
+}
+
+// Use the same Claude Code on PATH for discovery and execution, rather than the SDK's bundled version.
+function query({ prompt, options }: Parameters<typeof sdkQuery>[0]) {
+  return sdkQuery({ prompt, options: { ...options, pathToClaudeCodeExecutable: 'claude' } });
 }
 
 // Ask Claude itself which models and skills this account can use. No prompt is sent.
