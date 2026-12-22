@@ -81,7 +81,14 @@ export async function startOpencode(bin: string, cwd: string): Promise<Opencode>
 
   const url = await new Promise<string>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('OpenCode did not start in time.')), READY_TIMEOUT);
-    void exited.then((code) => reject(new Error(`OpenCode exited with code ${code} before it was ready.`)));
+    child.once('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    void exited.then((code) => {
+      clearTimeout(timer);
+      reject(new Error(`OpenCode exited with code ${code} before it was ready.`));
+    });
     createInterface({ input: child.stdout }).on('line', (line) => {
       const found = /listening on (http\S+)/i.exec(line);
       if (!found) return;

@@ -717,6 +717,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
 
   const runner = {
     close: codex.close,
+    schedule: codex.schedule,
     async fork(id: string) {
       const source = row(id);
       if (!source || source.engine !== 'codex' || source.status !== 'idle' || source.sessionId.startsWith('new:'))

@@ -33,7 +33,7 @@ import { sql } from 'drizzle-orm';
 import { activity, opening, page, searchMessages, toolDetails, userMarkers } from './pages.ts';
 import { openFiles } from './files.ts';
 import { createHub } from './hub.ts';
-import { chatList, readChatTitle } from './history.ts';
+import { chatList, readChat, readChatTitle, searchChats } from './history.ts';
 import { z } from 'zod';
 import { createRunner, levelOf, speedOf } from './runner.ts';
 import { findShown, SHOWN_MAX_BYTES } from './shown.ts';
@@ -146,7 +146,7 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
       error: err.message,
     }));
     // Only automatic picks can fall back. Keep the saved choice for when it works again.
-    if (saved && !first.default) {
+    if (!first.default) {
       for (const other of Object.keys(ENGINES) as Engine[]) {
         if (other === engine) continue;
         const result = await runner.models(other).catch(() => null);
@@ -174,7 +174,7 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
   // A failed call to OpenCode becomes a readable error instead of a crash.
   app.onError((err, c) => c.json({ error: err.message }, 502));
 
-  app.get('/api/health', (c) => c.json({ ok: true }));
+  app.get('/api/health', (c) => c.json({ ok: true, pid: process.pid }));
   machines?.install(app);
   app.get('/peer/chats', (c) => c.json(chatList(db)));
   app.post('/peer/groups', async (c) => {
@@ -227,7 +227,47 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     return (await runner.remove(chat)) ? c.json({ ok: true }) : c.json({ error: 'Chat not found.' }, 404);
   });
 
-  app.post('/api/chats', async (c) => {
+  // The UI receives these over its socket. A stateless client must not mark chats read.
+  app.get('/api/chats', (c) => c.json(listChats(db)));
+  app.get('/api/history', (c) =>
+    c.json(searchChats(db, c.req.query('query') ?? '', undefined, Number(c.req.query('limit')) || undefined)),
+  );
+  app.get('/api/threads/:id', (c) => {
+    const id = c.req.param('id');
+    const chat = runner.chat(id);
+    if (!chat) return c.json({ error: 'Chat not found.' }, 404);
+    if (c.req.query('status')) return c.json(chat);
+    const before = Number(c.req.query('before'));
+    if (Number.isSafeInteger(before)) return c.json({ ...chat, ...page(db, id, { before }) });
+    const around = c.req.query('around');
+    const limit = Number(c.req.query('limit')) || undefined;
+    const history = around || limit ? readChat(db, id, around, limit) : opening(db, id, runner.live(id));
+    return c.json({ ...chat, ...history });
+  });
+  app.post('/api/groups/:name', async (c) => {
+    const { access, ...args } = await c.req.json();
+    if (!isAccess(access)) return c.json({ error: 'Invalid access.' }, 400);
+    const name = c.req.param('name');
+    if ((name === 'move_chat' || name === 'remove_chat_from_group') && !args.chats)
+      return c.json({ error: 'Select chats to move.' }, 400);
+    return c.json(await runner.groups.run(name, args, access, '', c.env?.peer ? machines?.id : undefined));
+  });
+
+  // Separate paths prevent an older peer that ignores tool access from accepting a mutation.
+  app.use('/api/threads/:id/*', async (c, next) => {
+    const access = c.req.header('x-acobot-access');
+    if (c.req.method === 'POST') {
+      await c.req.json();
+      const chat = runner.chat(c.req.param('id'));
+      if (!chat) return c.json({ error: 'Chat not found.' }, 404);
+      if (!isAccess(access) || (access !== chat.access && (c.env?.peer || access === 'ask')))
+        return c.json({ error: 'This chat requires matching access.' }, 403);
+      runner.groups.checkChat(chat);
+    }
+    await next();
+  });
+
+  app.on('POST', ['/api/chats', '/api/threads'], async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const message = readMessage(body, known);
     if (body.engine !== undefined && !isEngine(body.engine)) return c.json({ error: 'Unknown engine.' }, 400);
@@ -252,7 +292,12 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
         400,
       );
     return c.json(
-      await runner.create({ ...message, engine, access, model: model.id, reasoning, speed, botId: bot.id }),
+      await runner.create(
+        { ...message, engine, access, model: model.id, reasoning, speed, botId: bot.id },
+        null,
+        undefined,
+        body.group === undefined ? null : runner.groups.requireGroup(body.group),
+      ),
     );
   });
 
@@ -294,7 +339,7 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     return c.json({ ok: true });
   });
 
-  app.post('/api/chats/:id/messages', async (c) => {
+  app.on('POST', ['/api/chats/:id/messages', '/api/threads/:id/messages'], async (c) => {
     const message = readMessage(await c.req.json().catch(() => ({})), known);
     if (!message) return c.json({ error: 'Needs words or files.' }, 400);
     if (!runner.has(c.req.param('id'))) return c.json({ error: 'Chat not found.' }, 404);
@@ -346,12 +391,12 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     return updated ? c.json(updated) : c.json({ error: 'Chat not found.' }, 404);
   });
 
-  app.post('/api/chats/:id/delete', async (c) => {
+  app.on('POST', ['/api/chats/:id/delete', '/api/threads/:id/delete'], async (c) => {
     const ok = await runner.remove(c.req.param('id'));
     return ok ? c.json({ ok }) : c.json({ error: 'Chat not found.' }, 404);
   });
 
-  app.post('/api/chats/:id/rename', async (c) => {
+  app.on('POST', ['/api/chats/:id/rename', '/api/threads/:id/rename'], async (c) => {
     const title = readChatTitle((await c.req.json().catch(() => null))?.title);
     if (!title) return c.json({ error: `Provide a one-line title of up to ${CHAT_TITLE_MAX} characters.` }, 400);
     const chat = runner.rename(c.req.param('id'), title);
@@ -530,11 +575,29 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     return output === undefined ? c.json({ error: 'Command is no longer running.' }, 404) : c.json({ output });
   });
 
-  app.post('/api/chats/:id/stop', async (c) => {
+  app.on('POST', ['/api/chats/:id/stop', '/api/threads/:id/stop'], async (c) => {
     await runner.stop(c.req.param('id'));
     return c.json({ ok: true });
   });
 
+  app.post('/api/threads/:id/wake', async (c) => {
+    const args = await c.req.json();
+    return c.json({ result: runner.schedule(c.req.param('id'), args) });
+  });
+
+  app.get(AUTOMATIONS_PATH, (c) => c.json(automations.list()));
+  // Use distinct methods so an older UI-only server rejects tool mutations.
+  app.on(['PATCH', 'DELETE'], `${AUTOMATIONS_PATH}/:id`, async (c) => {
+    const input = c.req.method === 'PATCH' ? await c.req.json() : undefined;
+    const old = automations.find(c.req.param('id'));
+    if (!old) return c.json({ error: 'Automation not found.' }, 404);
+    const access = c.req.header('x-acobot-access');
+    if (!isAccess(access) || (access === 'ask' && old.access === 'full'))
+      return c.json({ error: 'Ask first cannot change full access automations.' }, 403);
+    if (c.req.method === 'DELETE') return c.json({ ok: automations.remove(old.id) });
+    const fields = readAutomationFields({ ...old, ...input });
+    return fields ? c.json(automations.edit(old.id, { ...old, ...fields })) : c.json({ error: NOT_AN_AUTOMATION }, 400);
+  });
   app.post(AUTOMATIONS_PATH, async (c) => {
     const automation = await readAutomation(await c.req.json().catch(() => ({})), bots, pickable);
     return automation ? c.json(automations.add(automation)) : c.json({ error: NOT_AN_AUTOMATION }, 400);

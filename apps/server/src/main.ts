@@ -42,6 +42,10 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const)
     process.exit(0);
   });
 while (!stopping) {
+  if (!process.env.OPENCODE_BIN && !existsSync(bin)) {
+    await new Promise((r) => setTimeout(r, 5000));
+    continue;
+  }
   try {
     current = await startOpencode(bin, home);
     console.log('OpenCode is running');

@@ -613,6 +613,12 @@ export function createCodex(host: Host) {
     return {
       close,
       stop,
+      schedule(args: Wire) {
+        if (stopping || closed || !threadId) throw new Error('Wait for Codex to start.');
+        const result = schedule(args);
+        sync();
+        return result;
+      },
       get stopping() {
         return stopping;
       },
@@ -658,6 +664,11 @@ export function createCodex(host: Host) {
     answer: (id: string, key: string, value: Decision | Record<string, string | string[]>) =>
       sessions.get(id)?.answer(key, value) ?? false,
     cancel: (id: string, key: string) => sessions.get(id)?.cancel(key) ?? false,
+    schedule(id: string, args: Wire) {
+      const session = sessions.get(id);
+      if (!session) throw new Error('A live Codex session is required.');
+      return session.schedule(args);
+    },
     stop: (id: string) => sessions.get(id)?.stop(),
     stopping: (id: string) => sessions.get(id)?.stopping,
     reset(id: string) {
