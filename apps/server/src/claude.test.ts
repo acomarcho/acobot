@@ -194,6 +194,29 @@ test('nested approvals and questions survive reopening, including a long command
   await runner.stop(id);
 });
 
+test('in Ask first, Claude writes any file in its memory folder without asking, but nothing next to it', async () => {
+  const replies: unknown[] = [];
+  const edit = (opts: Options, file_path: string) =>
+    opts.canUseTool!(
+      'Write',
+      { file_path, content: '- Ships on Fridays.\n' },
+      { requestId: crypto.randomUUID(), toolUseID: file_path, signal: new AbortController().signal },
+    );
+  const { deps, runner, start } = serve(async function* (opts) {
+    const memory = join(deps.bots, 'acobot', 'memories');
+    replies.push(await edit(opts, join(memory, 'ROCKET.md')));
+    replies.push(await edit(opts, join(memory, 'GLOBAL.md')));
+    // Chats from before the folder still write the old file. acobot moves what they write.
+    replies.push(await edit(opts, join(memory, '..', 'MEMORY.md')));
+    void edit(opts, join(memory, '..', 'notes.md'));
+    yield done;
+  });
+  const id = await start();
+  await vi.waitFor(() => expect(runner.chat(id)?.status).toBe('needs'));
+  expect(replies).toMatchObject([{ behavior: 'allow' }, { behavior: 'allow' }, { behavior: 'allow' }]);
+  await runner.stop(id);
+});
+
 test('stop and resume use the original Claude conversation, then compact and delete it', async () => {
   const launches: Options[] = [];
   const { db, runner, start, deps } = serve(async function* (opts, msg) {

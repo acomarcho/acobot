@@ -127,8 +127,8 @@ export type NewChat = NewMessage & {
   botId?: string;
 };
 
-// A bot: a name and a prompt (its character) that starts every chat it is in. `memory` is the file it keeps notes
-// in for later chats; what is in it when a chat starts goes along too.
+// A bot: a name and a prompt (its character) that starts every chat it is in. `memory` is the folder of Markdown
+// files it keeps notes in for later chats; its GLOBAL.md goes along when a chat starts, the rest are read when needed.
 export type NewBot = { name: string; prompt: string };
 export type Bot = NewBot & { id: string; memory: string };
 

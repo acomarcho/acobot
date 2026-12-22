@@ -14,7 +14,18 @@ import {
 } from '@acobot/shared';
 import Database from 'better-sqlite3';
 import { eq } from 'drizzle-orm';
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
@@ -24,6 +35,7 @@ import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { WebSocket } from 'ws';
 import { nextRun } from './automations.ts';
 import * as claude from './claude.ts';
+import type { Memory } from './bots.ts';
 import { DEFAULT_BOT, DEFAULT_BOTS, loadItems, openDb, saveItem, setSetting, type Db } from './db.ts';
 import type { OcEvent } from './opencode.ts';
 import { DECLINED, rulesOf, skillsIn, type Oc } from './runner.ts';
@@ -689,7 +701,7 @@ test('a new chat starts a session with the bot prompt and streams the answer to 
   expect(fake.calls.create[0]).toEqual({
     location: { directory: home },
     model: { providerID: 'opencode-go', id: 'kimi-k3.1-pro' },
-    permissions: rulesOf('ask', '.acobot/bots/acobot/MEMORY.md'),
+    permissions: rulesOf('ask', '.acobot/bots/acobot/memories/*.md'),
   });
   expect(fake.calls.instructions[0]).toMatchObject({ sessionID: fake.sessionId(), key: 'acobot.bot' });
   expect(fake.calls.instructions[0].value.startsWith(DEFAULT_BOT.prompt)).toBe(true);
@@ -975,7 +987,7 @@ test('switching to full access changes the session rules', async () => {
   expect(res.body.access).toBe('full');
   expect(fake.calls.update[0]).toEqual({
     sessionID: fake.sessionId(),
-    permissions: rulesOf('full', '.acobot/bots/acobot/MEMORY.md'),
+    permissions: rulesOf('full', '.acobot/bots/acobot/memories/*.md'),
   });
   await until(() => b.chats.get(chat.id)?.access === 'full');
   expect((await post(`/api/chats/${chat.id}/access`, { access: 'root' })).status).toBe(400);
@@ -1365,7 +1377,7 @@ test('the default access is saved in settings, and a chat without one starts on 
   expect((await post('/api/settings', { defaultAccess: 'root' })).status).toBe(400);
   const plain = await post('/api/chats', { text: 'hi', files: [], model: MODEL });
   expect(plain.body.access).toBe('full');
-  expect(fake.calls.create[0].permissions).toEqual(rulesOf('full', '.acobot/bots/acobot/MEMORY.md'));
+  expect(fake.calls.create[0].permissions).toEqual(rulesOf('full', '.acobot/bots/acobot/memories/*.md'));
   // An access sent with the chat is used instead, so a bad one is refused.
   expect((await post('/api/chats', { text: 'hi', files: [], access: 'root' })).status).toBe(400);
 });
@@ -1725,10 +1737,10 @@ test('bots can be added and edited, each needs a name, and the default bots are 
   const { base, post, bots } = await boot(fakeOpencode('chat').oc);
   const list = async () => (await (await fetch(base + '/api/bots')).json()) as Bot[];
   // The general agent first: it is the one new chats get when no bot is picked.
-  expect(await list()).toEqual(DEFAULT_BOTS.map((b) => ({ ...b, memory: join(bots, b.id, 'MEMORY.md') })));
+  expect(await list()).toEqual(DEFAULT_BOTS.map((b) => ({ ...b, memory: join(bots, b.id, 'memories') })));
   expect((await list()).map((b) => b.name)).toEqual(['general agent', 'coding agent']);
   const { body: coder } = await post('/api/bots', { name: ' Coder ', prompt: 'You write code.' });
-  expect(coder).toMatchObject({ name: 'Coder', prompt: 'You write code.', memory: join(bots, coder.id, 'MEMORY.md') });
+  expect(coder).toMatchObject({ name: 'Coder', prompt: 'You write code.', memory: join(bots, coder.id, 'memories') });
   const res = await post(`/api/bots/${coder.id}`, { name: 'Coder', prompt: 'You write tidy code.' });
   expect(res.body.prompt).toBe('You write tidy code.');
   expect((await list()).map((b) => b.name)).toEqual(['general agent', 'coding agent', 'Coder']);
@@ -1785,7 +1797,31 @@ Answer in French.`;
   expect(general('Buddy').name).toBe('Buddy');
 });
 
-test('daily memory uses the saved model once per day and backs up each changed file separately', async () => {
+// Made-up memory shaped like a real one: how to work in GLOBAL.md, an area file that points at narrower project files.
+const TREE: Memory = {
+  'ACME.md':
+    '- Acme repositories live under acme-co.\n- For Rocket work, read ROCKET.md.\n- For Anvil work, read ANVIL.md.\n',
+  'ANVIL.md': '- Anvil runs on Postgres.\n',
+  'GLOBAL.md': '- Use short, plain words.\n- For Acme work, read ACME.md.\n- For personal projects, read HOME.md.\n',
+  'HOME.md': '- Personal code is on GitHub.\n',
+  'ROCKET.md': '- Rocket ships on Fridays.\n',
+};
+const writeMemory = (dir: string, memory: Memory) => {
+  mkdirSync(dir, { recursive: true });
+  for (const [name, text] of Object.entries(memory)) writeFileSync(join(dir, name), text);
+};
+const readMemory = (dir: string): Memory =>
+  Object.fromEntries(
+    readdirSync(dir)
+      .sort()
+      .map((name) => [name, readFileSync(join(dir, name), 'utf8')]),
+  );
+const reply = (memory: Memory) =>
+  Object.entries(memory)
+    .map(([name, text]) => `<file name="${name}">\n${text}</file>`)
+    .join('\n');
+
+test('daily memory uses the saved model once per day and backs up each changed folder separately', async () => {
   const fake = fakeOpencode('chat');
   const { server, base, post, bots } = await boot(fake.oc);
   const path = '/api/settings/memory';
@@ -1798,32 +1834,31 @@ test('daily memory uses the saved model once per day and backs up each changed f
   expect(await read()).toMatchObject(schedule);
   expect(new Date(body.nextAt).getHours()).toBe(3);
   await post('/api/bots', { name: 'Empty', prompt: 'Help' });
-  const files = ['acobot', 'coding-agent'].map((id) => {
-    mkdirSync(join(bots, id), { recursive: true });
-    const file = join(bots, id, 'MEMORY.md');
-    writeFileSync(file, `${id} twice`);
-    return file;
+  const dirs = ['acobot', 'coding-agent'].map((id) => {
+    writeMemory(join(bots, id, 'memories'), { 'GLOBAL.md': `${id} twice` });
+    return join(bots, id, 'memories');
   });
   const run = vi
     .spyOn(server.runner, 'consolidate')
-    .mockImplementation(async (_, __, text) => text.replace(' twice', ''));
+    .mockImplementation(async (_, __, memory) => ({ 'GLOBAL.md': memory['GLOBAL.md'].replace(' twice', '\n') }));
   await server.memory.tick(body.nextAt - 1);
   expect(run).not.toHaveBeenCalled();
   await server.memory.tick(body.nextAt + 1000);
   await server.memory.tick(body.nextAt + 2000);
   expect(run).toHaveBeenCalledTimes(2);
-  for (const file of files) {
-    const id = readFileSync(file, 'utf8');
-    expect(file).toBe(join(bots, id, 'MEMORY.md'));
-    expect(run).toHaveBeenCalledWith(schedule.engine, schedule.model, `${id} twice`);
-    expect(readFileSync(file + '.bak', 'utf8')).toBe(`${id} twice`);
+  for (const dir of dirs) {
+    const id = readMemory(dir)['GLOBAL.md'].trim();
+    expect(dir).toBe(join(bots, id, 'memories'));
+    expect(run).toHaveBeenCalledWith(schedule.engine, schedule.model, { 'GLOBAL.md': `${id} twice` });
+    expect(readMemory(dir + '.bak')).toEqual({ 'GLOBAL.md': `${id} twice` });
   }
-  run.mockImplementation(async (_, __, id) => {
-    writeFileSync(join(bots, id, 'MEMORY.md'), 'newer');
-    return 'stale';
+  // A chat that writes while the model works wins: nothing is saved over it.
+  run.mockImplementation(async (_, __, memory) => {
+    writeFileSync(join(bots, memory['GLOBAL.md'].trim(), 'memories', 'GLOBAL.md'), 'newer');
+    return { ...memory, 'GLOBAL.md': 'stale\n' };
   });
   await server.memory.tick(body.nextAt + 26 * 3600000);
-  for (const file of files) expect(readFileSync(file, 'utf8')).toBe('newer');
+  for (const dir of dirs) expect(readMemory(dir)).toEqual({ 'GLOBAL.md': 'newer' });
   await post(path, { ...schedule, on: false });
   await server.memory.tick(body.nextAt + 50 * 3600000);
   expect(run).toHaveBeenCalledTimes(4);
@@ -1842,7 +1877,7 @@ test('daily memory restores the chosen Claude model and continues after a failed
   const generate = vi
     .spyOn(claude, 'claudeText')
     .mockResolvedValueOnce('invalid')
-    .mockResolvedValueOnce('<memory>clean</memory>');
+    .mockResolvedValueOnce('<file name="GLOBAL.md">clean</file>');
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   const fake = fakeOpencode('chat');
   const { post, db } = await boot(fake.oc);
@@ -1855,67 +1890,167 @@ test('daily memory restores the chosen Claude model and continues after a failed
   expect(new Date(preview.nextAt).getHours()).toBe(3);
   const saved = await read();
   expect(saved).toMatchObject(schedule);
-  const files = ['acobot', 'coding-agent'].map((id) => {
-    mkdirSync(join(bots, id), { recursive: true });
-    const file = join(bots, id, 'MEMORY.md');
-    writeFileSync(file, 'original');
-    return file;
+  const dirs = ['acobot', 'coding-agent'].map((id) => {
+    writeMemory(join(bots, id, 'memories'), { 'GLOBAL.md': 'original' });
+    return join(bots, id, 'memories');
   });
   await server.memory.tick(saved.nextAt);
   expect(log).toHaveBeenCalledOnce();
   expect(generate.mock.calls.map(([model]) => model)).toEqual(['haiku', 'haiku']);
-  expect(files.map((file) => readFileSync(file, 'utf8')).sort()).toEqual(['clean\n', 'original']);
+  expect(dirs.map((dir) => readMemory(dir)['GLOBAL.md']).sort()).toEqual(['clean\n', 'original']);
 });
 
-test('memory consolidation only saves the reviewed change, never over a newer memory', async () => {
+test('consolidation sorts the memory into files and saves them straight away, keeping the old folder', async () => {
   const fake = fakeOpencode('chat');
   const list = vi.spyOn(fake.oc.client.model, 'list');
   const { post, bots, db, home } = await boot(fake.oc);
-  // generate.text uses a different location than the picker. Start it before the first preview.
+  // generate.text uses a different location than the picker. Start it before the first consolidation.
   const directory = join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'opencode');
   expect(list).toHaveBeenCalledWith({ location: { directory } });
   setSetting(db, 'defaultModel', MODEL);
   const path = '/api/bots/acobot/memory';
-  const preview = () => post(path + '/preview', { engine: 'opencode' });
-  expect((await preview()).body).toEqual({ before: '', after: '' });
+  const consolidate = () => post(path, { engine: 'opencode' });
+  expect((await consolidate()).body).toEqual({ files: [], changed: false });
   expect(fake.calls.generate).toBeUndefined();
-  const file = join(bots, 'acobot', 'MEMORY.md');
-  mkdirSync(join(bots, 'acobot'), { recursive: true });
-  const before = '- Prefers short answers.\n- Keep replies brief.\n- Used tabs, now prefers spaces.\n';
-  const after = '- Prefers short answers.\n- Prefers spaces.\n';
-  writeFileSync(file, before);
-  fake.titleReply(`<memory>${after}</memory>`);
-  const review = await preview();
-  expect(review.body).toEqual({ before, after });
+  const dir = join(bots, 'acobot', 'memories');
+  // Everything in one file, a project fact among the ways of working, and a file nothing points to any more.
+  const before: Memory = {
+    'GLOBAL.md': '- Prefers short answers.\n- Keep replies brief.\n- Acme repositories live under acme-co.\n',
+    'NOTES.md': '- Rocket ships on Fridays.\n',
+  };
+  writeMemory(dir, before);
+  const after: Memory = {
+    'ACME.md': '- Repositories live under acme-co.\n- For Rocket work, read ROCKET.md.\n',
+    'GLOBAL.md': '- Prefers short answers.\n- For Acme work, read ACME.md.\n',
+    'ROCKET.md': '- Ships on Fridays.\n',
+  };
+  fake.titleReply(reply(after));
+  expect((await consolidate()).body).toEqual({ files: ['ACME.md', 'GLOBAL.md', 'ROCKET.md'], changed: true });
   expect(fake.calls.generate).toHaveLength(1);
   expect(fake.calls.generate[0]).toMatchObject({
-    prompt: expect.stringContaining(before),
+    prompt: expect.stringContaining('<file name="NOTES.md">\n- Rocket ships on Fridays.\n</file>'),
     model: { providerID: 'opencode-go' },
   });
+  expect(fake.calls.generate[0].prompt).toContain('20 lines or fewer');
   expect(fake.calls.create).toBeUndefined();
-  expect(readFileSync(file, 'utf8')).toBe(before);
-  const newer = before + '- Uses Linux.\n';
-  writeFileSync(file, newer);
-  expect((await post(path, review.body)).status).toBe(409);
-  expect(readFileSync(file, 'utf8')).toBe(newer);
-  fake.titleReply('Please share the file.');
-  expect((await preview()).status).toBe(502);
-  fake.titleReply('<memory>- Prefers spaces.</memory>\n<memory>- Uses Linux.</memory>');
-  expect((await preview()).status).toBe(502);
-  expect((await post(path, { before: newer, after: '' })).status).toBe(400);
-  fake.titleReply(`<memory>${after}- Uses Linux.\n</memory>`);
-  const next = await preview();
-  expect((await post(path, next.body)).status).toBe(200);
-  expect(readFileSync(file, 'utf8')).toBe(after + '- Uses Linux.\n');
+  expect(readMemory(dir)).toEqual(after);
+  expect(readMemory(dir + '.bak')).toEqual(before);
+  // The same files again change nothing.
+  expect((await consolidate()).body).toEqual({ files: ['ACME.md', 'GLOBAL.md', 'ROCKET.md'], changed: false });
+  expect(readMemory(dir + '.bak')).toEqual(before);
+
+  // Replies that break the rules are refused and the files stay as they are.
+  const long = Array.from({ length: 21 }, (_, i) => `- Fact ${i}.`).join('\n') + '\n';
+  for (const broken of [
+    'Please share the file.',
+    reply({ 'ACME.md': after['ACME.md'] }),
+    reply({ ...after, 'ACME.md': long }),
+    reply({ ...after, 'LOST.md': '- Never read.\n' }),
+    reply({ 'ACME.md': after['ACME.md'], 'GLOBAL.md': after['GLOBAL.md'] }),
+    reply({ ...after, '../GLOBAL.md': '- Outside.\n' }),
+    reply(after) + '\n' + reply({ 'GLOBAL.md': '- Twice.\n' }),
+  ]) {
+    fake.titleReply(broken);
+    expect((await consolidate()).status).toBe(502);
+    expect(readMemory(dir)).toEqual(after);
+  }
+
+  // A chat that writes while the model works wins.
+  let finish!: (text: string) => void;
+  fake.titleReply(new Promise<string>((resolve) => (finish = resolve)));
+  const pending = consolidate();
+  await until(() => fake.calls.generate.length === 10);
+  writeFileSync(join(dir, 'GLOBAL.md'), after['GLOBAL.md'] + '- Uses Linux.\n');
+  finish(reply({ 'GLOBAL.md': '- Prefers short answers.\n' }));
+  expect((await pending).status).toBe(409);
+  expect(readMemory(dir)['GLOBAL.md']).toBe(after['GLOBAL.md'] + '- Uses Linux.\n');
 });
 
-test('a chat starts with its bot: the soul, where its memory lives, then that memory, and each bot has its own', async () => {
+test('a single MEMORY.md becomes GLOBAL.md once, stays where it was, and is sorted into files once a model is there', async ({
+  onTestFinished,
+}) => {
+  const fake = fakeOpencode('chat');
+  const home = mkdtempSync(join(WORK + '-'));
+  closers.push(() => rmSync(home, { recursive: true, force: true }));
+  const bots = join(home, '.acobot', 'bots');
+  const legacy = '- Prefers short answers.\n- Acme repositories live under acme-co.\n- Rocket ships on Fridays.\n';
+  mkdirSync(join(bots, 'acobot'), { recursive: true });
+  writeFileSync(join(bots, 'acobot', 'MEMORY.md'), legacy);
+  // An empty old file needs no sorting.
+  mkdirSync(join(bots, 'coding-agent'), { recursive: true });
+  writeFileSync(join(bots, 'coding-agent', 'MEMORY.md'), '');
+  const db = openDb(':memory:');
+  setSetting(db, 'defaultModel', MODEL);
+  const start = async () => {
+    const server = await startServer(0, { db, home, uploads: join(home, 'up'), bots, models: join(home, 'm') });
+    closers.push(server.close);
+    return server;
+  };
+  // OpenCode is still starting, so there is no model to sort with yet, and then acobot restarts.
+  let server = await start();
+  const dir = join(bots, 'acobot', 'memories');
+  expect(readMemory(dir)).toEqual({ 'GLOBAL.md': legacy });
+  expect(existsSync(join(bots, 'coding-agent', 'memories'))).toBe(false);
+  expect(readFileSync(join(bots, 'coding-agent', 'MEMORY.md.migrated'), 'utf8')).toBe('');
+  const kept = join(bots, 'acobot', 'MEMORY.md.migrated');
+  expect(readFileSync(kept, 'utf8')).toBe(legacy);
+  expect(readFileSync(join(bots, 'acobot', 'MEMORY.md'), 'utf8')).toBe(legacy);
+  await server.memory.tick(Date.now());
+  expect(fake.calls.generate).toBeUndefined();
+  server.close();
+  server = await start();
+  expect(readMemory(dir)).toEqual({ 'GLOBAL.md': legacy });
+
+  server.runner.attach(fake.oc);
+  const after: Memory = {
+    'ACME.md': '- Repositories live under acme-co.\n- For Rocket work, read ROCKET.md.\n',
+    'GLOBAL.md': '- Prefers short answers.\n- For Acme work, read ACME.md.\n',
+    'ROCKET.md': '- Ships on Fridays.\n',
+  };
+  fake.titleReply(reply(after));
+  await server.memory.tick(Date.now());
+  expect(fake.calls.generate).toHaveLength(1);
+  expect(fake.calls.generate[0].prompt).toContain(legacy);
+  expect(readMemory(dir)).toEqual(after);
+  expect(readMemory(dir + '.bak')).toEqual({ 'GLOBAL.md': legacy });
+  // Once only, also after a restart: the old file is not copied in again.
+  await server.memory.tick(Date.now());
+  server.close();
+  server = await start();
+  server.runner.attach(fake.oc);
+  await server.memory.tick(Date.now());
+  expect(fake.calls.generate).toHaveLength(1);
+  expect(readMemory(dir)).toEqual(after);
+  expect(readFileSync(kept, 'utf8')).toBe(legacy);
+
+  // A chat started before the change still writes the old file, maybe with only its new line. Only new lines are
+  // added, and a sort that fails is tried again.
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  onTestFinished(() => log.mockRestore());
+  writeFileSync(join(bots, 'acobot', 'MEMORY.md'), '- Anvil runs on Postgres.\n');
+  fake.titleReply('Please share the file.');
+  await server.memory.tick(Date.now());
+  expect(fake.calls.generate).toHaveLength(2);
+  expect(fake.calls.generate[1].prompt).toContain(`${after['GLOBAL.md']}- Anvil runs on Postgres.\n</file>`);
+  expect(log).toHaveBeenCalledOnce();
+  const sorted = { ...after, 'ACME.md': after['ACME.md'] + '- Anvil runs on Postgres.\n' };
+  fake.titleReply(reply(sorted));
+  await server.memory.tick(Date.now());
+  expect(fake.calls.generate).toHaveLength(3);
+  expect(readMemory(dir)).toEqual(sorted);
+  expect(readFileSync(kept, 'utf8')).toBe(legacy + '- Anvil runs on Postgres.\n');
+  writeFileSync(join(bots, 'acobot', 'MEMORY.md'), legacy + '- Anvil runs on Postgres.\n');
+  await server.memory.tick(Date.now());
+  expect(fake.calls.generate).toHaveLength(3);
+  expect(readMemory(dir)).toEqual(sorted);
+});
+
+test('a chat starts with its bot and only GLOBAL.md; it may write any of its memory files and only its own', async () => {
   const fake = fakeOpencode('chat');
   const { post, bots } = await boot(fake.oc);
   const { body: coder } = await post('/api/bots', { name: 'Coder', prompt: 'You write code.' });
-  const memory = join(bots, coder.id, 'MEMORY.md');
-  mkdirSync(join(bots, coder.id), { recursive: true });
-  writeFileSync(memory, '- The user likes tabs.\n');
+  const memory = join(bots, coder.id, 'memories');
+  writeMemory(memory, TREE);
 
   const { body: chat } = await post('/api/chats', {
     text: 'hi',
@@ -1927,20 +2062,25 @@ test('a chat starts with its bot: the soul, where its memory lives, then that me
   expect(chat.botId).toBe(coder.id);
   const brief: string = fake.calls.instructions[0].value;
   expect(brief.startsWith('You write code.')).toBe(true);
-  expect(brief).toContain(memory);
+  expect(brief).toContain(`Your memory is the folder ${memory}.`);
+  // How to find the other files, and how to keep them.
+  expect(brief).toContain('read that file from the folder before you act');
+  expect(brief).toContain('20 lines or fewer');
   // And how to look further back than its memory.
   expect(brief).toContain("acobot's search_chats tool");
-  // The memory comes last, so the part before it stays the same from chat to chat.
-  expect(brief.trimEnd().endsWith('- The user likes tabs.\n</memory>')).toBe(true);
-  // Ask first, but the bot may write its own memory, and only its own.
-  expect(fake.calls.create[0].permissions).toEqual(rulesOf('ask', `.acobot/bots/${coder.id}/MEMORY.md`));
+  // GLOBAL.md comes last, so the part before it stays the same from chat to chat. The other files are not in it.
+  expect(brief.trimEnd().endsWith(`<memory>\n${TREE['GLOBAL.md']}</memory>`)).toBe(true);
+  for (const name of ['ACME.md', 'ANVIL.md', 'HOME.md', 'ROCKET.md'])
+    expect(brief).not.toContain(TREE[name].split('\n')[0]);
+  // Ask first, but the bot may write its own memory files, and only its own.
+  expect(fake.calls.create[0].permissions).toEqual(rulesOf('ask', `.acobot/bots/${coder.id}/memories/*.md`));
   expect(fake.calls.create[0].permissions.at(-1)).toEqual({
     action: 'edit',
-    resource: `.acobot/bots/${coder.id}/MEMORY.md`,
+    resource: `.acobot/bots/${coder.id}/memories/*.md`,
     effect: 'allow',
   });
 
-  // acobot gets its own memory file, made empty on its first chat, and never sees the coder's.
+  // acobot gets its own folder, with an empty GLOBAL.md made on its first chat, and never sees the coder's.
   await post('/api/chats', { text: 'hi', files: [], access: 'ask', model: MODEL });
   const viewer = fake.calls.instructions.find((call) => call.key === 'acobot.viewer');
   expect(viewer).toMatchObject({
@@ -1950,9 +2090,9 @@ test('a chat starts with its bot: the soul, where its memory lives, then that me
   expect(viewer?.value).toContain('![Chart](/absolute/path/chart.png)');
   const plain: string = fake.calls.instructions.filter((call) => call.key === 'acobot.bot')[1].value;
   expect(plain.startsWith(DEFAULT_BOT.prompt)).toBe(true);
-  expect(plain).toContain(join(bots, 'acobot', 'MEMORY.md'));
-  expect(plain).not.toContain('tabs');
-  expect(readFileSync(join(bots, 'acobot', 'MEMORY.md'), 'utf8')).toBe('');
+  expect(plain).toContain(join(bots, 'acobot', 'memories'));
+  expect(plain).not.toContain('For Acme work');
+  expect(readMemory(join(bots, 'acobot', 'memories'))).toEqual({ 'GLOBAL.md': '' });
 
   expect((await post('/api/chats', { text: 'hi', files: [], model: MODEL, botId: 'nope' })).status).toBe(400);
 });
@@ -2067,7 +2207,7 @@ test("Run now starts a fresh chat with the automation's message, bot, model and 
     title: 'say hi',
   });
   await until(() => b.chats.get(chat.id)?.status === 'idle');
-  expect(fake.calls.create[0].permissions).toEqual(rulesOf('ask', '.acobot/bots/coding-agent/MEMORY.md'));
+  expect(fake.calls.create[0].permissions).toEqual(rulesOf('ask', '.acobot/bots/coding-agent/memories/*.md'));
   expect(fake.calls.prompt[0]).toMatchObject({ sessionID: fake.sessionId(), text: 'say hi', files: [] });
   // Nobody watched it run, so it waits as unread.
   expect(b.chats.get(chat.id)).toMatchObject({ automationId: auto.id, unread: true });

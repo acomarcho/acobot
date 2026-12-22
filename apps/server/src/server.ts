@@ -120,7 +120,6 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
   const bots = openBots(db, botsDir);
   const runner = createRunner(db, hub, files, bots, { home, machines });
   const { automations } = runner;
-  const memory = openMemorySchedule(db, bots, runner);
   const voice =
     own ??
     openVoice({
@@ -155,6 +154,10 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     }
     return { engine, ...first };
   }
+  const memory = openMemorySchedule(db, bots, runner, async () => {
+    const { engine, default: model } = await newChatModels();
+    return model ? { engine, model } : null;
+  });
   const app = new Hono<{ Bindings: Bindings }>();
 
   // Only our own pages may talk to the server, so another website open in the same browser cannot drive the
@@ -271,27 +274,17 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     return saved ? c.json(saved) : c.json({ error: 'Bot not found.' }, 404);
   });
 
-  app.post('/api/bots/:id/memory/preview', async (c) => {
+  // Consolidates the bot's memory with the engine's default model and saves it straight away.
+  app.post('/api/bots/:id/memory', async (c) => {
     const bot = bots.get(c.req.param('id'));
     if (!bot) return c.json({ error: 'Bot not found.' }, 404);
     const engine = (await c.req.json().catch(() => null))?.engine;
     if (!isEngine(engine)) return c.json({ error: 'Unknown engine.' }, 400);
-    const before = bots.readMemory(bot);
-    if (!before.trim()) return c.json({ before, after: before });
+    if (!Object.values(bots.readMemory(bot)).some((text) => text.trim())) return c.json({ files: [], changed: false });
     const { default: model, error } = await runner.models(engine);
     if (!model) return c.json({ error: error || 'Choose a default model first.' }, 503);
-    return c.json({ before, after: await runner.consolidate(engine, model, before) });
-  });
-
-  app.post('/api/bots/:id/memory', async (c) => {
-    const bot = bots.get(c.req.param('id'));
-    if (!bot) return c.json({ error: 'Bot not found.' }, 404);
-    const { before, after } = (await c.req.json().catch(() => null)) ?? {};
-    if (typeof before !== 'string' || !before.trim() || typeof after !== 'string' || !after.trim())
-      return c.json({ error: 'Needs the original and revised memory.' }, 400);
-    if (!bots.saveMemory(bot, before, after))
-      return c.json({ error: 'Memory changed. Discard this preview and consolidate again.' }, 409);
-    return c.json({ ok: true });
+    const result = await memory.consolidate(bot, engine, model);
+    return result ? c.json(result) : c.json({ error: 'Memory changed while consolidating. Try again.' }, 409);
   });
 
   app.post('/api/chats/:id/messages', async (c) => {
