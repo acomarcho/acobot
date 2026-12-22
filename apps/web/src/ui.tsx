@@ -71,7 +71,7 @@ import { clearSentDraft, type Draft, draftOf, dropDraft, editDraft, hasContent, 
 import { hoverText } from './hover';
 import { Picture } from './picture';
 import { mergeItems } from './feed';
-import { request, type SidebarGroup, useApp, useBots, useModels } from './store';
+import { request, type SidebarGroup, useApp, useBots, useChatModels, useModels } from './store';
 import { follows } from './scroll';
 import { components as shownComponents, shownPlugins } from './shown';
 import { fileUrl, isImage, uploadFile } from './upload';
@@ -1636,8 +1636,10 @@ export function Composer({
   const owner = useOwner();
   // What was typed here and has not been sent yet. It outlives this screen.
   const draft = useDraft(draftId);
-  const engine = chat?.engine ?? draft.engine ?? 'opencode';
-  const { models, reload } = useModels(engine);
+  // Older drafts with a model pick but no engine were made on OpenCode.
+  const picked = chat?.engine ?? draft.engine ?? (draft.model || draft.reasoning ? 'opencode' : undefined);
+  const { engine: resolved, models, reload } = useChatModels(picked);
+  const engine = resolved ?? 'opencode';
   const { text, uploads } = draft;
   const edit = (patch: Partial<Draft>) => editDraft(draftId, chat ? patch : { ...patch, newChat: true });
   // The access a new chat will start with, once picked. Until then, the server's default. What the pill shows is
@@ -1661,7 +1663,7 @@ export function Composer({
   const busy =
     chat?.status === 'working' || chat?.status === 'needs' || (engine !== 'opencode' && chat?.status === 'background');
   const uploading = uploads.some((u) => !u.ref);
-  const ready = (text.trim() || uploads.length) && !uploading && !sending;
+  const ready = !!resolved && (text.trim() || uploads.length) && !uploading && !sending;
   const commands = useCommands(engine, owner);
   // The take being recorded, if any, and where in the draft its words go when it stops.
   const voice = useVoice();
@@ -1696,13 +1698,15 @@ export function Composer({
   const [lit, setLit] = useState(0);
   const [closed, setClosed] = useState(false);
   // A `/name` is being typed, so the list is needed, even before it arrives and even when nothing fits it yet.
-  const picking = !closed && naming(text, caret, codex);
+  const picking = !!resolved && !closed && naming(text, caret, codex);
   const menu = picking ? suggest(commands, text, caret, codex) : null;
   // The list can get shorter while the menu is open (a skill removed, or the first one landing), so the lit one is
   // kept inside it rather than pointing at nothing.
   const active = menu ? Math.min(lit, menu.items.length - 1) : 0;
   // Prime the selected engine before the first slash.
-  useEffect(() => primeCommands(engine, owner), [engine, owner]);
+  useEffect(() => {
+    if (resolved) primeCommands(resolved, owner);
+  }, [resolved, owner]);
   // Every time a `/` is typed it asks again, so a skill written a moment ago is in it. While the ask keeps failing it
   // keeps asking, so a thread that lost its one request fills in on its own instead of staying empty.
   useEffect(() => {
@@ -1806,6 +1810,7 @@ export function Composer({
     if (chat) return void setModel(chat.id, id).catch((err) => alert(err.message));
     const keepsReasoning = (models?.models.find((m) => m.id === id)?.levels ?? []).includes(draft.reasoning ?? '');
     edit({
+      engine,
       model: id,
       reasoning: keepsReasoning ? draft.reasoning : '',
       speed: models?.models.find((m) => m.id === id)?.speeds?.some((s) => s.id === speed) ? speed : '',
@@ -1813,7 +1818,7 @@ export function Composer({
   };
   const chooseReasoning = (level: string) => {
     if (chat) return void setReasoning(chat.id, level).catch((err) => alert(err.message));
-    edit({ reasoning: level });
+    edit({ engine, reasoning: level });
   };
   const dictating = voice.state === 'recording' || voice.state === 'finishing';
 
@@ -1909,14 +1914,18 @@ export function Composer({
               {bots.length > 0 && (
                 <BotPill bots={bots} value={botId} onChange={chat ? undefined : (id) => edit({ botId: id })} />
               )}
-              <EnginePill
-                value={engine}
-                onChange={
-                  chat
-                    ? undefined
-                    : (engine) => edit({ engine, model: undefined, reasoning: undefined, speed: undefined })
-                }
-              />
+              {resolved || models?.error ? (
+                <EnginePill
+                  value={engine}
+                  onChange={
+                    chat
+                      ? undefined
+                      : (engine) => edit({ engine, model: undefined, reasoning: undefined, speed: undefined })
+                  }
+                />
+              ) : (
+                <Loader2 aria-label="Loading harness" className="mx-2 size-4 animate-spin" />
+              )}
               <AccessPill
                 access={access}
                 codex={codex}
@@ -1946,7 +1955,9 @@ export function Composer({
                       up
                       onReasoning={chooseReasoning}
                       onSpeed={(value) =>
-                        chat ? void setSpeed(chat.id, value).catch((err) => alert(err.message)) : edit({ speed: value })
+                        chat
+                          ? void setSpeed(chat.id, value).catch((err) => alert(err.message))
+                          : edit({ engine, speed: value })
                       }
                     />
                   ) : (

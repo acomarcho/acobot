@@ -20,7 +20,7 @@ import {
 } from '@acobot/shared';
 import { createFeed } from './feed';
 import { chatPath, endpoint, forOwner, ownedChat, ownerOf, qualify, scoped, useOwner } from './machines';
-import { useSyncExternalStore, createContext, useContext, useEffect, useReducer, useState } from 'react';
+import { useSyncExternalStore, createContext, useContext, useEffect, useReducer, useMemo, useState } from 'react';
 
 export type SidebarGroup = ChatGroup & { members: Chat[]; updatedAt: number; pinnedAt: number | null };
 export function chatSections(chats: Chat[], groups: ChatGroup[] = []) {
@@ -338,6 +338,28 @@ function useCatalog<T>(list: ReturnType<typeof catalog<T>>) {
   }, [list]);
   return value;
 }
+// Resolve a fresh default for each new draft. Explicit choices share the usual model cache.
+export function useChatModels(picked?: Engine) {
+  const owner = useOwner();
+  const catalogs = useCatalogs();
+  const automatic = useMemo(
+    () =>
+      catalog<(Models & { engine?: Engine }) | null>(null, async () => {
+        try {
+          const result = await request<Models & { engine: Engine }>(endpoint(owner, '/api/models?engine=default'));
+          if (result.engine) catalogs[result.engine].set(result);
+          return result;
+        } catch (err) {
+          return { error: (err as Error).message, default: '', defaultAccess: 'ask', models: [] };
+        }
+      }),
+    [owner, catalogs],
+  );
+  const list = picked ? catalogs[picked] : automatic;
+  const models = useCatalog<(Models & { engine?: Engine }) | null>(list);
+  return { engine: picked ?? models?.engine, models, reload: () => void list.refresh(true) };
+}
+
 export function useModels(engine: Engine = 'opencode') {
   const catalogs = useCatalogs();
   const modelsList = catalogs[engine];
