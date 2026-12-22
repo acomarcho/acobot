@@ -1989,6 +1989,11 @@ test('an old MEMORY.md stays out of every chat until it is sorted, through no mo
   const start = async () => {
     const server = await startServer(0, { db, home, uploads: join(home, 'up'), bots, models: join(home, 'm') });
     closers.push(server.close);
+    // Claude Code and Codex are not on this machine, so OpenCode is the only way to a model.
+    const models = server.runner.models;
+    vi.spyOn(server.runner, 'models').mockImplementation((engine = 'opencode') =>
+      engine === 'opencode' ? models(engine) : Promise.resolve({ models: [], default: '', defaultAccess: 'ask' }),
+    );
     return server;
   };
   const dir = join(bots, 'acobot', 'memories');
