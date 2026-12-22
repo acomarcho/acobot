@@ -10,10 +10,12 @@
     "check": "vp check",
     "hooks": "scripts/install-hooks.sh",
     "prepare": "scripts/install-hooks.sh",
-    "stable": "scripts/stable.sh"
+    "stable": "scripts/stable.sh",
+    "package": "pnpm --filter @acobot/web build && node scripts/package.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.19.1",
+    "esbuild": "0.28.2",
     "typescript": "^7.0.2",
     "vite-plus": "catalog:"
   },
