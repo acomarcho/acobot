@@ -116,6 +116,19 @@ test.each(['wakeup', 'background'])('Claude continues the same chat after %s', a
 });
 
 const done = { type: 'result', subtype: 'success', is_error: false };
+test('model discovery, chat and background text use the installed Claude Code', async () => {
+  const { runner, start } = serve(async function* () {
+    yield done;
+  });
+  const queries = vi.mocked(query).mockClear();
+  const id = await start();
+  await vi.waitFor(() =>
+    expect(runner.chat(id)).toMatchObject({ status: 'idle', title: 'Test title', model: 'sonnet' }),
+  );
+  for (const [{ options }] of queries.mock.calls) expect(options?.pathToClaudeCodeExecutable).toBe('claude');
+  await runner.stop(id);
+});
+
 test('nested approvals and questions survive reopening, including a long command', async () => {
   const command = 'echo ' + 'x'.repeat(20001) + ' end';
   const replies: unknown[] = [];
