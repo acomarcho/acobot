@@ -64,7 +64,13 @@ async function boot(agent: (text: string, home: string) => string | Promise<stri
         },
       }) as unknown as ReturnType<typeof query>,
   );
-  const dirs = { uploads: join(home, 'uploads'), artifacts: join(home, 'artifacts'), bots: home, models: home };
+  const dirs = {
+    uploads: join(home, 'uploads'),
+    artifacts: join(home, 'artifacts'),
+    bots: home,
+    models: home,
+    push: join(home, 'push.json'),
+  };
   const server = await startServer(0, { db: openDb(':memory:'), home, ...dirs });
   onTestFinished(server.close);
   const base = `http://127.0.0.1:${server.port}`;

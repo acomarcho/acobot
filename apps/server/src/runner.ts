@@ -36,9 +36,10 @@ import { isSessionNotFoundError } from '@opencode/client';
 import type { ClientMcpConnection } from '@opencode/client/mcp';
 import { sessionOf, type Opencode } from './opencode.ts';
 import { chats, events } from './schema.ts';
-import { pendingItems, settledTool, titleItems } from './pages.ts';
+import { page, pendingItems, settledTool, titleItems, userMarkers } from './pages.ts';
 import { chatTools, chatInstructions } from './history.ts';
 import type { Machines } from './machines.ts';
+import type { Note } from './push.ts';
 import { openAutomations } from './automations.ts';
 import { openGroups } from './groups.ts';
 import { createTranslator, nextAt, type Out } from './translate.ts';
@@ -129,14 +130,26 @@ export function skillsIn(text: string, ids: Set<string>) {
     .map((m) => ({ id: m[1], mention: { start: m.index, end: m.index + m[0].length, text: m[0] } }));
 }
 
-// `home` is the folder sessions start in.
+// How a message from another chat starts.
+const FROM = 'From acobot chat ';
+
+// What an approval is about, in one line: the command or the file. Claude Code gives it as JSON, with that first.
+function subject(detail: string) {
+  try {
+    return Object.values(JSON.parse(detail)).find((value) => typeof value === 'string');
+  } catch {
+    return detail.split('\n')[0];
+  }
+}
+
+// `home` is the folder sessions start in. `notify` sends a note to the user's devices.
 export function createRunner(
   db: Db,
   hub: Hub,
   files: Files,
   bots: Bots,
   artifacts: Artifacts,
-  opts: { home: string; machines?: Machines },
+  opts: { home: string; machines?: Machines; notify: (note: Note) => void },
 ) {
   let oc: Oc | null = null;
   // acobot's own tools, given to `oc`.
@@ -188,6 +201,30 @@ export function createRunner(
     }
   }
 
+  // Tells the user's devices that a chat finished, failed or needs them. Left out is what is no news to them: the chat
+  // in front of them, one they stopped, and the end of one that only other chats write to. It answers those, unless it
+  // failed.
+  function tell({ id, title, status }: Chat, wasUnread: boolean) {
+    if (hub.attended(id)) return;
+    const note = (body: string, alert: boolean) =>
+      opts.notify({ title, body: body.slice(0, 200), path: `/?c=${id}`, alert });
+    if (status === 'needs') {
+      const asked = pendingItems(db, id).find(
+        (i) => i.kind === 'form' || (i.kind === 'tool' && i.ask?.state === 'pending'),
+      );
+      if (asked?.kind === 'tool') return note(`Needs approval: ${subject(asked.detail) || asked.name}`, true);
+      const [field] = asked?.kind === 'form' ? asked.fields : [];
+      return note(field?.description || field?.title || 'Needs your answer', true);
+    }
+    const stopped = (i: Item) => i.kind === 'notice' && /^Stopped\.?$/.test(i.text);
+    const last = page(db, id).items.findLast((i) => i.kind === 'message' || i.kind === 'error' || stopped(i));
+    if (last && stopped(last)) return;
+    if (last?.kind === 'error') return note(`Failed: ${last.text}`, true);
+    if (userMarkers(db, id).every((m) => m.text.startsWith(FROM))) return;
+    // Several ends in a row make one sound, until the chat is opened.
+    note((last?.kind === 'message' && last.by === 'bot' && last.text) || 'Done', !wasUnread);
+  }
+
   // A chat that stops working or needs someone is unread, unless someone is looking at it.
   function setStatus(chatId: string, status: Status, pending?: string[]) {
     const before = row(chatId);
@@ -197,12 +234,13 @@ export function createRunner(
     // Before anyone hears the bot is done, so the page and its comments are up to date by then.
     if (changed && (status === 'idle' || status === 'background')) artifacts.refresh(chatId);
     const unread = before.unread || ((status === 'idle' || status === 'needs') && !hub.watching(chatId));
-    setChat(chatId, {
+    const chat = setChat(chatId, {
       status,
       statusAt: changed ? Date.now() : before.statusAt,
       unread,
       ...(pending && { pending: pending.length ? pending : null }),
     });
+    if (chat && changed && (status === 'idle' || status === 'needs')) tell(chat, before.unread);
   }
 
   function interrupted(id: string, text: string, stopped = false) {
@@ -227,7 +265,7 @@ export function createRunner(
     ]);
     setStatus(id, 'idle', []);
   }
-  const automations = openAutomations(db, hub, create);
+  const automations = openAutomations(db, hub, create, opts.notify);
   const remove = (id: string): Promise<boolean> => runner.remove(id);
   const groups = openGroups(db, hub, (id): Promise<boolean> => runner.remove(id, true));
   async function chatModels(engine: unknown) {
@@ -517,7 +555,7 @@ export function createRunner(
   }
   async function deliver(chat: typeof chats.$inferSelect, message: Outgoing, from?: string) {
     const chatId = chat.id;
-    const text = from ? `From acobot chat ${from}:\n${message.text}` : message.text;
+    const text = from ? `${FROM}${from}:\n${message.text}` : message.text;
     const attached = filesOf(message.files);
     const item: Item = {
       id: randomUUID(),

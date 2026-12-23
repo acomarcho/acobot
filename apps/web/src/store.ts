@@ -7,6 +7,7 @@ import {
   type Bot,
   type Chat,
   type ChatGroup,
+  type ClientEvent,
   type Decision,
   type Models,
   type Machine,
@@ -20,6 +21,7 @@ import {
 } from '@acobot/shared';
 import { createFeed } from './feed';
 import { chatPath, endpoint, forOwner, ownedChat, ownerOf, qualify, scoped, useOwner } from './machines';
+import { watchAway } from './presence';
 import { useSyncExternalStore, createContext, useContext, useEffect, useReducer, useMemo, useState } from 'react';
 
 export type SidebarGroup = ChatGroup & { members: Chat[]; updatedAt: number; pinnedAt: number | null };
@@ -161,12 +163,19 @@ export function useAppState() {
   }, []);
   useEffect(() => {
     const sockets = new Map<string, WebSocket>();
-    const send = (event: import('@acobot/shared').ClientEvent) => {
+    const send = (event: ClientEvent) => {
       for (const [owner, ws] of sockets) {
         const outgoing = forOwner(owner, event);
         if (outgoing && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(outgoing));
       }
     };
+    let away = false;
+    const tellAway = (ws: WebSocket) =>
+      ws.send(JSON.stringify({ type: 'away', away, chatId: null, preview: true } satisfies ClientEvent));
+    const stopWatching = watchAway((next) => {
+      away = next;
+      for (const ws of sockets.values()) if (ws.readyState === WebSocket.OPEN) tellAway(ws);
+    });
     const watch = (owner: string) => {
       let socket: WebSocket;
       let retry: ReturnType<typeof setTimeout>;
@@ -184,6 +193,7 @@ export function useAppState() {
           if (event.type === 'hello') {
             delay = 1000;
             sockets.set(owner, ws);
+            if (away) tellAway(ws);
             feed.connect(send);
           }
           feed.receive(event, message.data.length);
@@ -207,6 +217,7 @@ export function useAppState() {
     };
     const stops = ['', ...machineIds.split(',').filter(Boolean)].map(watch);
     return () => {
+      stopWatching();
       feed.reset();
       for (const stop of stops) stop();
     };

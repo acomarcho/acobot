@@ -31,6 +31,8 @@ const { port, runner, close } = await startServer(requested, {
   artifacts,
   bots,
   models,
+  // Per port, like the links: a browser that allowed notifications did so for one address.
+  push: join(dirname(dbFile), `push-${requested}.json`),
   web,
   mcp: { access, key: process.env.ACOBOT_MCP_KEY },
 });

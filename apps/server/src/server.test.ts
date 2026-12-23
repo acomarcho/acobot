@@ -24,6 +24,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -42,11 +43,13 @@ import type { OcEvent } from './opencode.ts';
 import { DECLINED, rulesOf, skillsIn, type Oc } from './runner.ts';
 import { automations, bots as botsTable, chats } from './schema.ts';
 import { startServer, type Deps } from './server.ts';
-import { openMachines, type Machines } from './machines.ts';
+import { allowed, openMachines, type Machines } from './machines.ts';
+import { openPush } from './push.ts';
 import { randomUUID } from 'node:crypto';
 import { openVoice, type Engine, type Model, type Voice } from './voice.ts';
 import { SHOWN_MAX_BYTES } from './shown.ts';
 import { recording } from './fixtures/recording.ts';
+import { pushService } from './fixtures/push-service.ts';
 import MODELS from './fixtures/models.json' with { type: 'json' };
 import PROVIDERS from './fixtures/providers.json' with { type: 'json' };
 import SKILLS from './fixtures/skills.json' with { type: 'json' };
@@ -214,7 +217,8 @@ async function boot(
   const artifacts = join(home, '.acobot', 'artifacts');
   const bots = join(home, '.acobot', 'bots');
   const models = join(home, '.acobot', 'models');
-  const server = await startServer(0, { db, home, uploads, artifacts, bots, models, voice, machines, mcp });
+  const push = join(home, '.acobot', 'push.json');
+  const server = await startServer(0, { db, home, uploads, artifacts, bots, models, push, voice, machines, mcp });
   closers.push(server.close);
   if (attach) server.runner.attach(oc);
   const base = `http://127.0.0.1:${server.port}`;
@@ -1785,6 +1789,7 @@ test('the built app is checked with the server on each open, except build-named 
     artifacts: web,
     bots: web,
     models: web,
+    push: join(web, 'push.json'),
     web,
   });
   closers.push(server.close);
@@ -2060,6 +2065,7 @@ test('an old MEMORY.md stays out of every chat until it is sorted, through no mo
       artifacts: join(home, 'art'),
       bots,
       models: join(home, 'm'),
+      push: join(home, 'push.json'),
     });
     closers.push(server.close);
     // Claude Code and Codex are not on this machine, so OpenCode is the only way to a model.
@@ -3254,3 +3260,186 @@ test('headless waits handle background work, a one-time wake, timeouts, and appr
   expect(server.runner.chat(chat)?.status).toBe('needs');
   await expect(run('start_chat', { engine: 'codex', text: 'refuse', access: 'full' })).rejects.toThrow();
 }, 15000);
+
+// A server with one phone that gets its notifications, past the note that says they are on.
+async function withPhone(recording: string) {
+  const fake = fakeOpencode(recording);
+  const s = await boot(fake.oc);
+  const service = await pushService(s.home);
+  closers.push(service.close);
+  const phone = service.phone();
+  expect((await s.post('/api/push', phone.subscription)).status).toBe(200);
+  expect(phone.notes.splice(0)).toMatchObject([{ title: 'Notifications are on' }]);
+  return { ...s, fake, service, phone, file: join(s.home, '.acobot', 'push.json') };
+}
+// Long enough for a note that should not come to have come.
+const settle = () => new Promise((r) => setTimeout(r, 150));
+
+test('a finished chat reaches the phone, and one that ends again makes no second sound until it is opened', async () => {
+  const { base, post, server, fake, phone } = await withPhone('chat');
+  const { body: chat } = await post('/api/chats', { text: 'say hi', access: 'ask', model: MODEL });
+  await until(() => phone.notes.length === 1);
+  const { preview } = server.runner.chat(chat.id)!;
+  expect(preview).not.toBe('say hi');
+  expect(phone.notes[0]).toEqual({ title: expect.any(String), body: preview, path: `/?c=${chat.id}`, alert: true });
+  expect(phone.headers.at(-1)).toMatchObject({
+    ttl: '86400',
+    urgency: 'high',
+    topic: expect.stringMatching(/^.{32}$/),
+  });
+  // What a turn OpenCode starts by itself looks like, as when a background task reports back.
+  const turn = (end: object) => {
+    for (const event of [{ type: 'session.execution.started', data: {} }, end] as any[])
+      fake.emit({ ...event, data: { ...event.data, sessionID: fake.sessionId() } });
+  };
+  const done = { type: 'session.execution.succeeded' };
+  turn(done);
+  await until(() => phone.notes.length === 2);
+  expect(phone.notes[1].alert).toBe(false);
+  const b = await browser(base);
+  await b.open(chat.id);
+  await until(() => b.chats.get(chat.id)?.unread === false);
+  b.close();
+  await settle();
+  turn(done);
+  await until(() => phone.notes.length === 3);
+  expect(phone.notes[2].alert).toBe(true);
+  turn({ type: 'session.execution.failed', data: { error: { type: 'api', message: 'Out of credits' } } });
+  await until(() => phone.notes.length === 4);
+  expect(phone.notes[3]).toMatchObject({ body: expect.stringMatching(/^Failed: .*Out of credits/), alert: true });
+});
+
+test('an approval and a question reach the phone with what is asked', async () => {
+  const ask = await withPhone('ask-allow');
+  const { body: chat } = await ask.post('/api/chats', { text: 'make a note', access: 'ask', model: MODEL });
+  await until(() => ask.phone.notes.length === 1);
+  expect(ask.phone.notes[0]).toMatchObject({
+    body: expect.stringMatching(/^Needs approval: ./),
+    path: `/?c=${chat.id}`,
+  });
+  const card = loadItems(ask.db, chat.id).find((i) => i.kind === 'tool') as Extract<Item, { kind: 'tool' }>;
+  await ask.post(`/api/chats/${chat.id}/asks/${card.ask!.requestId}`, { decision: 'once' });
+  await until(() => ask.phone.notes.length === 2);
+  expect(ask.phone.notes[1].body).toBe(ask.server.runner.chat(chat.id)!.preview);
+
+  const question = await withPhone('question');
+  const { body: other } = await question.post('/api/chats', { text: 'ask me', access: 'full', model: MODEL });
+  await until(() => question.phone.notes.length === 1);
+  const form = loadItems(question.db, other.id).find((i) => i.kind === 'form') as Extract<Item, { kind: 'form' }>;
+  expect(question.phone.notes[0].body).toBe(form.fields[0].description || form.fields[0].title);
+});
+
+test('the chat in front of someone does not notify, and one left open on an empty desk does', async () => {
+  for (const away of [false, true]) {
+    const { base, post, db, server, phone } = await withPhone('ask-allow');
+    const { body: chat } = await post('/api/chats', { text: 'make a note', access: 'ask', model: MODEL });
+    await until(() => phone.notes.length === 1);
+    const ws = new WebSocket(base.replace('http', 'ws') + '/ws');
+    closers.push(() => ws.close());
+    let opened = false;
+    ws.on('message', (raw) => (opened ||= JSON.parse(String(raw)).type === 'items'));
+    await new Promise((resolve) => ws.once('open', resolve));
+    if (away) ws.send(JSON.stringify({ type: 'away', away: true, chatId: null, preview: true }));
+    ws.send(JSON.stringify({ type: 'open', chatId: chat.id }));
+    await until(() => opened);
+    const card = loadItems(db, chat.id).find((i) => i.kind === 'tool') as Extract<Item, { kind: 'tool' }>;
+    await post(`/api/chats/${chat.id}/asks/${card.ask!.requestId}`, { decision: 'once' });
+    await until(() => server.runner.chat(chat.id)?.status === 'idle');
+    await settle();
+    expect(phone.notes.length).toBe(away ? 2 : 1);
+  }
+});
+
+test('a chat the user stopped does not notify', async () => {
+  const { post, server, db, phone } = await withPhone('interrupt');
+  const { body: chat } = await post('/api/chats', { text: 'sleep', access: 'full', model: MODEL });
+  await until(() => loadItems(db, chat.id).some((i) => i.kind === 'tool'));
+  await post(`/api/chats/${chat.id}/stop`, {});
+  await until(() => server.runner.chat(chat.id)?.status === 'idle');
+  await settle();
+  expect(phone.notes).toEqual([]);
+});
+
+test('a chat another chat started keeps its end to itself, but not a failure', async () => {
+  const { post, server, fake, phone } = await withPhone('chat');
+  await post('/api/chats', { text: 'coordinate', access: 'ask', model: MODEL });
+  await until(() => phone.notes.length === 1);
+  const { chat } = await fake.useTool('start_chat', { text: 'explore' }, fake.sessionId());
+  const worker = fake.sessionId();
+  const emit = (type: string, data = {}) => fake.emit({ type, data: { ...data, sessionID: worker } } as any);
+  emit('session.execution.succeeded');
+  await until(() => server.runner.chat(chat)?.status === 'idle');
+  await settle();
+  expect(phone.notes.length).toBe(1);
+  emit('session.execution.started');
+  emit('session.execution.failed', { error: { type: 'api', message: 'Out of credits' } });
+  await until(() => phone.notes.length === 2);
+  expect(phone.notes[1]).toMatchObject({ body: expect.stringMatching(/^Failed: /), path: `/?c=${chat}` });
+});
+
+test('an automation that finishes notifies through its chat, and one that cannot start says why', async () => {
+  const { post, server, phone } = await withPhone('chat');
+  const daily = { name: 'Digest', text: 'sum up', time: '08:00', days: [0, 1, 2, 3, 4, 5, 6], on: true };
+  await post(AUTOMATIONS_PATH, { ...daily, botId: DEFAULT_BOT.id, model: MODEL, reasoning: '', access: 'full' });
+  const due = () => server.automations.tick(server.automations.list()[0].nextAt!);
+  await due();
+  await until(() => phone.notes.length === 1);
+  expect(phone.notes[0].path).toMatch(/^\/\?c=/);
+  server.runner.detach();
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  await due();
+  log.mockRestore();
+  await until(() => phone.notes.length === 2);
+  expect(phone.notes[1]).toEqual({
+    title: 'Digest',
+    body: 'Did not run: OpenCode is not running right now.',
+    path: '/?t=automations',
+    alert: true,
+  });
+});
+
+test('devices survive a restart, are private to this account, and leave the list when gone or turned off', async () => {
+  const { base, post, service, phone, file } = await withPhone('chat');
+  const saved = () => JSON.parse(readFileSync(file, 'utf8'));
+  expect(statSync(file).mode & 0o777).toBe(0o600);
+  // The page gets the public key and nothing else.
+  expect(await (await fetch(base + '/api/push')).json()).toEqual({ key: saved().keys.publicKey });
+  const again = openPush(file);
+  expect(again.key).toBe(saved().keys.publicKey);
+
+  // Sending it again changes nothing. A second phone joins.
+  await post('/api/push', phone.subscription);
+  const other = service.phone();
+  await post('/api/push', other.subscription);
+  expect(phone.notes).toEqual([]);
+  expect(saved().devices).toEqual([phone.subscription, other.subscription]);
+
+  // The app is gone from the first phone, and the second one's service has a bad moment.
+  phone.status = 410;
+  other.status = 500;
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  await post('/api/chats', { text: 'say hi', access: 'ask', model: MODEL });
+  await until(() => log.mock.calls.length === 2);
+  // A subscription is a secret, so the log does not name it.
+  expect(JSON.stringify(log.mock.calls)).not.toContain('/send/');
+  log.mockRestore();
+  expect(saved().devices).toEqual([other.subscription]);
+
+  await post('/api/push/delete', { endpoint: other.subscription.endpoint });
+  expect(saved().devices).toEqual([]);
+});
+
+test('a device that cannot be reached is refused when it is added', async () => {
+  const { post, service, phone, file } = await withPhone('chat');
+  const dead = service.phone();
+  dead.status = 403;
+  const { status, body } = await post('/api/push', dead.subscription);
+  expect({ status, error: body.error }).toEqual({ status: 502, error: expect.stringContaining('403') });
+  for (const bad of [null, {}, { ...phone.subscription, endpoint: 'http://127.0.0.1:1/' }, { endpoint: 'https://x.y' }])
+    expect((await post('/api/push', bad)).status).toBe(400);
+  expect(JSON.parse(readFileSync(file, 'utf8')).devices).toEqual([phone.subscription]);
+  // Paired machines only get to the chats.
+  expect(allowed('/api/push', 'GET') || allowed('/api/push', 'POST') || allowed('/api/push/delete', 'POST')).toBe(
+    false,
+  );
+});

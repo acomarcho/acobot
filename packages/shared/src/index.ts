@@ -271,7 +271,11 @@ export type ServerEvent =
 
 // What the web app sends over the WebSocket: which chat it is looking at, or null for none.
 // Previewing leaves the current subscription and read state alone. A reconnect keeps its loaded range.
-export type ClientEvent = { type: 'open'; chatId: string | null; preview?: boolean; known?: number; from?: number };
+export type ClientEvent =
+  | { type: 'open'; chatId: string | null; preview?: boolean; known?: number; from?: number }
+  // Whether nobody is at the page, so a chat it has open still notifies. An older paired machine takes every event for
+  // an `open`: as a preview of no chat it does nothing there.
+  | { type: 'away'; away: boolean; chatId: null; preview: true };
 
 export const FILE_MAX_BYTES = 50 * 1024 * 1024;
 
