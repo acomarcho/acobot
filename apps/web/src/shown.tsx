@@ -1,8 +1,10 @@
-// Files a bot shows in a reply, by writing `![name](path)`. An image shows as an image, an HTML page runs in a
-// sandboxed frame, and any other shown kind falls back to an image view. The path is pointed at the app's own
-// route, which reads the file and decides how it may be served.
-import type { ComponentProps } from 'react';
+// Files a bot shows in a reply, by writing `![name](path)`. An image shows as an image. An HTML page the bot made is an
+// artifact and shows as a card (see artifacts.tsx). Any other page runs in a sandboxed frame, and any other shown kind
+// falls back to an image view. The path is pointed at the app's own route, which reads the file and decides how it may
+// be served.
+import { useContext, type ComponentProps } from 'react';
 import { defaultComponents, defaultRehypePlugins, type StreamdownProps } from 'streamdown';
+import { ArtifactCard, InMessage } from './artifacts';
 import { Picture } from './picture';
 import { endpoint, useOwner } from './machines';
 
@@ -58,19 +60,22 @@ export function shownPlugins(): RehypePlugins {
   return cached;
 }
 
-const ending = (src: string) =>
-  new URL(src, location.origin).searchParams.get('path')?.split('.').at(-1)?.toLowerCase();
+const pathOf = (src: string) => new URL(src, location.origin).searchParams.get('path') ?? '';
 
 export function ShownFile({ src, alt, ...rest }: ComponentProps<'img'>) {
   const owner = useOwner();
+  const { artifacts, live } = useContext(InMessage);
   if (typeof src === 'string' && src.startsWith('streamdown:')) {
     return DefaultImage ? <DefaultImage src={src} alt={alt} {...rest} /> : null;
   }
   if (typeof src !== 'string') return null;
   if (owner && src.startsWith(shownPrefix())) src = endpoint(owner, src.slice(location.origin.length));
-  const kind = ending(src);
+  const path = pathOf(src);
+  const kind = path.split('.').at(-1)?.toLowerCase();
   const frame = 'block w-full max-w-3xl rounded-md border border-border';
   if (kind === 'html' || kind === 'htm') {
+    // Whether it is an artifact is known once the message is complete. Until then only its card's place is held.
+    if (live || artifacts?.[path]) return <ArtifactCard id={artifacts?.[path]} name={alt} />;
     return (
       <span className="my-1 block">
         <iframe

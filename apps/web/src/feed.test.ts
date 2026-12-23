@@ -152,6 +152,25 @@ test('the picker finds titles and messages and drops stale results when switchin
   expect(results(chats.slice(1), '', 'NOW', hits)).toEqual([{ chat: chats[1], hit: hits[1] }]);
 });
 
+test('the artifacts of the open chat are kept through its messages and dropped on the next chat', () => {
+  const { feed } = fixture();
+  const artifacts = [{ id: 'x', title: 'Sales', version: 1, comments: [] }];
+  const paint = vi.fn();
+  feed.subscribe(paint);
+  feed.receive({ type: 'artifacts', chatId: 'b', artifacts }, 80);
+  expect(feed.artifacts('a')).toEqual([]);
+  expect(paint).not.toHaveBeenCalled();
+  feed.receive({ type: 'artifacts', chatId: 'a', artifacts }, 80);
+  expect(paint).toHaveBeenCalledOnce();
+  feed.receive(snapshot('a'), 100);
+  // The same list each time, or React would redraw without end.
+  expect(feed.artifacts('a')).toBe(artifacts);
+  expect(feed.artifacts('b')).toEqual([]);
+  feed.open('b');
+  feed.open('a');
+  expect(feed.artifacts('a')).toEqual([]);
+});
+
 test('pins are newest pin first and unpinning restores activity order without duplicates', () => {
   const a = { ...chat('a'), pinnedAt: 10 };
   const b = chat('b');

@@ -8,13 +8,18 @@ export function createHub() {
   const chatOnly = new WeakSet<Socket>();
   // Older tabs and paired browsers only understand the original chat events.
   const groupUpdates = new WeakSet<Socket>();
-  const send = (socket: Socket, event: ServerEvent) => socket.send(JSON.stringify(event));
+  const artifactUpdates = new WeakSet<Socket>();
+  const send = (socket: Socket, event: ServerEvent) => {
+    if (event.type === 'artifacts' && !artifactUpdates.has(socket)) return;
+    socket.send(JSON.stringify(event));
+  };
   return {
     send,
     connected: () => sockets.size > 0,
-    add(socket: Socket, remote: boolean, groups: boolean) {
+    add(socket: Socket, remote: boolean, knows: { groups: boolean; artifacts: boolean }) {
       if (remote) chatOnly.add(socket);
-      if (groups) groupUpdates.add(socket);
+      if (knows.groups) groupUpdates.add(socket);
+      if (knows.artifacts) artifactUpdates.add(socket);
       sockets.set(socket, null);
     },
     remove: (socket: Socket) => sockets.delete(socket),

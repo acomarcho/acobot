@@ -5,6 +5,7 @@ import {
   ENGINES,
   type Engine,
   reasoningName,
+  shownText,
   type Access,
   type Bot,
   type Chat,
@@ -66,6 +67,7 @@ import {
 } from 'react';
 import { Streamdown } from 'streamdown';
 import { CommandMenu, naming, primeCommands, refreshCommands, suggest, useCommands } from './commands';
+import { Batch, InMessage } from './artifacts';
 import { byDay, clock, dayLabel, dayOf, elapsed } from './days';
 import { clearSentDraft, type Draft, draftOf, dropDraft, editDraft, hasContent, useDraft } from './drafts';
 import { hoverText } from './hover';
@@ -1051,14 +1053,16 @@ const Bubble = memo(function Bubble({
     >
       {mine && item.files && <FileChips files={item.files} mine />}
       {item.text ? (
-        <Copyable text={item.text} at={item.at} mine={mine}>
+        <Copyable text={shownText(item)} at={item.at} mine={mine}>
           {mine ? (
             <div className={`${bubble} max-w-full bg-mine whitespace-pre-wrap break-words text-mine-foreground`}>
-              {item.text}
+              {item.batch ? <Batch batch={item.batch} /> : item.text}
             </div>
           ) : (
-            <div className={`${bubble} max-w-full bg-bubble has-[iframe]:w-full has-[img]:w-full`}>
-              <Markdown text={item.text} />
+            <div className={`${bubble} max-w-full bg-bubble has-[iframe[title]]:w-full has-[img]:w-full`}>
+              <InMessage.Provider value={item}>
+                <Markdown text={item.text} />
+              </InMessage.Provider>
             </div>
           )}
         </Copyable>

@@ -22,7 +22,9 @@ function unpack({ brief, steps }: Row): Item {
 }
 
 export function userMarkers(db: Db, chatId: string) {
-  return db.all<UserMarker>(sql`select id, at, substr(brief ->> 'text', 1, 120) as text from chat_items
+  return db.all<UserMarker>(sql`select id, at, substr(coalesce(
+    (select group_concat(value, char(10)) from json_each(brief, '$.batch.comments')), brief ->> 'text'), 1, 120) as text
+    from chat_items
     where chat_id=${chatId} and parent is null and kind='message' and brief ->> 'by'='user' order by at`);
 }
 

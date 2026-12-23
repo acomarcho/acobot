@@ -2,6 +2,7 @@
 
 // working: OpenCode is in a turn. background: only jobs are running. needs: it waits for an approval or an answer. idle: nothing going on.
 export type Status = 'working' | 'background' | 'needs' | 'idle';
+export const isBusy = (status: Status) => status === 'working' || status === 'needs';
 
 // ask: OpenCode asks before running commands or changing files. full: it does everything without asking.
 export type Access = 'ask' | 'full';
@@ -56,6 +57,17 @@ export type Chat = {
 // A file someone uploaded. It sits on the server and is served at `FILES_PATH/<id>`.
 export type FileRef = { id: string; name: string; size: number };
 
+// Which element of an artifact a comment is about, as its page described it. The page wrote these, so treat them as
+// text from outside. `selector` finds it in the page on screen. The bot gets `html`, the start of its markup, and
+// `near`, the words around it with its own in [brackets].
+export type Anchor = { tag: string; selector: string; html: string; near: string };
+// `sent` once it went to the chat. It stays until the artifact changes.
+export type Comment = Anchor & { id: string; text: string; sent: boolean };
+// An HTML page a bot made and showed in its chat. `version` goes up each time the page changes.
+export type Artifact = { id: string; title: string; version: number; comments: Comment[] };
+// A message as a person reads it. In a batch of comments the rest is only for the bot.
+export const shownText = ({ text, batch }: Extract<Item, { kind: 'message' }>) => batch?.comments.join('\n') ?? text;
+
 // One question in a form OpenCode shows. `options` empty means a free text answer.
 export type Field = {
   key: string;
@@ -69,7 +81,18 @@ export type Field = {
 // One thing shown in a chat. `at` is a timestamp in milliseconds. `parent` is set on what a subagent did: the id of
 // the tool card that started that subagent.
 export type Item = { id: string; at: number; parent?: string } & (
-  | { kind: 'message'; by: 'user' | 'bot'; text: string; files?: FileRef[] }
+  | {
+      kind: 'message';
+      by: 'user' | 'bot';
+      text: string;
+      files?: FileRef[];
+      // Still being written.
+      live?: boolean;
+      // The artifacts it shows: the path in the text -> the artifact's id.
+      artifacts?: Record<string, string>;
+      // Set when it is a batch of comments, to show them without the parts only the bot needs.
+      batch?: { artifact: string; title: string; comments: string[] };
+    }
   | {
       kind: 'tool';
       name: string;
@@ -241,6 +264,8 @@ export type ServerEvent =
   | { type: 'deleted'; id: string }
   | ({ type: 'items'; chatId: string; preview?: boolean; version?: number } & ChatPage)
   | { type: 'item'; chatId: string; item: Item }
+  // Every artifact of the chat. Only for browsers that asked for them (`?artifacts=1`).
+  | { type: 'artifacts'; chatId: string; artifacts: Artifact[] }
   // Words to add to the end of a bubble that is still being written.
   | { type: 'delta'; chatId: string; itemId: string; text: string };
 
@@ -264,6 +289,8 @@ export type Machine = { id: string; host: string };
 export const SERVER_PORT = 5374;
 export const WS_PATH = '/ws';
 export const FILES_PATH = '/api/files';
+export const ARTIFACTS_PATH = '/api/artifacts';
+export const COMMENT_MAX = 2000;
 export const AUTOMATIONS_PATH = '/api/automations';
 export const VOICE_PATH = '/api/voice';
 

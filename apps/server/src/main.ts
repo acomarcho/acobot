@@ -12,6 +12,7 @@ const home = realpathSync(homedir());
 // ACOBOT_PORT and ACOBOT_DB let a second copy (for example one being developed) run next to the one in use.
 const dbFile = process.env.ACOBOT_DB ?? join(home, '.acobot', 'acobot.db');
 const uploads = join(dirname(dbFile), 'uploads');
+const artifacts = join(dirname(dbFile), 'artifacts');
 const bots = join(dirname(dbFile), 'bots');
 const models = join(dirname(dbFile), 'models');
 const bin = process.env.OPENCODE_BIN ?? join(home, '.opencode', 'bin', 'opencode');
@@ -27,6 +28,7 @@ const { port, runner, close } = await startServer(requested, {
   db: openDb(dbFile),
   home,
   uploads,
+  artifacts,
   bots,
   models,
   web,

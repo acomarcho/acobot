@@ -1,8 +1,10 @@
 import {
   CHAT_TITLE_MAX,
+  isBusy,
   isEngine,
   ENGINES,
   reasoningName,
+  shownText,
   type Access,
   type Engine,
   type Bot,
@@ -28,6 +30,7 @@ import { dirname, join, relative } from 'node:path';
 import { GLOBAL, MEMORY_RULES, mentions, parseMemory, sameMemory, showMemory, type Bots, type Memory } from './bots.ts';
 import { chatCols, getSetting, saveItem, setSetting, type Db } from './db.ts';
 import type { Files } from './files.ts';
+import type { Artifacts } from './artifacts.ts';
 import type { Hub } from './hub.ts';
 import { isSessionNotFoundError } from '@opencode/client';
 import type { ClientMcpConnection } from '@opencode/client/mcp';
@@ -67,7 +70,8 @@ export const DECLINED = 'The user declined this. Do not try it another way; say 
 
 // The key the bot's prompt and memory are stored under in each session's instructions. OpenCode allows [a-z0-9._-] only.
 const BOT_KEY = 'acobot.bot';
-const VIEWER = `Show local images and HTML pages inline in your reply using Markdown image syntax for both, e.g. ![Chart](/absolute/path/chart.png) or ![Report](/absolute/path/report.html). Use actual absolute paths. Keep each file under 25 MB. Make HTML self-contained with inline scripts, styles and embedded images. The viewer blocks network requests.`;
+const VIEWER = `Show local images and HTML pages inline in your reply using Markdown image syntax for both, e.g. ![Chart](/absolute/path/chart.png) or ![Report](/absolute/path/report.html). Use actual absolute paths. Keep each file under 25 MB. Make HTML self-contained with inline scripts, styles and embedded images. The viewer blocks network requests.
+An HTML page you make and show this way becomes an artifact: a card that opens beside the chat, titled by the text in the brackets. To change an artifact, edit its file in place. The open page updates by itself, so do not show it again.`;
 
 // A stream that drops is opened again after this long.
 const RETRY_MS = 1000;
@@ -126,7 +130,14 @@ export function skillsIn(text: string, ids: Set<string>) {
 }
 
 // `home` is the folder sessions start in.
-export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: { home: string; machines?: Machines }) {
+export function createRunner(
+  db: Db,
+  hub: Hub,
+  files: Files,
+  bots: Bots,
+  artifacts: Artifacts,
+  opts: { home: string; machines?: Machines },
+) {
   let oc: Oc | null = null;
   // acobot's own tools, given to `oc`.
   let offered: ClientMcpConnection | undefined;
@@ -158,9 +169,11 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     for (const out of outs) {
       if (out.type === 'delta') hub.toChat(chatId, { type: 'delta', chatId, itemId: out.itemId, text: out.text });
       if (out.type === 'item') {
+        if (out.item.kind === 'message' && out.item.by === 'bot')
+          out.item = out.save ? artifacts.note(chatId, out.item) : { ...out.item, live: true };
         if (out.save) saveItem(db, chatId, out.item);
         if (out.save && out.item.kind === 'message' && out.item.text)
-          setChat(chatId, { preview: out.item.text.slice(0, 200) });
+          setChat(chatId, { preview: shownText(out.item).slice(0, 200) });
         // Keep short live results inline. A large log is already stored and can wait until the card opens.
         const item =
           out.save && out.item.kind === 'tool' && out.item.output.length > 1024
@@ -181,6 +194,8 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
     if (!before) return;
     const changed = before.status !== status;
     if (!changed && (!pending || JSON.stringify(before.pending ?? []) === JSON.stringify(pending))) return;
+    // Before anyone hears the bot is done, so the page and its comments are up to date by then.
+    if (changed && (status === 'idle' || status === 'background')) artifacts.refresh(chatId);
     const unread = before.unread || ((status === 'idle' || status === 'needs') && !hub.watching(chatId));
     setChat(chatId, {
       status,
@@ -490,7 +505,8 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
   // Add collaboration and viewer instructions on first use, including for chats created before these tools existed.
   // Keep each session's original bot prompt and memory intact.
   const instructed = new Set<string>();
-  function send(chatId: string, message: NewMessage, from?: string) {
+  type Outgoing = NewMessage & Pick<Extract<Item, { kind: 'message' }>, 'batch'>;
+  function send(chatId: string, message: Outgoing, from?: string) {
     const chat = row(chatId);
     if (!chat) throw new Error('Chat not found.');
     // Reject before accepting the HTTP request, even though delivery continues in the background.
@@ -499,7 +515,7 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
       throw new Error('Codex is stopping. Send again once stopped.');
     return deliver(chat, message, from);
   }
-  async function deliver(chat: typeof chats.$inferSelect, message: NewMessage, from?: string) {
+  async function deliver(chat: typeof chats.$inferSelect, message: Outgoing, from?: string) {
     const chatId = chat.id;
     const text = from ? `From acobot chat ${from}:\n${message.text}` : message.text;
     const attached = filesOf(message.files);
@@ -509,11 +525,12 @@ export function createRunner(db: Db, hub: Hub, files: Files, bots: Bots, opts: {
       kind: 'message',
       by: 'user',
       text,
+      ...(message.batch && { batch: message.batch }),
       ...(attached.length ? { files: attached.map((f) => ({ id: f.id, name: f.name, size: f.size })) } : {}),
     };
     apply(chatId, [{ type: 'item', item, save: true }]);
     // A queued message does not answer a pending approval or form.
-    if (chat.status === 'idle') setStatus(chatId, 'working');
+    if (!isBusy(chat.status)) setStatus(chatId, 'working');
     try {
       if (chat.engine === 'codex') return await codex.send({ chat, text, files: attached });
       if (chat.engine === 'claude') {
@@ -1048,6 +1065,7 @@ ${showMemory(memory)}${notes.length ? `\n\nNotes not yet in any file. Sort each 
             console.error('Could not remove a session:', (err as Error).message);
           }
         }
+        artifacts.remove(chatId);
         db.transaction((tx) => {
           tx.delete(events).where(eq(events.chatId, chatId)).run();
           tx.delete(chats).where(eq(chats.id, chatId)).run();
@@ -1072,8 +1090,11 @@ ${showMemory(memory)}${notes.length ? `\n\nNotes not yet in any file. Sort each 
     },
 
     // Bubbles still being written, for someone who opens the chat mid-answer.
-    live: (chatId: string) =>
-      row(chatId)?.engine === 'codex' ? codex.live(chatId) : (translators.get(chatId)?.live() ?? claude.live(chatId)),
+    live: (chatId: string): Item[] =>
+      (row(chatId)?.engine === 'codex'
+        ? codex.live(chatId)
+        : (translators.get(chatId)?.live() ?? claude.live(chatId))
+      ).map((item) => (item.kind === 'message' ? { ...item, live: true } : item)),
   };
   return runner;
 }
