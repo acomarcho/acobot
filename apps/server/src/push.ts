@@ -1,8 +1,8 @@
 // Notifications on the user's devices, through Web Push: this server encrypts a note for one browser and hands it to
 // that browser's push service (Google, Apple or Mozilla), which wakes the phone. The service cannot read the note.
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
 import { generateVAPIDKeys, sendNotification, type WebPushError } from 'web-push';
 import { z } from 'zod';
 
@@ -42,9 +42,9 @@ export function openPush(file: string) {
       await sendNotification(device, JSON.stringify(note), {
         vapidDetails: { subject: SENDER, ...state.keys },
         TTL: KEEP,
+        // No `topic`, which would keep only the newest note for a phone that is off: Google holds back a device's notes
+        // that have one after 20 in a row.
         urgency: 'high',
-        // A phone that was off gets only the newest note for each path. 32 characters at most.
-        topic: createHash('sha256').update(note.path).digest('base64url').slice(0, 32),
         timeout: 10_000,
       });
     } catch (err) {
@@ -59,13 +59,17 @@ export function openPush(file: string) {
     key: state.keys.publicKey,
     // A new device gets a first note, so turning this on shows that it works, or fails there and then.
     async add(device: Subscription) {
-      if (!state.devices.some((d) => d.endpoint === device.endpoint))
-        await deliver(device, {
-          title: 'Notifications are on',
-          body: 'Chats that finish, fail or need you show up here.',
-          path: '/',
-          alert: true,
-        });
+      if (!state.devices.some((d) => d.endpoint === device.endpoint)) {
+        const first = () =>
+          deliver(device, {
+            title: 'Notifications are on',
+            body: 'Chats that finish, fail or need you show up here.',
+            path: '/',
+            alert: true,
+          });
+        // Google calls some brand new devices expired, and knows them a moment later.
+        await first().catch(() => setTimeout(1000).then(first));
+      }
       save([...without(device.endpoint), device]);
     },
     remove: (endpoint: string) => save(without(endpoint)),

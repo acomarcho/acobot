@@ -100,6 +100,11 @@ test('a touch is reported within seconds and once, and hiding the page at once',
   vi.advanceTimersByTime(1000);
   watch.flush(true);
   expect(said.splice(0)).toEqual([1000]);
+  // A touch right before leaving is told first, so they are known to have seen what was there.
+  page.dispatchEvent(new Event('pointermove'));
+  vi.advanceTimersByTime(1000);
+  hide(true);
+  expect(said.splice(0)).toEqual([1000, null]);
   watch.stop();
   page.dispatchEvent(new Event('keydown'));
   vi.advanceTimersByTime(20_000);

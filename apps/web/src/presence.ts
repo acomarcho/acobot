@@ -8,13 +8,17 @@ export function watchTouch(report: (ago: number | null) => void) {
   // Opening the page counts.
   let touched = Date.now();
   let reported = 0;
+  const send = () => report(Date.now() - (reported = touched));
   const flush = (always = false) => {
-    if (document.hidden || (!always && touched <= reported)) return;
-    reported = touched;
-    report(Date.now() - touched);
+    if (!document.hidden && (always || touched > reported)) send();
   };
   const touch = () => void (touched = Date.now());
-  const shown = () => (document.hidden ? report(null) : (touch(), flush()));
+  const shown = () => {
+    if (!document.hidden) return (touch(), flush());
+    // What they did just before they left counts too.
+    if (touched > reported) send();
+    report(null);
+  };
   const timer = setInterval(flush, EVERY_MS);
   document.addEventListener('visibilitychange', shown);
   for (const sign of SIGNS) document.addEventListener(sign, touch, { passive: true, capture: true });

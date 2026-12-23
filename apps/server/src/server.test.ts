@@ -3282,11 +3282,9 @@ test('a finished chat reaches the phone, and turns with work still running make 
   const { preview } = server.runner.chat(chat.id)!;
   expect(preview).not.toBe('say hi');
   expect(phone.notes[0]).toEqual({ title: expect.any(String), body: preview, path: `/?c=${chat.id}`, alert: true });
-  expect(phone.headers.at(-1)).toMatchObject({
-    ttl: '86400',
-    urgency: 'high',
-    topic: expect.stringMatching(/^.{32}$/),
-  });
+  expect(phone.headers.at(-1)).toMatchObject({ ttl: '86400', urgency: 'high' });
+  // Google holds notes with one back after 20 in a row.
+  expect(phone.headers.at(-1)).not.toHaveProperty('topic');
   // What a turn OpenCode starts by itself looks like, as when a background task reports back.
   const turn = (end: object) => {
     for (const event of [{ type: 'session.execution.started', data: {} }, end] as any[])
@@ -3308,9 +3306,22 @@ test('a finished chat reaches the phone, and turns with work still running make 
   turn(done);
   await until(() => phone.notes.length === 4);
   expect(phone.notes[3].alert).toBe(true);
-  turn({ type: 'session.execution.failed', data: { error: { type: 'api', message: 'Out of credits' } } });
+  // The task needs a yes. Going on once it has one is no news, so the last reply does not come again.
+  const asked = recording('ask-allow').find((e) => e.type === 'permission.asked').data;
+  const { source: _, ...ask } = { ...asked, sessionID: info.childSessionID };
+  fake.emit({ type: 'permission.asked', data: ask } as any);
   await until(() => phone.notes.length === 5);
-  expect(phone.notes[4]).toMatchObject({ body: expect.stringMatching(/^Failed: .*Out of credits/), alert: true });
+  expect(phone.notes[4].body).toBe('Needs approval: echo hello > note.txt');
+  fake.emit({
+    type: 'permission.replied',
+    data: { sessionID: ask.sessionID, requestID: ask.id, reply: 'once' },
+  } as any);
+  await until(() => server.runner.chat(chat.id)?.status === 'background');
+  await settle();
+  expect(phone.notes.length).toBe(5);
+  turn({ type: 'session.execution.failed', data: { error: { type: 'api', message: 'Out of credits' } } });
+  await until(() => phone.notes.length === 6);
+  expect(phone.notes[5]).toMatchObject({ body: expect.stringMatching(/^Failed: .*Out of credits/), alert: true });
 });
 
 test('an approval and a question reach the phone with what is asked', async () => {
@@ -3484,8 +3495,17 @@ test('devices survive a restart, are private to this account, and leave the list
   expect(saved().devices).toEqual([]);
 });
 
-test('a device that cannot be reached is refused when it is added', async () => {
+test('a device that cannot be reached is refused when it is added, after a second try', async () => {
   const { post, service, phone, file } = await withPhone('chat');
+  // Google does this for a moment to some devices that just signed up.
+  const slow = service.phone();
+  slow.status = 410;
+  const adding = post('/api/push', slow.subscription);
+  await settle();
+  slow.status = 201;
+  expect((await adding).status).toBe(200);
+  expect(slow.notes.length).toBe(1);
+  await post('/api/push/delete', { endpoint: slow.subscription.endpoint });
   const dead = service.phone();
   dead.status = 403;
   const { status, body } = await post('/api/push', dead.subscription);

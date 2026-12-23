@@ -278,8 +278,10 @@ export function createRunner(
     });
     if (!changed) return;
     // Jobs that end after the turn did are no news. The bot starts a new turn when it has something to say about them.
-    if (status === 'needs' || (isBusy(before.status) && !isBusy(status))) plan(chatId);
-    else if (status === 'working') drop(chatId);
+    // Nor is a job that goes on once they answered it.
+    const answered = before.status === 'needs' && status === 'background';
+    if (status === 'working' || answered) drop(chatId);
+    else if (status === 'needs' || isBusy(before.status)) plan(chatId);
   }
 
   function interrupted(id: string, text: string, stopped = false) {
