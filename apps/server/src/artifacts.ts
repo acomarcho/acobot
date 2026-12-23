@@ -2,7 +2,7 @@
 // so it opens long after the bot's own file is gone. People leave comments on its elements, and send them to the chat
 // in one message. Once the bot has changed its file, the copy is replaced and those comments go.
 import { COMMENT_MAX, type Artifact, type Comment, type Item } from '@acobot/shared';
-import { and, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -59,19 +59,16 @@ export function openArtifacts(
     return shown?.type.startsWith('text/html') ? shown.file : null;
   };
 
-  // The id of the artifact at `path` in this chat. A page that is older than the chat was not made in it, so it is
-  // no artifact: null.
+  // The id of the artifact at `path` in this chat, or null when no bot made it: it is older than the chat, and no other
+  // chat has it as an artifact.
   function register(chatId: string, path: string, alt: string) {
     const file = pageAt(path);
     if (!file) return null;
-    const known = db
-      .select({ id: artifacts.id })
-      .from(artifacts)
-      .where(and(eq(artifacts.chatId, chatId), eq(artifacts.path, file)))
-      .get();
+    const made = db.select().from(artifacts).where(eq(artifacts.path, file)).all();
+    const known = made.find((x) => x.chatId === chatId);
     if (known) return known.id;
     const chat = db.select({ createdAt: chats.createdAt }).from(chats).where(eq(chats.id, chatId)).get();
-    if (!chat || statSync(file).mtimeMs < chat.createdAt) return null;
+    if (!chat || (!made.length && statSync(file).mtimeMs < chat.createdAt)) return null;
     const bytes = readFileSync(file);
     const id = randomUUID();
     keep(id, bytes);

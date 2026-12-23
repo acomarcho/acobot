@@ -6,7 +6,7 @@ An artifact is an HTML page an agent made and showed in its chat. It appears as 
 
 ## What counts
 
-An agent shows a page by writing `![Title](/path/to/page.html)` in its reply. It becomes an artifact when the file was written after the chat began. Pages that were already on the machine show in a plain frame, as before.
+An agent shows a page by writing `![Title](/path/to/page.html)` in its reply. It becomes an artifact when the file was written after the chat began, or when it already is one in another chat. Other pages that were already on the machine show in a plain frame, as before.
 
 acobot keeps a copy of each artifact in `artifacts` next to its database (`~/.acobot/artifacts` by default) and serves that copy at `/api/artifacts/<id>` on its own address. The artifact opens from the chat for as long as the chat exists, also when the agent's file is gone and also for chats on a [paired machine](MACHINES.md). Deleting the chat deletes the copy.
 

@@ -38,6 +38,7 @@ async function boot(agent: (text: string, home: string) => string | Promise<stri
   const home = mkdtempSync(join(process.env.HOME!, 'acobot-artifacts-'));
   onTestFinished(() => rmSync(home, { recursive: true, force: true }));
   const received: string[] = [];
+  let sessions = 0;
   vi.mocked(query).mockImplementation(
     ({ prompt }) =>
       ({
@@ -48,8 +49,9 @@ async function boot(agent: (text: string, home: string) => string | Promise<stri
         interrupt: async () => {},
         async *[Symbol.asyncIterator]() {
           if (typeof prompt === 'string') return void (yield { type: 'result', subtype: 'success', result: 'Title' });
+          const session_id = `session-${++sessions}`;
           for await (const { message } of prompt) {
-            yield { type: 'system', subtype: 'init', session_id: 'session' };
+            yield { type: 'system', subtype: 'init', session_id };
             received.push(message.content as string);
             const start = { type: 'content_block_start', content_block: { type: 'text' } };
             yield { type: 'stream_event', event: start, parent_tool_use_id: null };
@@ -141,6 +143,18 @@ test('a page that was there before the chat, an upload or a missing file is no a
   const seen = await app.watch(chatId);
   expect(seen.artifacts).toEqual([]);
   expect(shows(seen)).toEqual([]);
+});
+
+test('a page a bot made in one chat is an artifact in the next one that shows it', async () => {
+  const app = await boot((text, home) => {
+    if (text === 'Make a sales page') writeFileSync(join(home, 'sales.html'), PAGE);
+    return '![Sales](sales.html)';
+  });
+  const one = (await app.watch(await app.start())).artifacts;
+  utimesSync(join(app.home, 'sales.html'), 1, 1);
+  const two = (await app.watch(await app.start('Show the sales page'))).artifacts;
+  expect(two).toEqual([{ ...one[0], id: expect.any(String) }]);
+  expect(two[0].id).not.toBe(one[0].id);
 });
 
 test('queued comments go to the chat as one message, and leave once the bot has changed the page', async () => {
