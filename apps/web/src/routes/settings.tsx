@@ -27,7 +27,7 @@ import {
   Trash2,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Alert,
   Button,
@@ -62,7 +62,10 @@ export const Route = createFileRoute('/settings')({
 
 function Settings() {
   const { s = 'general' } = Route.useSearch();
-  const View = SECTIONS.find((x) => x.id === s)!.view;
+  const page = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    page.current!.scrollTop = 0;
+  }, [s]);
   return (
     <div className="flex h-full flex-col pt-[env(safe-area-inset-top)] md:flex-row">
       <aside className="shrink-0 bg-sidebar max-md:border-b max-md:border-border md:w-74 md:border-r md:border-border">
@@ -88,10 +91,20 @@ function Settings() {
           ))}
         </nav>
       </aside>
-      <main className="min-h-0 min-w-0 flex-1 overflow-y-auto scroll-thin [scrollbar-gutter:stable_both-edges]">
-        <div className="mx-auto max-w-2xl space-y-8 px-4 pt-6 pb-[max(3rem,env(safe-area-inset-bottom))] md:px-8 md:pt-14">
-          <View key={s} />
-        </div>
+      <main
+        ref={page}
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto scroll-thin [scrollbar-gutter:stable_both-edges]"
+      >
+        {/* All of them stay, so what is half typed in one is still there after a look at another. */}
+        {SECTIONS.map(({ id, view: View }) => (
+          <div
+            key={id}
+            hidden={id !== s}
+            className="mx-auto max-w-2xl space-y-8 px-4 pt-6 pb-[max(3rem,env(safe-area-inset-bottom))] md:px-8 md:pt-14"
+          >
+            <View />
+          </div>
+        ))}
       </main>
     </div>
   );
@@ -144,6 +157,7 @@ const Rest = () => (
 );
 const Notice = ({ children }: { children: ReactNode }) => <div className="px-4 py-3">{children}</div>;
 const control = 'w-48 max-md:w-44';
+const iconPicker = `flex items-center gap-1.5 ${input}`;
 const picker = `flex items-center gap-2 text-left ${input} ${control}`;
 
 const Switch = ({ on, label, onClick }: { on: boolean; label: string; onClick: () => void }) => (
@@ -244,7 +258,9 @@ function DefaultModel({ engine }: { engine: Engine }) {
       hint={models?.error && <Alert retry={reload}>{models.error}</Alert>}
     >
       {!models ? (
-        <Ring label="Loading" className="late size-4 text-muted-foreground" />
+        <span className="late text-muted-foreground">
+          <Ring label="Loading" />
+        </span>
       ) : (
         !models.error && (
           <ModelPicker
@@ -563,7 +579,10 @@ function DailyMemory() {
   );
 }
 
-function Memory({ bot, engine }: { bot: Bot; engine?: Engine }) {
+// Sorts what the bot remembers. The engine that does it is the default one, until another is picked here.
+function Memory({ bot, preset }: { bot: Bot; preset?: Engine }) {
+  const [picked, setPicked] = useState<Engine>();
+  const engine = picked ?? preset ?? 'opencode';
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const run = async () => {
@@ -587,18 +606,27 @@ function Memory({ bot, engine }: { bot: Bot; engine?: Engine }) {
     }
   };
   return (
-    <div className="flex items-center gap-3 border-t border-border px-4 py-3">
-      <p role="status" className="min-w-0 flex-1 text-xs wrap-anywhere text-muted-foreground">
-        {notice || <span className="font-mono">{bot.memory}</span>}
-      </p>
-      <Button
-        small
-        disabled={busy || !engine}
-        data-tip={engine && `Sorts it into short files with ${ENGINES[engine]}. The old files stay in memories.bak.`}
-        onClick={run}
-      >
-        {busy && <Ring />} Tidy memory
-      </Button>
+    <div className="space-y-3 border-t border-border p-4">
+      <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{bot.memory}</p>
+      <div className="flex items-center gap-2">
+        <p role="status" className="min-w-0 flex-1 text-xs wrap-anywhere text-muted-foreground">
+          {notice || 'Tidying sorts it into short files. The old ones stay in memories.bak.'}
+        </p>
+        <Picker
+          label="Tidy with"
+          options={engineOptions}
+          value={engine}
+          disabled={busy}
+          onChange={(id) => setPicked(id as Engine)}
+          className={iconPicker}
+          end
+        >
+          <EngineLogo engine={engine} />
+        </Picker>
+        <Button disabled={busy} onClick={run}>
+          {busy && <Ring />} Tidy
+        </Button>
+      </div>
     </div>
   );
 }
@@ -672,7 +700,7 @@ function Bots() {
           open === b.id ? (
             <div key={b.id}>
               <BotForm bot={b} onSave={(next) => save(next, b.id)} onClose={close} />
-              <Memory bot={b} engine={engine} />
+              <Memory bot={b} preset={engine} />
             </div>
           ) : (
             <button
@@ -851,7 +879,7 @@ function Machines() {
               placeholder="work-laptop"
             />
           </Row>
-          <Row label="This machine’s name">
+          <Row label="This machine’s SSH name">
             <input
               aria-label="Return SSH host"
               value={back}

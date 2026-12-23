@@ -305,7 +305,8 @@ export const Row = memo(function Row({
     e.currentTarget.parentElement!.scrollTo({ left: 0, behavior: 'smooth' });
     act();
   };
-  const small = 'grid size-6 place-items-center rounded-sm text-muted-foreground hover:bg-strong/60';
+  const small =
+    'grid size-6 place-items-center rounded-sm text-muted-foreground hover:bg-strong/60 pointer-fine:pointer-events-auto';
   return (
     <div className="group relative flex snap-x snap-mandatory overflow-x-hidden overscroll-x-contain rounded-md [scrollbar-width:none] pointer-coarse:overflow-x-auto">
       <button
@@ -347,9 +348,12 @@ export const Row = memo(function Row({
                 className="size-3 shrink-0 text-muted-foreground"
               />
             )}
-            <span className="shrink-0 text-2xs text-muted-foreground pointer-fine:group-hover:invisible">
-              {when(chat.updatedAt)}
-            </span>
+            {/* In a group nothing else says it is pinned. */}
+            {chat.pinnedAt !== null && chat.groupId && (
+              <Pin role="img" aria-label="Pinned" data-tip="Pinned" className="size-3 shrink-0 text-muted-foreground" />
+            )}
+            {/* As wide as the actions that take its place. */}
+            <span className="min-w-12 shrink-0 text-right text-2xs text-muted-foreground">{when(chat.updatedAt)}</span>
           </span>
           <span className="flex items-center gap-2">
             <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
@@ -361,7 +365,7 @@ export const Row = memo(function Row({
         </span>
       </button>
       <span
-        className={`absolute inset-y-0 right-0 hidden items-center gap-0.5 rounded-md px-1.5 focus-within:flex pointer-fine:group-hover:flex ${active ? 'bg-muted' : 'bg-hover'}`}
+        className={`pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 rounded-md px-1 opacity-0 focus-within:opacity-100 pointer-fine:group-hover:opacity-100 pointer-coarse:hidden ${active ? 'bg-muted' : 'bg-hover'}`}
       >
         <button
           aria-label={`${pinLabel(chat)} chat`}
@@ -513,7 +517,7 @@ const line =
 const output =
   'max-h-72 overflow-auto rounded-md border border-border bg-card p-3 font-mono text-xs leading-5 break-all whitespace-pre-wrap';
 
-const Step = memo(function Step({ part }: { part: Tool }) {
+const Step = memo(function Step({ part, onOpen }: { part: Tool; onOpen?: (id: string, open: boolean) => void }) {
   const chatId = useContext(ChatIdCtx);
   const live = useContext(NestedCtx).get(part.id) ?? [];
   const [open, setOpen] = useState(false);
@@ -545,6 +549,7 @@ const Step = memo(function Step({ part }: { part: Tool }) {
           if (openable) {
             setError(false);
             setOpen(!open);
+            onOpen?.(part.id, !open);
           }
         }}
         aria-expanded={openable ? open : undefined}
@@ -589,11 +594,18 @@ const Step = memo(function Step({ part }: { part: Tool }) {
 });
 
 // Steps in a row. A long run keeps its last four in view and folds the ones before them, so a reply is never pushed
-// off the screen by the work behind it, and nothing jumps when the work is done.
+// off the screen by the work behind it, and nothing jumps when the work is done. One that still runs, or that someone
+// is reading, stays.
 const SHOWN_STEPS = 4;
 function Steps({ parts }: { parts: Tool[] }) {
   const [all, setAll] = useState(false);
-  const folded = parts.length > SHOWN_STEPS + 1 ? parts.slice(0, -SHOWN_STEPS) : [];
+  const [reading, setReading] = useState<string[]>([]);
+  const onOpen = useCallback(
+    (id: string, open: boolean) => setReading((ids) => (open ? [...ids, id] : ids.filter((x) => x !== id))),
+    [],
+  );
+  const done = parts.slice(0, -SHOWN_STEPS).filter((part) => part.state !== 'running' && !reading.includes(part.id));
+  const folded = done.length > 1 ? done : [];
   const failed = folded.filter((part) => part.state === 'failed').length;
   return (
     <div className="-mx-2">
@@ -604,8 +616,8 @@ function Steps({ parts }: { parts: Tool[] }) {
           {failed > 0 && <span className="text-xs text-bad">{failed} failed</span>}
         </button>
       )}
-      {(all ? parts : parts.slice(folded.length)).map((part) => (
-        <Step key={part.id} part={part} />
+      {(all ? parts : parts.filter((part) => !folded.includes(part))).map((part) => (
+        <Step key={part.id} part={part} onOpen={onOpen} />
       ))}
     </div>
   );
@@ -923,7 +935,10 @@ function BackgroundTask({ chatId, task, steps }: { chatId: string; task: Tool; s
         <span className="max-w-full truncate md:max-w-[60%] md:shrink-0">{task.detail}</span>
         <span className="max-w-full min-w-0 truncate font-mono text-2xs text-muted-foreground">{progress}</span>
       </span>
-      <span className="num shrink-0 text-2xs text-muted-foreground">{elapsed(now - job.started)}</span>
+      <span className="num shrink-0 text-2xs text-muted-foreground">
+        {steps && `${steps.length} ${steps.length === 1 ? 'step' : 'steps'} · `}
+        {elapsed(now - job.started)}
+      </span>
       <button
         type="button"
         disabled={stopping}
@@ -948,6 +963,8 @@ function BackgroundTask({ chatId, task, steps }: { chatId: string; task: Tool; s
 // message box, so it is in view wherever you are in the chat. More than two tasks fold into one line.
 export function Dock({ chat, items }: { chat: Chat; items: Item[] }) {
   const [open, setOpen] = useState(false);
+  // The goal in full. It can be a paragraph.
+  const [whole, setWhole] = useState(false);
   const nested = nestedOf(items);
   const jobs = items.filter((item): item is Tool => item.kind === 'tool' && item.job?.status === 'running');
   const pending = chat.pending ?? [];
@@ -962,10 +979,16 @@ export function Dock({ chat, items }: { chat: Chat; items: Item[] }) {
       className="mx-3 max-h-[30dvh] divide-y divide-border overflow-x-hidden overflow-y-auto rounded-t-lg border border-b-0 border-border bg-sidebar"
     >
       {goals.map((text) => (
-        <div key={text} className={dockRow}>
+        <button
+          key={text}
+          type="button"
+          aria-expanded={whole}
+          onClick={() => setWhole(!whole)}
+          className={`${dockRow} w-full py-1.5 text-left -outline-offset-2 hover:bg-hover`}
+        >
           <Target role="img" aria-label="Goal" data-tip="Goal" className="size-3.5 shrink-0" />
-          <span className="min-w-0 truncate">{text.slice('Goal: '.length)}</span>
-        </div>
+          <span className={`min-w-0 ${whole ? 'wrap-anywhere' : 'truncate'}`}>{text.slice('Goal: '.length)}</span>
+        </button>
       ))}
       {count > 2 && (
         <button
@@ -981,14 +1004,15 @@ export function Dock({ chat, items }: { chat: Chat; items: Item[] }) {
       )}
       {(open || count <= 2) && (
         <>
-          {tasks.map((text) => (
-            <div key={text} className={dockRow}>
+          {/* They are only words, and two can be the same. */}
+          {tasks.map((text, i) => (
+            <div key={i} className={`${dockRow} py-1`}>
               {text.startsWith('Wakes up') ? (
                 <Clock className="size-3.5 shrink-0 text-muted-foreground" />
               ) : (
                 <Ring className="size-3.5" />
               )}
-              <span className="min-w-0 truncate">{text}</span>
+              <span className="min-w-0 md:truncate">{text}</span>
             </div>
           ))}
           {jobs.map((task) => (
@@ -1223,7 +1247,8 @@ const speedOptions = (speeds: NonNullable<Model['speeds']>): Option[] => [
   { id: '', name: 'Standard' },
   ...speeds.map(({ id, name, description }) => ({ id, name, hint: description })),
 ];
-const nameOf = (models: Model[], id: string) => models.find((m) => m.id === id)?.name ?? (id.split('/')[1] || 'Model');
+const nameOf = (models: Model[], id: string) =>
+  models.find((m) => m.id === id)?.name ?? (id.split('/').at(-1) || 'Model');
 
 type PickProps = { value: string; onChange: (id: string) => void; className?: string; end?: boolean };
 
@@ -1678,6 +1703,11 @@ export function Composer({
                   <span className="truncate">{ENGINES[engine]}</span>
                 </Picker>
               )}
+              {chat && models?.error && (
+                <span className="flex items-center gap-1.5 px-2 text-xs text-muted-foreground">
+                  <EngineLogo engine={engine} className="size-3.5" /> {ENGINES[engine]}
+                </span>
+              )}
               {models && !models.error && (
                 <fieldset disabled={fixed} className="flex min-w-0 items-center gap-1">
                   <ModelPicker models={models.models} value={model} onChange={chooseModel} className={pill}>
@@ -1924,6 +1954,8 @@ export function useStickToBottom(dep: unknown, key?: string | null, follow = tru
       setTop(el, el.scrollHeight);
     });
     observer.observe(content);
+    // The view itself gets shorter when the message box or what sits on it grows.
+    observer.observe(el);
     return () => observer.disconnect();
   }, [key, setTop]);
   const onScroll = () => {

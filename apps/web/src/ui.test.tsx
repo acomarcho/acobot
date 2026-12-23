@@ -117,6 +117,8 @@ test('a long run of steps shows the last few, and says how many earlier ones fai
   expect(html).not.toContain('run 4<');
   expect(html).toContain('run 5<');
   expect(html).toContain('run 8<');
+  // One that still runs stays in view.
+  expect(draw(long.map((x, i) => (i === 1 ? step('1', { state: 'running' }) : x)))).toContain('run 1<');
   // Folding one step away would save nothing.
   expect(draw(long.slice(0, 5))).not.toContain('earlier steps');
 });

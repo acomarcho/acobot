@@ -183,7 +183,11 @@ function Window({ chat, latest, target, jump, markers }: TimelineProps & { lates
                 </Alert>
               )}
               {waiting ? (
-                !error && <Ring label="Loading message" className="late size-4 text-muted-foreground" />
+                !error && (
+                  <span className="late">
+                    <Ring label="Loading message" className="size-4 text-muted-foreground" />
+                  </span>
+                )
               ) : (
                 <>
                   {(before !== null || cut > 0) && (

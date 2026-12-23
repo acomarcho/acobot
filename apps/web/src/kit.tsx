@@ -48,7 +48,7 @@ export const Button = ({
 );
 
 export const iconButton =
-  'grid size-ctl shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40 aria-pressed:bg-muted aria-pressed:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground';
+  'grid size-ctl shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40 aria-pressed:bg-muted aria-pressed:text-foreground has-[+:popover-open]:bg-muted has-[+:popover-open]:text-foreground';
 // An icon that says what it does in its tooltip and to a screen reader.
 export const IconButton = ({
   icon: Icon,
@@ -123,7 +123,7 @@ export const Alert = ({ children, retry }: { children: ReactNode; retry?: () => 
 
 const phone = () => matchMedia('(max-width: 767px)').matches;
 const Close = createContext(() => {});
-export const useClose = () => useContext(Close);
+const useClose = () => useContext(Close);
 
 // What a button opens: a panel beside it, or a sheet from the bottom on a phone. The button names it with
 // `popoverTarget`. The browser draws it over everything, so no box can clip it, and closes it on Escape or a press
@@ -216,6 +216,8 @@ function Options({
   onChange: (id: string) => void;
 }) {
   const close = useClose();
+  const id = useId();
+  const searchable = options.length > 8;
   const list = useRef<HTMLDivElement>(null);
   const [q, setQ] = useState('');
   // The lit row, moved with the arrow keys. It opens on the current choice.
@@ -239,6 +241,14 @@ function Options({
   // Enter is taken here too, so it never sends the message the picker sits under.
   const onKeyDown = (event: KeyboardEvent) => {
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+    // A letter goes to the next choice that starts with it. A long list has a search box for that.
+    if (!searchable && /^\S$/.test(event.key) && !event.ctrlKey && !event.metaKey) {
+      const starts = (o: Option) => o.name.toLowerCase().startsWith(event.key.toLowerCase());
+      const next = options.findIndex((o, i) => i > at && starts(o));
+      const to = next < 0 ? options.findIndex(starts) : next;
+      if (to >= 0) setAt(to);
+      return;
+    }
     if (event.nativeEvent.isComposing || (!step && event.key !== 'Enter')) return;
     event.preventDefault();
     if (step) setAt(Math.max(0, Math.min(at + step, found.length - 1)));
@@ -246,22 +256,28 @@ function Options({
   };
   return (
     <div onKeyDown={onKeyDown} className="flex min-h-0 flex-col">
-      {options.length > 8 && (
+      {searchable && (
         <label className="flex h-11 shrink-0 items-center gap-2.5 border-b border-border px-3 text-muted-foreground md:h-10">
           <Search className="size-4 shrink-0" />
           <input
             value={q}
             onChange={(e) => (setQ(e.target.value), setAt(0))}
             placeholder={label}
+            role="combobox"
             aria-label={`Search: ${label}`}
+            aria-expanded
+            aria-controls={id}
+            aria-activedescendant={found.length ? id + at : undefined}
             className="w-full bg-transparent text-base text-foreground placeholder:text-muted-foreground md:text-sm"
           />
         </label>
       )}
       <div
         ref={list}
+        id={id}
         role="listbox"
         aria-label={label}
+        aria-activedescendant={found.length ? id + at : undefined}
         tabIndex={-1}
         data-focus
         className="min-h-0 flex-1 overflow-y-auto p-1"
@@ -271,6 +287,7 @@ function Options({
             {o.group && o.group !== found[i - 1]?.group && <p className={heading}>{o.group}</p>}
             <button
               type="button"
+              id={id + i}
               role="option"
               tabIndex={-1}
               aria-selected={o.id === value}
@@ -297,7 +314,7 @@ function Options({
 
 // The control a picker shows. `pill` sits in the message box, `field` in a form.
 export const pill =
-  'flex h-ctl-sm min-w-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50 aria-expanded:bg-muted aria-expanded:text-foreground';
+  'flex h-ctl-sm min-w-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50 has-[+:popover-open]:bg-muted has-[+:popover-open]:text-foreground';
 export const select = `flex items-center gap-2 ${input} text-left disabled:opacity-50`;
 
 // A button that shows the current choice and opens the list of the others.
@@ -380,8 +397,9 @@ function MenuItems({ items }: { items: Parameters<typeof Menu>[0]['items'] }) {
     if (!step) return;
     event.preventDefault();
     const all = [...event.currentTarget.querySelectorAll('button')].filter((x) => x.offsetParent);
-    const next = all.indexOf(document.activeElement as HTMLButtonElement) + step;
-    all.at(next % all.length)?.focus();
+    const at = all.indexOf(document.activeElement as HTMLButtonElement);
+    // From none of them, up starts at the last one.
+    all.at((at < 0 && step < 0 ? step : at + step) % all.length)?.focus();
   };
   return (
     <div role="menu" tabIndex={-1} data-focus onKeyDown={onKeyDown} className="p-1">
@@ -416,7 +434,11 @@ export function Modal({
   children: (close: () => void) => ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => ref.current?.showModal(), []);
+  // Straight to what is asked for. The browser would pick the X, the first thing in it.
+  useLayoutEffect(() => {
+    ref.current!.showModal();
+    ref.current!.querySelector<HTMLElement>('form input, form textarea, footer button')?.focus();
+  }, []);
   const close = () => ref.current?.close();
   return (
     <dialog

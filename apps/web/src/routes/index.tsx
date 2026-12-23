@@ -177,6 +177,8 @@ function Home() {
   const allDrafts = useDrafts();
   const offlineDraft = allDrafts[activeId];
   const drafts = draftRows(allDrafts);
+  // The files are already on the machine they were sent to.
+  const pinnedByFiles = !!allDrafts[draftId]?.uploads.length;
   const changeMachine = (machine: string) => {
     const draft = allDrafts[draftId];
     if (draft?.uploads.length) return;
@@ -189,6 +191,11 @@ function Home() {
   };
   const boxId = chat?.id ?? draftId;
   const { dark, setDark } = useTheme();
+  const showTab = (t: typeof tab) =>
+    void nav({ search: { c: open, d: open === 'new' ? draftId : undefined, t, m: target, a: shown } });
+  // From the search. A phone has room for the list or the chat, not for both.
+  const findTab = (t: typeof tab) =>
+    matchMedia('(min-width: 768px)').matches ? showTab(t) : void nav({ search: { t } });
   const goSettings = () => void nav({ to: '/settings' });
   const toggleDetails = () => {
     setDetails(!details);
@@ -280,9 +287,7 @@ function Home() {
               key={x.name}
               role="tab"
               aria-selected={tab === x.id}
-              onClick={() =>
-                void nav({ search: { c: open, d: open === 'new' ? draftId : undefined, t: x.id, m: target, a: shown } })
-              }
+              onClick={() => showTab(x.id)}
               className="-mb-px flex items-center gap-1.5 border-b border-transparent text-sm text-muted-foreground hover:text-foreground aria-selected:border-foreground aria-selected:text-foreground"
             >
               {x.name}
@@ -348,29 +353,31 @@ function Home() {
                 </span>
               )}
               {open === 'new' && (machines.length > 0 || owner) ? (
-                <Picker
-                  label={allDrafts[draftId]?.uploads.length ? 'Remove attachments to change machines' : 'Run on'}
-                  value={owner}
-                  disabled={!!allDrafts[draftId]?.uploads.length}
-                  onChange={changeMachine}
-                  className={`${pill} h-ctl!`}
-                  end
-                  options={[
-                    { id: '', name: 'This machine' },
-                    ...machines.map((m) => ({
-                      id: m.id,
-                      name: m.host,
-                      hint: connected.includes(m.id) ? undefined : 'Offline',
-                      disabled: !connected.includes(m.id),
-                    })),
-                    ...(owner && !machines.some((m) => m.id === owner)
-                      ? [{ id: owner, name: 'Disconnected', disabled: true }]
-                      : []),
-                  ]}
-                >
-                  <Monitor className="size-3.5 shrink-0" />
-                  <span className="max-w-32 truncate">{owner ? label(owner) : 'This machine'}</span>
-                </Picker>
+                <span data-tip={pinnedByFiles ? 'Remove attachments to change machines' : undefined}>
+                  <Picker
+                    label="Run on"
+                    value={owner}
+                    disabled={pinnedByFiles}
+                    onChange={changeMachine}
+                    className={`${pill} h-ctl!`}
+                    end
+                    options={[
+                      { id: '', name: 'This machine' },
+                      ...machines.map((m) => ({
+                        id: m.id,
+                        name: m.host,
+                        hint: connected.includes(m.id) ? undefined : 'Offline',
+                        disabled: !connected.includes(m.id),
+                      })),
+                      ...(owner && !machines.some((m) => m.id === owner)
+                        ? [{ id: owner, name: 'Disconnected', disabled: true }]
+                        : []),
+                    ]}
+                  >
+                    <Monitor className="size-3.5 shrink-0" />
+                    <span className="max-w-32 truncate">{owner ? label(owner) : 'This machine'}</span>
+                  </Picker>
+                </span>
               ) : (
                 owner && (
                   <span className="flex max-w-32 items-center gap-1.5 text-xs text-muted-foreground">
@@ -483,12 +490,8 @@ function Home() {
           actions={[
             { name: 'New chat', icon: SquarePen, run: () => openNew() },
             tab
-              ? { name: 'Chats', icon: MessageSquare, run: () => void nav({ search: { c: open } }) }
-              : {
-                  name: 'Automations',
-                  icon: CalendarClock,
-                  run: () => void nav({ search: { t: 'automations' } }),
-                },
+              ? { name: 'Chats', icon: MessageSquare, run: () => findTab(undefined) }
+              : { name: 'Automations', icon: CalendarClock, run: () => findTab('automations') },
             { name: 'Settings', icon: Settings, run: goSettings },
             { name: dark ? 'Light theme' : 'Dark theme', icon: dark ? Sun : Moon, run: () => setDark(!dark) },
           ]}

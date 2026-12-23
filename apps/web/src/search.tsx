@@ -240,7 +240,7 @@ export function ChatSearch({
                   <span className="text-2xs text-muted-foreground">{labels[i].date}</span>
                 </span>
                 {hit && (
-                  <span className="mt-0.5 line-clamp-2 text-xs wrap-anywhere text-muted-foreground">
+                  <span className="mt-0.5 block text-xs wrap-anywhere text-muted-foreground">
                     {hit.by === 'user' ? 'You: ' : ''}
                     {labels[i].snippet}
                   </span>

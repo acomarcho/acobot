@@ -7,10 +7,13 @@ export const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minut
 
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
 export const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+const longDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 // The shortest way to say when, for a list: the time today, then the weekday, then the date.
 export function when(at: number, now = Date.now()) {
   if (dayOf(at) === dayOf(now)) return clock(at);
-  return (now - at < 6 * 86_400_000 ? weekday : shortDate).format(at);
+  if (now - at < 6 * 86_400_000) return weekday.format(at);
+  const thisYear = new Date(at).getFullYear() === new Date(now).getFullYear();
+  return (thisYear ? shortDate : longDate).format(at);
 }
 
 // Rows cut into days. Each day gets its own date pill in the chat.
