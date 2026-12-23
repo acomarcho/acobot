@@ -1,0 +1,47 @@
+<!doctype html>
+<!-- Run the web dev server and open /tests/link.html. The dialog and the browser's own clicks need a real browser. -->
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Checking links</title>
+<div id="root"></div>
+<script type="module">
+  import { createElement as h } from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { Markdown } from '../src/ui';
+  import '../src/index.css';
+
+  createRoot(document.querySelector('#root')).render(
+    h(Markdown, { text: 'Read [the guide](https://example.com/guide) first.' }),
+  );
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 300));
+  await wait();
+  const link = document.querySelector('a');
+  const dialog = () => document.querySelector('dialog[open]');
+  function check(ok, reason) {
+    if (ok) return;
+    document.title = 'FAIL ' + reason;
+    throw Error(document.title);
+  }
+  // Says whether the browser would have followed the link, and stops it.
+  function follows(keys) {
+    let followed;
+    addEventListener('click', (event) => ((followed = !event.defaultPrevented), event.preventDefault()), {
+      once: true,
+    });
+    link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...keys }));
+    return followed;
+  }
+  for (const key of ['ctrlKey', 'metaKey']) {
+    check(follows({ [key]: true }), key + ' opens the link');
+    await wait();
+    check(!dialog(), key + ' skips the dialog');
+  }
+  check(!follows({}), 'a plain click stays');
+  await wait();
+  check(dialog()?.innerText.includes(link.href), 'the dialog shows the address');
+  const hint = dialog().querySelector('kbd').parentElement;
+  check(hint.checkVisibility() === !matchMedia('(pointer: coarse)').matches, 'the hint is for a mouse');
+  dialog().querySelector('[aria-label=Close]').click();
+  await wait();
+  check(!document.querySelector('dialog'), 'closes');
+  document.title = 'PASS';
+</script>
