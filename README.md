@@ -89,6 +89,38 @@ The client discovers tools including `list_machines`, `list_models`, `start_chat
 
 Only trusted clients should have access to your conversations. Add `"--access","full"` to the server arguments to allow Full access work and expose `pair_machine` and `disconnect_machine`. Tool arguments cannot raise this setting. Full access allows unsandboxed commands. Keep the HTTP service private.
 
+### Over HTTP
+
+For clients that only connect to a URL, the running service has the same tools at `/mcp`, using the Streamable HTTP transport. Nothing else needs to be started.
+
+- On the same machine: `http://127.0.0.1:5375/mcp`
+- From another device on your tailnet: `https://MACHINE.TAILNET.ts.net:5375/mcp`, after running `tailscale serve --bg --https=5375 5375` on the acobot machine. The service itself only listens on localhost.
+
+Settings go in `~/.acobot/env`. Run `acobot restart` after a change.
+
+| Setting             | Default | What it does                                                                                                                             |
+| ------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `ACOBOT_MCP_KEY`    | none    | Clients must send this key as `Authorization: Bearer KEY`.                                                                               |
+| `ACOBOT_MCP_ACCESS` | `ask`   | `full` allows Full access work and adds `pair_machine` and `disconnect_machine`, making 26 tools instead of 24. Clients cannot raise it. |
+
+**Without a key**, anyone who can reach the address can use the tools. That suits a tailnet where you trust every device. **With a key**, `/mcp` answers 401 unless the key matches. Create one with `openssl rand -hex 32`. The key covers `/mcp` only. The web app and its API stay open to everyone who can reach the service, so keep it off the public internet either way.
+
+Try it with curl. Leave out the `authorization` line if you have not set a key.
+
+```sh
+mcp() {
+  curl -sS http://127.0.0.1:5375/mcp \
+    -H 'content-type: application/json' \
+    -H 'accept: application/json, text/event-stream' \
+    -H "authorization: Bearer $ACOBOT_MCP_KEY" \
+    -d "$1"
+}
+mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
+mcp '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+```
+
+Each reply is an `event: message` line, then a `data:` line with the JSON. There are no sessions, so no `Mcp-Session-Id` is sent or needed.
+
 ## Release
 
 Bump `version` in the root `package.json`, merge it, then run `pnpm release` from an up-to-date, clean `main` after `npm login`. It runs typecheck and tests, builds the package into `dist/acobot` with `pnpm package`, publishes it to npm and tags the commit as `v<version>`. npm never takes the same version twice. Run `pnpm release --dry-run` on any branch to build and list the files without publishing. The workspace root is marked private so npm only publishes the built package.

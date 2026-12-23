@@ -23,17 +23,21 @@ import { serve, upgradeWebSocket } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { timingSafeEqual } from 'hono/utils/buffer';
+import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { WebSocketServer } from 'ws';
 import { CHECK_MS, readAutomationFields, TIME } from './automations.ts';
 import { openMemorySchedule } from './memory.ts';
 import { openBots, type Bots } from './bots.ts';
+import { commands } from './commands.ts';
 import { DEFAULT_BOT, getSetting, listChats, setSetting, type Db } from './db.ts';
 import { sql } from 'drizzle-orm';
 import { activity, opening, page, searchMessages, toolDetails, userMarkers } from './pages.ts';
 import { openFiles } from './files.ts';
 import { createHub } from './hub.ts';
 import { chatList, readChat, readChatTitle, searchChats } from './history.ts';
+import { mcpServer } from './mcp.ts';
 import { z } from 'zod';
 import { createRunner, levelOf, speedOf } from './runner.ts';
 import { findShown, SHOWN_MAX_BYTES } from './shown.ts';
@@ -52,9 +56,11 @@ export type Deps = {
   web?: string;
   // Tests pass their own voice with a fake engine, so no model is downloaded.
   voice?: Voice;
+  // What MCP clients may do over HTTP (Ask first unless set), and the key they must send, if any.
+  mcp?: { access?: Access; key?: string };
 };
 
-const isAccess = (value: unknown): value is Access => ACCESS.some((a) => a.id === value);
+export const isAccess = (value: unknown): value is Access => ACCESS.some((a) => a.id === value);
 
 // The words and files of a message, or null if it has neither or names a file that was never uploaded.
 function readMessage(body: Record<string, unknown>, known: (id: unknown) => boolean): NewMessage | null {
@@ -114,7 +120,7 @@ async function readAutomation(
 const NOT_AN_AUTOMATION =
   'Needs a message, a time, at least one day, a bot, a model you can pick, a reasoning level it has, an access and on or off.';
 
-export function createApp({ db, home, uploads, bots: botsDir, models, web, voice: own, machines }: Deps) {
+export function createApp({ db, home, uploads, bots: botsDir, models, web, voice: own, machines, mcp = {} }: Deps) {
   const hub = createHub();
   const files = openFiles(uploads);
   const bots = openBots(db, botsDir);
@@ -178,6 +184,21 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
   app.onError((err, c) => c.json({ error: err.message }, 502));
 
   app.get('/api/health', (c) => c.json({ ok: true, pid: process.pid }));
+  // MCP over Streamable HTTP, without sessions: each POST gets its own server and answers as an event stream.
+  // The tools call this server's own API, exactly as they do from `acobot mcp`.
+  app.all('/mcp', async (c) => {
+    if (mcp.key && !(await timingSafeEqual(`Bearer ${mcp.key}`, c.req.header('authorization') ?? '')))
+      return c.json({ error: 'Wrong or missing API key.' }, 401, { 'WWW-Authenticate': 'Bearer' });
+    if (c.req.method !== 'POST') return c.json({ error: 'Use POST.' }, 405, { Allow: 'POST' });
+    const { access = 'ask' } = mcp;
+    const base = `http://127.0.0.1:${c.env.incoming.socket.localPort}`;
+    const server = await mcpServer(commands(base, access, access === 'full'));
+    // Without a session the result cannot be fetched later, so a client that leaves ends its wait.
+    c.req.raw.signal.addEventListener('abort', () => void server.close());
+    const transport = new WebStandardStreamableHTTPServerTransport();
+    await server.connect(transport);
+    return transport.handleRequest(c.req.raw);
+  });
   machines?.install(app);
   app.get('/peer/chats', (c) => c.json(chatList(db)));
   app.post('/peer/groups', async (c) => {

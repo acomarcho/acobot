@@ -1,33 +1,14 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { z } from 'zod';
 import { commands, type Command } from './commands.ts';
+import { errorText, inputSchema, mcpServer } from './mcp.ts';
 import { lifecycle, servicePort } from './service.ts';
 
 const argv = process.argv.slice(2);
-const errorText = (err: unknown) =>
-  err instanceof z.ZodError ? z.prettifyError(err) : err instanceof Error ? err.message : String(err);
-const inputSchema = (command: Command) => z.toJSONSchema(command.schema, { target: 'draft-7' });
 
 async function mcp(tools: Command[]) {
-  const { Server } = await import('@modelcontextprotocol/sdk/server/index.js');
   const { StdioServerTransport } = await import('@modelcontextprotocol/sdk/server/stdio.js');
-  const { ListToolsRequestSchema, CallToolRequestSchema } = await import('@modelcontextprotocol/sdk/types.js');
-  const server = new Server({ name: 'acobot', version: '0.1.0' }, { capabilities: { tools: {} } });
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: tools.map((t) => ({ name: t.name, description: t.description, inputSchema: inputSchema(t) })),
-  }));
-  server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => {
-    try {
-      const tool = tools.find((t) => t.name === params.name);
-      if (!tool) throw new Error('Tool unavailable with this access.');
-      const result = await tool.execute(params.arguments ?? {}, extra.signal);
-      return { content: [{ type: 'text', text: JSON.stringify(result) }] };
-    } catch (err) {
-      return { isError: true, content: [{ type: 'text', text: errorText(err) }] };
-    }
-  });
-  await server.connect(new StdioServerTransport());
+  await (await mcpServer(tools)).connect(new StdioServerTransport());
 }
 
 const flag = (name: string) => name.replaceAll('_', '-').replace(/[A-Z]/g, (l) => '-' + l.toLowerCase());

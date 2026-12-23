@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createAdaptorServer, upgradeWebSocket } from '@hono/node-server';
+import { createAdaptorServer, upgradeWebSocket, type HttpBindings } from '@hono/node-server';
 import type { Hono } from 'hono';
 import { WebSocket, WebSocketServer } from 'ws';
 import { z } from 'zod';
@@ -30,10 +30,10 @@ const ssh = [
   '-oServerAliveCountMax=2',
 ];
 const socket = (dir: string, id: string, side = 'in') => join(dir, `${side}-${id}`);
-export type Bindings = { peer?: string; control?: boolean };
+export type Bindings = HttpBindings & { peer?: string; control?: boolean };
 type App = Hono<{ Bindings: Bindings }>;
 
-function listen(path: string, app: App, extra: Bindings) {
+function listen(path: string, app: App, extra: Pick<Bindings, 'peer' | 'control'>) {
   const wss = new WebSocketServer({ noServer: true });
   const server = createAdaptorServer({
     fetch: (req, env) => app.fetch(req, Object.assign(env, extra)),
