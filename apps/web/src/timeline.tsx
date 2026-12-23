@@ -1,4 +1,4 @@
-import { shownText, type Chat, type ChatPage, type UserMarker } from '@acobot/shared';
+import { shownText, type Chat, type ChatPage, type Item, type UserMarker } from '@acobot/shared';
 import { ArrowDown, X } from 'lucide-react';
 import {
   memo,
@@ -10,10 +10,11 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { clock, dayOf } from './days';
+import { clock, dayOf, shortDate } from './days';
 import { markerPreview, markerWindow } from './scroll';
 import { request, useApp } from './store';
-import { Messages, useStickToBottom } from './ui';
+import { Alert, IconButton, Ring } from './kit';
+import { blocksOf, Dock, Messages, useStickToBottom } from './ui';
 import { mergeItems } from './feed';
 
 type TimelineProps = { chat: Chat; target?: string; jump: (target?: string) => void };
@@ -41,10 +42,12 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
   return <Window key={target} {...props} latest={page} markers={markers} />;
 });
 
-// Start with a screenful of recent rows. Keep the rest ready for scrolling up.
-function cutBefore(page: ChatPage, count: number, end = Infinity) {
-  const roots = page.items.filter((i) => !i.parent && i.at < end);
-  return roots.length > count ? roots[roots.length - count].at : 0;
+// Start with a screenful of recent blocks. Keep the rest ready for scrolling up. Steps in a row count once, the way
+// they fold into a few lines: counted one by one, a long run would leave a page too short to fill the view.
+export function cutBefore(items: Item[], count: number, end = Infinity) {
+  const blocks = blocksOf(items.filter((i) => i.at < end));
+  if (blocks.length <= count) return 0;
+  return [blocks[blocks.length - count]].flat()[0].at;
 }
 
 // Search opens a window around a single message. Keep receiving the latest page independently,
@@ -57,8 +60,10 @@ function Window({ chat, latest, target, jump, markers }: TimelineProps & { lates
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [cut, setCut] = useState(() => (target ? 0 : cutBefore(latest, 18)));
-  const { ref, onScroll, onWheel, pause, setTop } = useStickToBottom(latest, chat.id, !target);
+  const [cut, setCut] = useState(() => (target ? 0 : cutBefore(latest.items, 18)));
+  const { ref, onScroll, onWheel, onClick, pause, setTop } = useStickToBottom(latest, chat.id, !target);
+  // How many blocks fill the view. A tall window needs more of them.
+  const keep = useRef(48);
   // A long live session can add hundreds of cards. Trim in batches only while at the
   // bottom, leaving an expanded history or a reader who scrolled up alone.
   function scrolled() {
@@ -66,7 +71,7 @@ function Window({ chat, latest, target, jump, markers }: TimelineProps & { lates
     const el = ref.current;
     if (target || history || !el || latest.items.length < 72 || el.scrollHeight - el.scrollTop - el.clientHeight > 2)
       return;
-    if (items.filter((i) => !i.parent).length > 72) setCut(cutBefore(latest, 48));
+    if (blocksOf(items).length > keep.current + 24) setCut(cutBefore(latest.items, keep.current));
   }
   const gap = history?.after != null && latest.before !== null && history.after < latest.before;
   const before = history ? history.before : latest.before;
@@ -93,6 +98,8 @@ function Window({ chat, latest, target, jump, markers }: TimelineProps & { lates
     const el = ref.current;
     if (!el) return;
     if (el.scrollHeight - el.scrollTop - el.clientHeight > 2) pause();
+    // More was needed while at the bottom: what was there did not fill the view.
+    else keep.current += 48;
     anchor.current = el.scrollHeight - el.scrollTop;
   };
   useLayoutEffect(() => {
@@ -108,7 +115,7 @@ function Window({ chat, latest, target, jump, markers }: TimelineProps & { lates
     const earlier = direction === 'before';
     if (earlier && cut) {
       remember();
-      setCut(cutBefore(latest, 48, cut));
+      setCut(cutBefore(latest.items, 48, cut));
       return;
     }
     const time = earlier ? before : after;
@@ -153,63 +160,77 @@ function Window({ chat, latest, target, jump, markers }: TimelineProps & { lates
       (i.kind === 'form' && i.state === 'pending') ||
       (i.at >= cut && (after === null || i.at <= after)),
   );
-  const more = 'mx-auto block rounded-full px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted';
+  const more =
+    'mx-auto flex h-ctl-sm items-center gap-1.5 rounded-md px-3 text-xs text-muted-foreground hover:bg-muted';
   return (
-    <div className="relative flex min-h-0 flex-1">
-      <div
-        ref={ref}
-        onScroll={scrolled}
-        onWheel={onWheel}
-        className="min-h-0 flex-1 items-start overflow-y-auto scroll-thin md:flex"
-      >
-        <div className="min-w-0 flex-1 px-3 py-4 md:px-6">
-          {error && (
-            <p role="alert" className="p-2 text-sm text-bad">
-              Could not load messages.{' '}
-              {waiting && (
-                <button
-                  className="underline"
-                  onClick={() => {
-                    setError(false);
-                    setRetry(retry + 1);
-                  }}
+    <>
+      <div className="relative flex min-h-0 flex-1">
+        <div
+          ref={ref}
+          onScroll={scrolled}
+          onWheel={onWheel}
+          onClick={onClick}
+          // The scrollbar's room is kept on both sides, so the messages line up with the box below.
+          className="min-h-0 flex-1 items-start overflow-y-auto scroll-thin [scrollbar-gutter:stable_both-edges] md:flex"
+        >
+          <div className="min-w-0 flex-1 px-4 pt-2 pb-4 md:px-12">
+            <div className="mx-auto max-w-3xl">
+              {error && (
+                <Alert
+                  retry={
+                    waiting
+                      ? () => {
+                          setError(false);
+                          setRetry(retry + 1);
+                        }
+                      : undefined
+                  }
                 >
-                  Retry
-                </button>
+                  Could not load messages.
+                </Alert>
               )}
-            </p>
-          )}
-          {waiting ? (
-            !error && <p className="text-sm text-muted-foreground">Loading message…</p>
-          ) : (
-            <>
-              {(before !== null || cut > 0) && (
-                <button ref={top} disabled={loading} onClick={() => void extend('before')} className={more}>
-                  Earlier messages
-                </button>
+              {waiting ? (
+                !error && (
+                  <span className="late">
+                    <Ring label="Loading message" className="size-4 text-muted-foreground" />
+                  </span>
+                )
+              ) : (
+                <>
+                  {(before !== null || cut > 0) && (
+                    <button ref={top} disabled={loading} onClick={() => void extend('before')} className={more}>
+                      Earlier messages
+                    </button>
+                  )}
+                  <Messages chat={chat} items={items} target={target} historical={gap} />
+                  {gap && (
+                    <button className={more} onClick={() => void extend('after')} disabled={loading}>
+                      Show newer messages
+                    </button>
+                  )}
+                </>
               )}
-              <Messages chat={chat} items={items} target={target} historical={gap} />
-              {gap && (
-                <button className={more} onClick={() => void extend('after')} disabled={loading}>
-                  Show newer messages
-                </button>
-              )}
-            </>
+            </div>
+          </div>
+          {!waiting && (
+            <JumpRail
+              viewport={ref}
+              markers={markers}
+              jump={jump}
+              pause={pause}
+              gap={gap}
+              target={target}
+              first={cut || before || 0}
+            />
           )}
         </div>
-        {!waiting && (
-          <JumpRail
-            viewport={ref}
-            markers={markers}
-            jump={jump}
-            pause={pause}
-            gap={gap}
-            target={target}
-            first={cut || before || 0}
-          />
-        )}
       </div>
-    </div>
+      <div className="px-3 md:px-12">
+        <div className="mx-auto max-w-3xl">
+          <Dock chat={chat} items={latest.items} />
+        </div>
+      </div>
+    </>
   );
 }
 
@@ -281,37 +302,21 @@ function JumpRail({
   function latest() {
     if (gap) return jump();
     const el = viewport.current!;
-    const destination = el.scrollHeight - el.clientHeight;
-    // Replies can change height during the animation.
-    el.addEventListener(
-      'scrollend',
-      () => {
-        if (!el.isConnected || el.scrollTop < Math.min(destination, el.scrollHeight - el.clientHeight) - 2) return;
-        if (target) jump();
-        else el.scrollTop = el.scrollHeight;
-      },
-      { once: true },
-    );
-    el.scrollTo({
-      top: el.scrollHeight,
-      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-    });
+    el.scrollTo({ top: el.scrollHeight });
+    if (target) jump();
   }
   const toBottom = (!bottom || gap) && (
-    <button
-      aria-label="Scroll to bottom"
+    <IconButton
+      icon={ArrowDown}
+      label="Scroll to bottom"
       onClick={latest}
-      className="grid size-10 place-items-center rounded-full border border-border bg-background hover:bg-muted"
-    >
-      <ArrowDown className="size-4" />
-    </button>
+      className="border border-border bg-card hover:border-strong"
+    />
   );
   return (
     <>
-      <nav
-        aria-label="Chat navigation"
-        className="sticky top-0 hidden h-full w-10 shrink-0 flex-col items-center pb-1 md:flex"
-      >
+      {/* In the scroll view, so the wheel works over it, but without a width, so the messages stay centered. */}
+      <nav aria-label="Chat navigation" className="sticky top-0 -ml-10 hidden h-full w-10 shrink-0 flex-col md:flex">
         <div className="flex min-h-0 flex-1 flex-col justify-center">
           {markerWindow(markers, active, count).map((marker) => {
             const current = marker === markers[active];
@@ -319,28 +324,27 @@ function JumpRail({
             return (
               <button
                 key={marker.id}
-                title={preview}
+                data-tip={preview}
                 aria-label={`Jump to: ${preview}`}
                 aria-current={current || undefined}
                 className="group grid h-10 w-10 place-items-center md:h-4 pointer-coarse:h-10"
                 onClick={() => pick(marker)}
               >
                 <span
-                  className={`h-0.5 rounded-full group-hover:bg-foreground ${current ? 'w-5 bg-foreground' : 'w-2.5 bg-muted-foreground/40'}`}
+                  className={`h-0.5 rounded-full group-hover:bg-foreground ${current ? 'w-4 bg-foreground' : 'w-2 bg-strong'}`}
                 />
               </button>
             );
           })}
         </div>
-        <div className="h-10">{toBottom}</div>
+        <div className="grid h-12 place-items-center">{toBottom}</div>
       </nav>
       <PullTab markers={markers} active={active} pick={pick} />
-      {toBottom && <div className="absolute right-3 bottom-3 rounded-full shadow-md md:hidden">{toBottom}</div>}
+      {toBottom && <div className="absolute right-4 bottom-3 md:hidden">{toBottom}</div>}
     </>
   );
 }
 
-const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const stamp = (at: number) => (dayOf(at) === dayOf(Date.now()) ? clock(at) : `${shortDate.format(at)}, ${clock(at)}`);
 
 // Phones have no room for the rail. A slim tab in the page's right padding opens a list of your messages instead.
@@ -370,7 +374,7 @@ function PullTab({ markers, active, pick }: { markers: UserMarker[]; active: num
         onPointerUp={() => (start.current = null)}
         className="absolute top-1/2 right-0 grid h-16 w-3 -translate-y-1/2 touch-none place-items-center md:hidden"
       >
-        <span className="h-12 w-1 rounded-full bg-muted-foreground/70" />
+        <span className="h-10 w-1 rounded-full bg-strong" />
       </button>
       {open && (
         <dialog
@@ -378,19 +382,13 @@ function PullTab({ markers, active, pick }: { markers: UserMarker[]; active: num
           aria-label="Your messages"
           onClose={() => setOpen(false)}
           onClick={(e) => e.target === panel.current && panel.current?.close()}
-          className="fixed inset-y-0 right-0 left-auto m-0 flex h-dvh max-h-none w-[85vw] max-w-sm flex-col border-l border-border bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-foreground shadow-xl transition-transform duration-200 backdrop:bg-black/40 starting:translate-x-full md:hidden"
+          className="fixed inset-y-0 right-0 left-auto m-0 flex h-dvh max-h-none w-[85vw] max-w-sm flex-col border-l border-border bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-foreground shadow-float transition-transform duration-200 ease-out backdrop:bg-black/50 motion-reduce:transition-none starting:translate-x-full md:hidden"
         >
-          <div className="flex shrink-0 items-center gap-2 border-b border-border py-1 pr-1 pl-4">
+          <div className="flex h-bar shrink-0 items-center gap-2 border-b border-border pr-2 pl-4">
             <p className="flex-1 text-sm font-medium">
-              Your messages <span className="text-muted-foreground">{markers.length}</span>
+              Your messages <span className="num text-xs text-muted-foreground">{markers.length}</span>
             </p>
-            <button
-              aria-label="Close"
-              onClick={() => panel.current?.close()}
-              className="grid size-10 place-items-center rounded-full hover:bg-muted"
-            >
-              <X className="size-4" />
-            </button>
+            <IconButton icon={X} label="Close" onClick={() => panel.current?.close()} />
           </div>
           <ol className="min-h-0 flex-1 overflow-y-auto py-1">
             {markers.map((marker, i) => {
@@ -403,10 +401,10 @@ function PullTab({ markers, active, pick }: { markers: UserMarker[]; active: num
                       panel.current?.close();
                       pick(marker);
                     }}
-                    className="flex w-full flex-col gap-0.5 px-4 py-2.5 text-left text-sm hover:bg-muted aria-[current]:bg-muted aria-[current]:font-medium"
+                    className="flex w-full flex-col gap-0.5 px-4 py-2.5 text-left text-sm -outline-offset-2 hover:bg-hover aria-[current]:bg-muted"
                   >
                     <span className="line-clamp-2">{preview.text}</span>
-                    <span className="text-xs font-normal text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       {stamp(marker.at)}
                       {preview.relayed && ' · from another chat'}
                     </span>

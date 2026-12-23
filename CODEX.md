@@ -4,15 +4,16 @@ Choose **Codex** in a new chat. The computer that owns the chat runs `codex app-
 using its own installation, provider and login. The `codex` command needs to be on that
 computer's service `PATH`. On a [paired machine](MACHINES.md), pick the machine first.
 
-Pick a model, then open the control next to it for reasoning and speed. The choices come
-from that machine's Codex. **Default** resets reasoning and **Standard** clears the speed
-tier. Switching models drops unsupported choices. Set the default model in **Settings**.
+Pick a model, then reasoning and speed next to it. On a phone, press the model name to open
+all of them, with the access setting, in one sheet. The choices come from that machine's
+Codex. **Default** resets reasoning and **Standard** clears the speed tier. Switching models
+drops unsupported choices. Set the default model in **Settings → Models**.
 While Codex works, send a correction to steer it. If you change the model, reasoning or
 speed first, your message waits for the current turn to finish so it can use your choices.
 
-![Desktop chat with Ultra reasoning and Fast speed](docs/codex/desktop-picker.png)
+![Desktop chat with the reasoning levels open](docs/codex/desktop-picker.png)
 
-<img src="docs/codex/mobile.png" width="300" alt="Phone composer"> <img src="docs/codex/mobile-picker.png" width="300" alt="Phone reasoning and speed picker">
+<img src="docs/codex/mobile.png" width="300" alt="Phone message box"> <img src="docs/codex/mobile-picker.png" width="300" alt="Phone chat options">
 
 ## Working in a chat
 

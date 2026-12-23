@@ -10,7 +10,15 @@
     <!-- Lets Chrome on a phone install acobot as an app: own icon, no browser bar. -->
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-    <meta name="theme-color" content="#0a0a0a" />
+    <meta name="theme-color" content="#0b0b0b" />
+    <!-- Fetched with the page, so text never shows in another font first. -->
+    <link
+      rel="preload"
+      as="font"
+      type="font/woff2"
+      crossorigin
+      href="/node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2"
+    />
     <script>
       // Match ThemeProvider's default (dark unless 'light' is stored) before first paint,
       // so the page never shows white behind the app.

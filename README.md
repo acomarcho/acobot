@@ -55,6 +55,12 @@ Read shows live progress and the latest 48 entries. Pass the returned `before` t
 
 New chats use the target's selected engine and model. Override with `--engine`, `--model`, `--reasoning`, `--speed` and `--bot-id`. Use the IDs returned by models and bots. CLI and MCP default to Ask first even when the UI default is Full access. Add `--access full` only for a trusted caller. Ask first cannot modify Full access chats or schedules. Remote changes require matching access.
 
+## Web app
+
+Chats are on the left. Hover a chat to pin or delete it, or swipe it left on a phone. `Ctrl K` (`⌘ K` on a Mac) searches chats and messages, and also starts a new chat, opens Automations or Settings and switches the theme. Point at an icon to see its name.
+
+The message box shows the engine, model, reasoning and access of the chat. Codex adds speed. On a phone these are behind the model name. The goal and background tasks sit on top of the box. A running command or subagent can be stopped there. Settings has a page each for General, Models, Bots, Dictation and Machines.
+
 ## Artifacts
 
 Ask a bot for an HTML page and it appears in the chat as a card. Click it to open the page next to the chat, or over the whole screen on a phone. Point at any element, or hold a finger on it, and write what should change. Comments wait in a queue until you send them all to the chat as one message. The page then updates in place. See [Artifacts](https://github.com/acomarcho/acobot/blob/main/ARTIFACTS.md) for what counts as one and what the agent receives.

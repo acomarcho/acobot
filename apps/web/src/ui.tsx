@@ -24,6 +24,9 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  CircleAlert,
+  CircleHelp,
+  CircleStop,
   Clock,
   Copy,
   FileIcon,
@@ -32,19 +35,22 @@ import {
   Folder,
   FolderOpen,
   Globe,
-  Loader2,
+  Info,
+  ListTodo,
   Mic,
   Moon,
   Paperclip,
   Pencil,
   Pin,
-  RefreshCw,
+  PinOff,
+  RotateCw,
   Search,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Square,
   SquarePen,
+  Sun,
+  Target,
   Terminal,
   Trash2,
   Wrench,
@@ -56,6 +62,7 @@ import {
   createContext,
   memo,
   useCallback,
+  useId,
   useLayoutEffect,
   useContext,
   useEffect,
@@ -63,14 +70,32 @@ import {
   useState,
   useSyncExternalStore,
   type ReactNode,
+  type MouseEvent,
   type WheelEvent,
 } from 'react';
 import { Streamdown } from 'streamdown';
 import { CommandMenu, naming, primeCommands, refreshCommands, suggest, useCommands } from './commands';
 import { Batch, InMessage } from './artifacts';
-import { byDay, clock, dayLabel, dayOf, elapsed } from './days';
+import { byDay, clock, dayLabel, dayOf, elapsed, shortDate, when } from './days';
 import { clearSentDraft, type Draft, draftOf, dropDraft, editDraft, hasContent, useDraft } from './drafts';
 import { hoverText } from './hover';
+import {
+  Alert,
+  Button,
+  Confirm,
+  IconButton,
+  iconButton,
+  input,
+  Modal,
+  ModalFooter,
+  notify,
+  type Option,
+  Picker,
+  pill,
+  Popup,
+  Ring,
+  Segmented,
+} from './kit';
 import { Picture } from './picture';
 import { mergeItems } from './feed';
 import { request, type SidebarGroup, useApp, useBots, useChatModels, useModels } from './store';
@@ -86,7 +111,7 @@ const plugins = { code };
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <Streamdown
-      className="space-y-2 break-words leading-relaxed"
+      className="prose break-words"
       plugins={plugins}
       rehypePlugins={shownPlugins()}
       components={shownComponents}
@@ -100,6 +125,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
 // ---------- Theme ----------
 
 const ThemeCtx = createContext<{ dark: boolean; setDark: (d: boolean) => void }>(null!);
+export const useTheme = () => useContext(ThemeCtx);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(hoverText, []);
@@ -123,6 +149,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   );
 }
 
+export function ThemeButton() {
+  const { dark, setDark } = useTheme();
+  return (
+    <IconButton icon={dark ? Sun : Moon} label={dark ? 'Light theme' : 'Dark theme'} onClick={() => setDark(!dark)} />
+  );
+}
+
 // ---------- Faces ----------
 
 const COLORS = ['#14b8a6', '#f97316', '#8b5cf6', '#ec4899', '#3b82f6', '#ef4444', '#22c55e', '#eab308'];
@@ -136,10 +169,10 @@ const SHAPES = [
 const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
 
 // A colored shape with two eyes. The bot is always the teal hexagon; each chat gets its own face from its id.
-export function Blob({ seed, size = 40 }: { seed?: string; size?: number }) {
+export function Blob({ seed, className = 'size-5' }: { seed?: string; className?: string }) {
   const h = seed ? hash(seed) : 0;
   return (
-    <svg viewBox="0 0 100 100" width={size} height={size} className="shrink-0" aria-hidden>
+    <svg viewBox="0 0 100 100" className={`shrink-0 ${className}`} aria-hidden>
       <path d={SHAPES[h % SHAPES.length]} fill={COLORS[(h >>> 3) % COLORS.length]} />
       <rect x="38" y="44" width="6" height="14" rx="3" fill="#111" />
       <rect x="56" y="44" width="6" height="14" rx="3" fill="#111" />
@@ -148,16 +181,6 @@ export function Blob({ seed, size = 40 }: { seed?: string; size?: number }) {
 }
 
 // ---------- Chat list ----------
-
-const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'long' });
-const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
-const when = (ms: number) => {
-  const d = new Date(ms);
-  const days = Math.floor((Date.now() - ms) / 86_400_000);
-  if (d.toDateString() === new Date().toDateString()) return clock(ms);
-  if (days < 7) return weekday.format(ms);
-  return shortDate.format(ms);
-};
 
 // Ticks every second while `on`, so a timer on screen stays current.
 function useNow(on: boolean) {
@@ -170,33 +193,40 @@ function useNow(on: boolean) {
   return now;
 }
 
-// Busy chats say what they are doing and for how long, instead of the last thing said.
-const BUSY = {
-  background: { label: 'In background', text: '', dot: 'bg-ok animate-pulse' },
-  working: { label: 'Working', text: '', dot: 'bg-ok animate-pulse' },
-  needs: { label: 'Needs you', text: 'text-warn', dot: 'bg-warn' },
-};
+const BUSY = { background: 'In background', working: 'Working', needs: 'Needs you' };
 
+// The one way a state is drawn: a turning ring while something runs (dimmer when it runs without holding up the
+// chat), amber when it waits for you, blue when it has something new.
+export function Status({ is }: { is: Chat['status'] | 'unread' }) {
+  if (is === 'idle') return null;
+  if (is === 'needs')
+    return <span className="size-2 shrink-0 rounded-full bg-warn" role="img" aria-label="Needs you" />;
+  if (is === 'unread')
+    return <span className="size-2 shrink-0 rounded-full bg-accent" role="img" aria-label="Unread" />;
+  return <Ring label={BUSY[is]} className={`size-3 ${is === 'background' ? 'text-muted-foreground' : ''}`} />;
+}
+
+// Busy chats say what they are doing and for how long, instead of the last thing said.
 export function Preview({ chat, wake }: { chat: Chat; wake?: number }) {
   const now = useNow(chat.status !== 'idle' || !!wake);
   if (chat.status === 'idle' && wake && wake > now)
     return (
-      <span className="flex flex-wrap gap-x-1 text-accent">
-        <span>
-          <Clock className="mr-1 inline size-3.5" />
-          Wakes {shortDate.format(wake)},
-        </span>
-        <span>{clock(wake)}</span>
+      <span>
+        <Clock className="mr-1 inline size-3 align-[-2px]" />
+        Wakes {dayOf(wake) === dayOf(now) ? '' : `${shortDate.format(wake)}, `}
+        {clock(wake)}
       </span>
     );
   if (chat.status === 'idle') return <>{chat.preview.replace(/[*`#>]/g, '')}</>;
-  const busy = BUSY[chat.status];
   return (
-    <span className={`tabular-nums ${busy.text}`}>
-      {busy.label} · {elapsed(now - chat.statusAt)}
+    <span className={chat.status === 'needs' ? 'text-warn' : ''}>
+      {BUSY[chat.status]} <span className="num">{elapsed(now - chat.statusAt)}</span>
     </span>
   );
 }
+
+const slot = 'relative grid size-7 shrink-0 place-items-center max-md:size-9';
+const rowText = 'flex min-h-6 items-center gap-1.5';
 
 export function GroupRow({
   group,
@@ -219,54 +249,38 @@ export function GroupRow({
   return (
     <div>
       <button
-        className="flex min-h-14 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left hover:bg-sidebar-accent/60"
+        className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-hover"
         aria-expanded={expanded}
         onClick={toggle}
       >
-        <span className="flex w-10 shrink-0 items-center gap-1 text-muted-foreground">
-          <ChevronRight className={`size-4 ${expanded ? 'rotate-90' : ''}`} />
-          <Icon className="size-5" />
+        <span className={`${slot} text-muted-foreground`}>
+          <Icon className="size-ico" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="flex items-baseline gap-1.5">
-            <span className={`truncate ${unread ? 'font-semibold' : 'font-medium'}`}>{name}</span>
-            <span className="text-sm text-muted-foreground">({members.length})</span>
-            <span className="ml-auto shrink-0 text-xs text-muted-foreground">{when(updatedAt)}</span>
+          <span className={rowText}>
+            <span className={`truncate text-sm ${unread ? 'font-semibold' : 'font-medium'}`}>{name}</span>
+            <span className="num text-2xs text-muted-foreground">{members.length}</span>
+            <span className="ml-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
+              {working && <Status is="working" />}
+              {needs && <Status is="needs" />}
+              {when(updatedAt)}
+              {unread && <Status is="unread" />}
+            </span>
           </span>
-          <span className="flex items-center gap-2 text-sm text-muted-foreground">
-            {machine && <span className="truncate">{machine}</span>}
-            {working && (
-              <span className="size-2 shrink-0 animate-pulse rounded-full bg-ok" aria-label="Working" title="Working" />
-            )}
-            {needs && <span className="shrink-0 text-warn">Needs you</span>}
-            {unread && <span className="ml-auto size-2 shrink-0 rounded-full bg-accent" aria-label="Unread" />}
-          </span>
+          {machine && <span className="block truncate text-xs text-muted-foreground">{machine}</span>}
         </span>
       </button>
-      {expanded && <div className="ml-4 border-l border-border pl-1">{children}</div>}
+      {expanded && <div className="ml-[21px] border-l border-border pl-1 max-md:ml-[25px]">{children}</div>}
     </div>
   );
 }
 
-export function PinButton({ chat }: { chat: Chat }) {
-  const pinned = chat.pinnedAt !== null;
-  const label = pinned ? 'Unpin chat' : 'Pin chat';
-  return (
-    <button
-      aria-label={label}
-      title={label}
-      onClick={() =>
-        void request(`/api/chats/${chat.id}/pin`, { pinned: !pinned }).catch((error) => alert(error.message))
-      }
-      className="grid size-9 shrink-0 place-items-center rounded-full hover:bg-muted"
-    >
-      <Pin className={`size-4 ${pinned ? 'fill-current text-accent' : ''}`} />
-    </button>
-  );
-}
+export const pin = (chat: Chat) =>
+  void request(`/api/chats/${chat.id}/pin`, { pinned: chat.pinnedAt === null }).catch(notify);
+export const pinLabel = (chat: Chat) => (chat.pinnedAt === null ? 'Pin' : 'Unpin');
 
-// With a mouse, a trash button shows on hover. On a touch screen, swiping the row left shows Delete: the row scrolls
-// sideways and snaps open or shut, so the browser does the dragging.
+// With a mouse, the actions show on hover in place of the time. On a touch screen, swiping the row left shows them:
+// the row scrolls sideways and snaps open or shut, so the browser does the dragging.
 export const Row = memo(function Row({
   machine,
   chat,
@@ -287,8 +301,15 @@ export const Row = memo(function Row({
   const unsent = hasContent(useDraft(chat.id));
   const timer = useRef<number>(0);
   useEffect(() => () => clearTimeout(timer.current), [chat.id]);
+  // Shut the row again, so it is closed whatever comes next.
+  const swiped = (act: () => void) => (e: { currentTarget: HTMLElement }) => {
+    e.currentTarget.parentElement!.scrollTo({ left: 0, behavior: 'smooth' });
+    act();
+  };
+  const small =
+    'grid size-6 place-items-center rounded-sm text-muted-foreground hover:bg-strong/60 pointer-fine:pointer-events-auto';
   return (
-    <div className="group relative flex snap-x snap-mandatory overflow-x-hidden overscroll-x-contain rounded-xl [scrollbar-width:none] pointer-coarse:overflow-x-auto">
+    <div className="group relative flex snap-x snap-mandatory overflow-x-hidden overscroll-x-contain rounded-md [scrollbar-width:none] pointer-coarse:overflow-x-auto">
       <button
         onClick={() => onClick(chat.id)}
         onMouseEnter={() => (timer.current = window.setTimeout(() => preview(chat), 60))}
@@ -296,65 +317,84 @@ export const Row = memo(function Row({
         onFocus={(e) => {
           if (e.currentTarget.matches(':focus-visible')) preview(chat);
         }}
-        className={`flex w-full shrink-0 snap-start items-center gap-3 px-2.5 py-2 text-left ${chat.pinnedAt !== null ? 'pr-11' : ''} ${active ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent/60'}`}
+        aria-current={active || undefined}
+        className={`flex w-full shrink-0 snap-start items-center gap-2.5 px-2 py-1.5 text-left -outline-offset-2 ${active ? 'bg-muted' : 'hover:bg-hover'}`}
       >
-        <span className="relative shrink-0">
-          <Blob seed={chat.id} />
+        <span className={slot}>
+          <Blob seed={chat.id} className="size-full" />
           {chat.status !== 'idle' && (
-            <span
-              className={`absolute -right-0.5 -bottom-0.5 size-3 rounded-full ring-2 ring-sidebar ${BUSY[chat.status].dot}`}
-              aria-label={BUSY[chat.status].label}
-            />
+            <span className="absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-full bg-sidebar">
+              <Status is={chat.status} />
+            </span>
           )}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="flex items-baseline gap-2">
-            {chat.automationId && (
-              <Clock
-                aria-label="Started by an automation"
-                className="size-3.5 shrink-0 self-center text-muted-foreground"
-              />
-            )}
-            {unsent && (
-              <FilePen
-                aria-label="You have a message here that is not sent yet"
-                className="size-3.5 shrink-0 self-center text-warn"
-              />
-            )}
-            <span className={`min-w-0 flex-1 truncate ${chat.unread ? 'font-semibold' : 'font-medium'}`}>
+          <span className="flex items-center gap-1.5">
+            <span className={`min-w-0 flex-1 truncate text-sm ${chat.unread ? 'font-semibold' : 'font-medium'}`}>
               {chat.title}
             </span>
-            <span className="shrink-0 text-xs text-muted-foreground group-hover:invisible">{when(chat.updatedAt)}</span>
+            {/* As wide as the actions that take its place. */}
+            <span className="flex min-w-12 shrink-0 items-center justify-end gap-1.5 text-2xs text-muted-foreground">
+              {unsent && (
+                <Pencil role="img" aria-label="Unsent reply" data-tip="Unsent reply" className="size-3 shrink-0" />
+              )}
+              {chat.automationId && (
+                <Clock
+                  role="img"
+                  aria-label="Started by an automation"
+                  data-tip="Started by an automation"
+                  className="size-3 shrink-0"
+                />
+              )}
+              {/* In a group nothing else says it is pinned. */}
+              {chat.pinnedAt !== null && chat.groupId && (
+                <Pin role="img" aria-label="Pinned" data-tip="Pinned" className="size-3 shrink-0" />
+              )}
+              {when(chat.updatedAt)}
+            </span>
           </span>
           <span className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
-              {machine && <span className="font-medium text-foreground">{machine} · </span>}
+            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+              {machine && <span className="text-foreground/80">{machine} · </span>}
               <Preview chat={chat} wake={wake} />
             </span>
-            {chat.unread && (
-              <span className="size-2 shrink-0 rounded-full bg-accent group-hover:invisible" aria-label="Unread" />
-            )}
+            {chat.unread && <Status is="unread" />}
           </span>
         </span>
       </button>
-      {chat.pinnedAt !== null && (
-        <div className="absolute top-1/2 right-1 -translate-y-1/2">
-          <PinButton chat={chat} />
-        </div>
-      )}
-      <button
-        onClick={() => onDelete(chat)}
-        aria-label="Delete chat"
-        className={`absolute top-1/2 ${chat.pinnedAt !== null ? 'right-11' : 'right-2'} grid size-8 -translate-y-1/2 place-items-center rounded-lg text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-bad focus-visible:opacity-100 pointer-coarse:hidden`}
+      <span
+        className={`pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 rounded-md px-1 opacity-0 focus-within:opacity-100 pointer-fine:group-hover:opacity-100 pointer-coarse:hidden ${active ? 'bg-muted' : 'bg-hover'}`}
       >
-        <Trash2 className="size-4" />
+        <button
+          aria-label={`${pinLabel(chat)} chat`}
+          data-tip={pinLabel(chat)}
+          onClick={() => pin(chat)}
+          className={small}
+        >
+          {chat.pinnedAt === null ? <Pin className="size-3.5" /> : <PinOff className="size-3.5" />}
+        </button>
+        <button
+          aria-label="Delete chat"
+          data-tip="Delete"
+          onClick={() => onDelete(chat)}
+          className={`${small} hover:text-bad!`}
+        >
+          <Trash2 className="size-3.5" />
+        </button>
+      </span>
+      <button
+        aria-label={`${pinLabel(chat)} chat`}
+        onClick={swiped(() => pin(chat))}
+        className="hidden w-16 shrink-0 place-items-center bg-muted pointer-coarse:grid"
+      >
+        {chat.pinnedAt === null ? <Pin className="size-5" /> : <PinOff className="size-5" />}
       </button>
       <button
-        // Shut the row again, so it is closed whether the chat is deleted or not.
-        onClick={(e) => (e.currentTarget.parentElement!.scrollTo({ left: 0, behavior: 'smooth' }), onDelete(chat))}
-        className="hidden w-20 shrink-0 snap-end bg-bad text-sm font-medium text-white pointer-coarse:block"
+        aria-label="Delete chat"
+        onClick={swiped(() => onDelete(chat))}
+        className="hidden w-16 shrink-0 snap-end place-items-center bg-bad text-white pointer-coarse:grid"
       >
-        Delete
+        <Trash2 className="size-5" />
       </button>
     </div>
   );
@@ -377,105 +417,39 @@ export function DraftRow({
   const title = draft.text.trim().split('\n')[0] || 'New chat';
   const attached = draft.uploads.length;
   return (
-    <div
-      className={`group relative flex items-center rounded-xl ${active ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent/60'}`}
-    >
-      <button onClick={onClick} className="flex min-w-0 flex-1 items-center gap-3 px-2.5 py-2 pr-10 text-left">
-        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-muted text-warn">
-          <SquarePen className="size-4" />
+    <div className={`group flex items-center rounded-md pr-1 ${active ? 'bg-muted' : 'hover:bg-hover'}`}>
+      <button onClick={onClick} className="flex min-w-0 flex-1 items-center gap-2.5 px-2 py-1.5 text-left">
+        <span className={`${slot} text-muted-foreground`}>
+          <SquarePen className="size-ico" />
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium">{title}</span>
           <span className="block truncate text-xs text-muted-foreground">
-            {machine && `${machine} · `}Not sent yet{attached > 0 && ` · ${attached} attached`}
+            {machine && `${machine} · `}Draft{attached > 0 && ` · ${attached} attached`}
           </span>
         </span>
       </button>
-      <button
+      <IconButton
+        icon={X}
+        label="Discard draft"
         onClick={onDiscard}
-        aria-label="Discard draft"
-        title="Discard draft"
-        className="absolute top-1/2 right-2 grid size-8 -translate-y-1/2 place-items-center rounded-lg text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-sidebar-accent hover:text-foreground focus-visible:opacity-100 pointer-coarse:opacity-100"
-      >
-        <X className="size-4" />
-      </button>
+        className="size-ctl-sm opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+      />
     </div>
   );
 }
 
-// Asks before a chat is deleted for good. Cancel, Esc or a tap outside closes it.
 export function DeleteDialog({ chat, onClose }: { chat: Chat; onClose: () => void }) {
   const { deleteChat } = useApp();
-  const ref = useRef<HTMLDialogElement>(null);
-  const [error, setError] = useState('');
-  useEffect(() => ref.current?.showModal(), []);
-  const close = () => ref.current?.close();
-  // A deleted chat takes its unsent reply with it.
-  const confirm = () =>
-    deleteChat(chat.id).then(
-      () => (dropDraft(chat.id), close()),
-      (err: Error) => setError(err.message),
-    );
   return (
-    <dialog
-      ref={ref}
+    <Confirm
+      title="Delete chat"
+      body={`“${chat.title}” and everything in it will be deleted for good.`}
+      action="Delete"
+      // A deleted chat takes its unsent reply with it.
+      onConfirm={() => deleteChat(chat.id).then(() => dropDraft(chat.id))}
       onClose={onClose}
-      onClick={(e) => e.target === ref.current && close()}
-      className="m-auto w-[min(24rem,calc(100%-2rem))] rounded-2xl bg-card text-foreground backdrop:bg-black/50"
-    >
-      <div className="p-5">
-        <h2 className="font-semibold">Delete chat?</h2>
-        <p className="mt-2 text-sm break-words text-muted-foreground">
-          "{chat.title}" and everything in it will be deleted for good.
-        </p>
-        {error && <p className="mt-2 text-sm text-bad">{error}</p>}
-        <div className="mt-5 flex justify-end gap-2">
-          <button onClick={close} className="rounded-lg px-3 py-1.5 text-sm hover:bg-muted">
-            Cancel
-          </button>
-          <button onClick={confirm} className="rounded-lg bg-bad px-3 py-1.5 text-sm font-medium text-white">
-            Delete
-          </button>
-        </div>
-      </div>
-    </dialog>
-  );
-}
-
-export function SearchBox({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  return (
-    <label className="flex items-center gap-2 rounded-lg bg-muted px-2.5 py-1.5 text-sm text-muted-foreground">
-      <Search className="size-4 shrink-0" />
-      <input
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder="Search"
-        className="w-full bg-transparent text-foreground outline-none placeholder:text-muted-foreground"
-      />
-    </label>
-  );
-}
-
-export function Toggle({ on }: { on: boolean }) {
-  return (
-    <span
-      className={`ml-auto flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition ${on ? 'bg-accent' : 'bg-muted-foreground/40'}`}
-    >
-      <span className={`size-4 rounded-full bg-white transition ${on ? 'translate-x-4' : ''}`} />
-    </span>
-  );
-}
-
-export function ThemeButton() {
-  const { dark, setDark } = useContext(ThemeCtx);
-  return (
-    <button
-      onClick={() => setDark(!dark)}
-      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm hover:bg-sidebar-accent/60"
-    >
-      <Moon className="size-4" /> Dark mode
-      <Toggle on={dark} />
-    </button>
+    />
   );
 }
 
@@ -491,6 +465,7 @@ const ICON: Record<string, LucideIcon> = {
   grep: Search,
   webfetch: Globe,
   websearch: Globe,
+  subagent: BotIcon,
 };
 const VERB: Record<string, string> = {
   shell: 'Ran',
@@ -534,7 +509,13 @@ function nestedOf(items: Item[]) {
   return nested.size ? nested : emptySteps;
 }
 
-const Step = memo(function Step({ part }: { part: Tool }) {
+// A line in the log of what happened: an icon in the first column, then words. Steps, notes and folded steps share it.
+const line =
+  'flex min-h-7 w-full items-center gap-2.5 rounded-md px-2 text-left text-sm text-muted-foreground max-md:min-h-9';
+const output =
+  'max-h-72 overflow-auto rounded-md border border-border bg-card p-3 font-mono text-xs leading-5 break-all whitespace-pre-wrap';
+
+const Step = memo(function Step({ part, onOpen }: { part: Tool; onOpen?: (id: string, open: boolean) => void }) {
   const chatId = useContext(ChatIdCtx);
   const live = useContext(NestedCtx).get(part.id) ?? [];
   const [open, setOpen] = useState(false);
@@ -556,9 +537,9 @@ const Step = memo(function Step({ part }: { part: Tool }) {
   }, [chatId, part.id, part.hasOutput, open, needsDetails]);
   const nested = details ? (mergeItems(details.children, live) as Tool[]) : live;
   const count = Math.max(part.steps ?? 0, nested.length);
-  const output = part.output || details?.output;
+  const result = part.output || details?.output;
   const Icon = ICON[part.name] ?? Wrench;
-  const openable = Boolean(part.hasOutput || output || count);
+  const openable = Boolean(part.hasOutput || result || count);
   return (
     <div>
       <button
@@ -566,18 +547,19 @@ const Step = memo(function Step({ part }: { part: Tool }) {
           if (openable) {
             setError(false);
             setOpen(!open);
+            onOpen?.(part.id, !open);
           }
         }}
         aria-expanded={openable ? open : undefined}
-        className="flex w-full items-center gap-2 py-1 text-left text-sm text-muted-foreground"
+        className={`${line} -outline-offset-2 ${openable ? 'hover:bg-hover' : 'cursor-default'}`}
       >
         {part.state === 'running' ? (
-          <Loader2 className="size-3.5 shrink-0 animate-spin" />
+          <Ring className="size-4 p-px" />
         ) : (
-          <Icon className={`size-3.5 shrink-0 ${part.state === 'failed' ? 'text-bad' : ''}`} />
+          <Icon className={`size-4 shrink-0 ${part.state === 'failed' ? 'text-bad' : ''}`} />
         )}
         <span className="shrink-0">{part.job ? JOB_LABEL[part.job.status] : (VERB[part.name] ?? part.name)}</span>
-        <code className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-foreground/80">
+        <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground/85">
           {part.progress || part.detail}
         </code>
         {count > 0 && (
@@ -586,12 +568,12 @@ const Step = memo(function Step({ part }: { part: Tool }) {
           </span>
         )}
         {part.ask && part.ask.state !== 'pending' && <span className="shrink-0 text-xs">{ASKED[part.ask.state]}</span>}
-        {openable && <ChevronRight className={`size-3.5 shrink-0 transition ${open ? 'rotate-90' : ''}`} />}
+        {openable && <ChevronRight className={`size-3.5 shrink-0 ${open ? 'rotate-90' : ''}`} />}
       </button>
       {open && (
-        <>
+        <div className="mr-2 mb-2 ml-[34px] space-y-2">
           {nested.length > 0 && (
-            <div className="mb-1 border-l border-border pl-2.5">
+            <div className="-ml-[19px] border-l border-border pl-2.5">
               {nested.map((step) => (
                 <Step key={step.id} part={step} />
               ))}
@@ -602,69 +584,84 @@ const Step = memo(function Step({ part }: { part: Tool }) {
               {error ? 'Could not load details. Reopen to retry.' : 'Loading…'}
             </p>
           )}
-          {output && (
-            <pre className="mb-1 max-h-72 overflow-auto rounded-lg bg-background/60 p-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all scroll-thin">
-              {output}
-            </pre>
-          )}
-        </>
+          {result && <pre className={output}>{result}</pre>}
+        </div>
       )}
     </div>
   );
 });
 
+// Steps in a row. A long run keeps its last four in view and folds the ones before them, so a reply is never pushed
+// off the screen by the work behind it, and nothing jumps when the work is done. One that still runs, or that someone
+// is reading, stays.
+const SHOWN_STEPS = 4;
+function Steps({ parts }: { parts: Tool[] }) {
+  const [all, setAll] = useState(false);
+  const [reading, setReading] = useState<string[]>([]);
+  const onOpen = useCallback(
+    (id: string, open: boolean) => setReading((ids) => (open ? [...ids, id] : ids.filter((x) => x !== id))),
+    [],
+  );
+  const done = parts.slice(0, -SHOWN_STEPS).filter((part) => part.state !== 'running' && !reading.includes(part.id));
+  const folded = done.length > 1 ? done : [];
+  const failed = folded.filter((part) => part.state === 'failed').length;
+  return (
+    <div className="-mx-2">
+      {folded.length > 0 && (
+        <button aria-expanded={all} onClick={() => setAll(!all)} className={`${line} -outline-offset-2 hover:bg-hover`}>
+          <ChevronRight className={`size-4 shrink-0 ${all ? 'rotate-90' : ''}`} />
+          {folded.length} earlier steps
+          {failed > 0 && <span className="text-xs text-bad">{failed} failed</span>}
+        </button>
+      )}
+      {(all ? parts : parts.filter((part) => !folded.includes(part))).map((part) => (
+        <Step key={part.id} part={part} onOpen={onOpen} />
+      ))}
+    </div>
+  );
+}
+
+// Something that waits for an answer, or did. The amber edge is the same amber as in the chat list.
 const Card = ({ children }: { children: ReactNode }) => (
-  <div className="w-full max-w-md rounded-2xl bg-bubble p-3">{children}</div>
+  <div className="w-full max-w-xl rounded-lg border border-warn/40 bg-card p-4">{children}</div>
 );
 
 function AskCard({ chatId, part }: { chatId: string; part: Tool }) {
   const { answer } = useApp();
   const [busy, setBusy] = useState(false);
+  const Icon = ICON[part.name] ?? Wrench;
   const reply = (decision: 'once' | 'always' | 'reject') => {
     setBusy(true);
-    answer(chatId, part.ask!.requestId, decision).catch((err) => (alert(err.message), setBusy(false)));
+    answer(chatId, part.ask!.requestId, decision).catch((err) => (notify(err), setBusy(false)));
   };
   return (
     <Card>
       <div className="flex items-center gap-2 text-sm font-medium">
-        {part.name === 'shell'
-          ? 'Run command'
-          : ['edit', 'write', 'patch'].includes(part.name)
-            ? 'Change a file'
-            : part.name.startsWith('Allow ')
-              ? part.name
-              : `Use ${part.name}`}
-        <span className="ml-auto flex items-center gap-1.5 text-xs font-normal text-warn">
-          <span className="size-1.5 rounded-full bg-warn" /> Needs approval
+        <Icon className="size-4 text-muted-foreground" />
+        <span className="flex-1">
+          {part.name === 'shell'
+            ? 'Run command'
+            : ['edit', 'write', 'patch'].includes(part.name)
+              ? 'Change a file'
+              : part.name.startsWith('Allow ')
+                ? part.name
+                : `Use ${part.name}`}
         </span>
+        <Status is="needs" />
       </div>
-      <pre className="mt-2 max-h-72 overflow-auto rounded-lg bg-background/60 px-2.5 py-2 font-mono text-xs break-all whitespace-pre-wrap">
-        {part.detail}
-      </pre>
-      <div className="mt-3 flex flex-wrap gap-2 text-sm">
-        <button
-          disabled={busy}
-          onClick={() => reply('once')}
-          className="rounded-full bg-primary px-3.5 py-1.5 font-medium text-primary-foreground disabled:opacity-50"
-        >
+      <pre className={`mt-3 ${output} bg-background!`}>{part.detail}</pre>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button tone="primary" disabled={busy} onClick={() => reply('once')}>
           {part.ask?.scope === 'turn' ? 'Allow for this turn' : 'Allow once'}
-        </button>
+        </Button>
         {part.ask?.canAlways !== false && (
-          <button
-            disabled={busy}
-            onClick={() => reply('always')}
-            className="rounded-full bg-muted px-3.5 py-1.5 disabled:opacity-50"
-          >
+          <Button disabled={busy} onClick={() => reply('always')}>
             Always allow
-          </button>
+          </Button>
         )}
-        <button
-          disabled={busy}
-          onClick={() => reply('reject')}
-          className="rounded-full px-3.5 py-1.5 text-muted-foreground hover:text-foreground disabled:opacity-50"
-        >
+        <Button tone="ghost" disabled={busy} onClick={() => reply('reject')}>
           Deny
-        </button>
+        </Button>
       </div>
     </Card>
   );
@@ -672,7 +669,7 @@ function AskCard({ chatId, part }: { chatId: string; part: Tool }) {
 
 // One question. With options, a tap picks (and sends, when it is the only question). `custom` also allows typing.
 function FieldInput({
-  field,
+  field: asked,
   value,
   onChange,
   onPick,
@@ -684,35 +681,39 @@ function FieldInput({
 }) {
   const picked = (v: string) => (Array.isArray(value) ? value.includes(v) : value === v);
   const toggle = (v: string) => {
-    if (!field.multiple) return onPick ? onPick(v) : onChange(v);
+    if (!asked.multiple) return onPick ? onPick(v) : onChange(v);
     const list = Array.isArray(value) ? value : [];
     onChange(list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   };
   return (
     <div>
-      {field.title && <p className="text-sm font-medium">{field.title}</p>}
-      {field.description && <p className="mb-2 text-sm text-muted-foreground">{field.description}</p>}
-      <div className="space-y-1">
-        {field.options.map((o) => (
-          <button
-            key={o.value}
-            onClick={() => toggle(o.value)}
-            className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm ${picked(o.value) ? 'bg-background/80' : 'bg-background/40 hover:bg-background/70'}`}
-          >
-            <span className="min-w-0 flex-1">
-              <span className="block">{o.label}</span>
-              {o.description && <span className="block text-xs text-muted-foreground">{o.description}</span>}
-            </span>
-            {picked(o.value) && <Check className="size-4 shrink-0" />}
-          </button>
-        ))}
-      </div>
-      {(field.custom || !field.options.length) && (
+      {asked.title && <p className="text-sm font-medium">{asked.title}</p>}
+      {asked.description && <p className="text-sm text-muted-foreground">{asked.description}</p>}
+      {asked.options.length > 0 && (
+        <div className="mt-3 divide-y divide-border overflow-hidden rounded-md border border-border bg-background">
+          {asked.options.map((o) => (
+            <button
+              key={o.value}
+              aria-pressed={picked(o.value)}
+              onClick={() => toggle(o.value)}
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm -outline-offset-2 hover:bg-hover aria-pressed:bg-muted"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block">{o.label}</span>
+                {o.description && <span className="block text-xs text-muted-foreground">{o.description}</span>}
+              </span>
+              {picked(o.value) && <Check className="size-4 shrink-0" />}
+            </button>
+          ))}
+        </div>
+      )}
+      {(asked.custom || !asked.options.length) && (
         <input
-          value={typeof value === 'string' && !field.options.some((o) => o.value === value) ? value : ''}
+          value={typeof value === 'string' && !asked.options.some((o) => o.value === value) ? value : ''}
           onChange={(e) => onChange(e.target.value)}
-          placeholder={field.options.length ? 'Or type your own' : 'Type your answer'}
-          className="mt-2 w-full rounded-lg border border-border bg-transparent px-3 py-2 text-sm outline-none focus:border-muted-foreground"
+          aria-label={asked.title || asked.description}
+          placeholder={asked.options.length ? 'Or type your own' : 'Type your answer'}
+          className={`mt-2 w-full ${input}`}
         />
       )}
     </div>
@@ -725,20 +726,28 @@ function FormCard({ chatId, form }: { chatId: string; form: Extract<Item, { kind
   const [busy, setBusy] = useState(false);
   const send = (a: Record<string, string | string[]>) => {
     setBusy(true);
-    answerForm(chatId, form.formId, a).catch((err) => (alert(err.message), setBusy(false)));
+    answerForm(chatId, form.formId, a).catch((err) => (notify(err), setBusy(false)));
   };
+  // Answered, it is one more line in the log.
   if (form.state !== 'pending')
     return (
-      <Card>
+      <div className="-mx-2">
         {form.fields.map((f) => (
-          <p key={f.key} className="text-sm">
-            <span className="text-muted-foreground">{f.description || f.title}</span>{' '}
-            <span className="font-medium">
-              {form.answer ? [form.answer[f.key]].flat().join(', ') : form.state === 'expired' ? 'Expired' : 'Skipped'}
+          <p key={f.key} className={`${line} items-start py-1`}>
+            <CircleHelp className="mt-0.5 size-4 shrink-0" />
+            <span className="min-w-0 break-words">
+              {f.description || f.title}{' '}
+              <span className="text-foreground">
+                {form.answer
+                  ? [form.answer[f.key]].flat().join(', ')
+                  : form.state === 'expired'
+                    ? 'Expired'
+                    : 'Skipped'}
+              </span>
             </span>
           </p>
         ))}
-      </Card>
+      </div>
     );
   const single = form.fields.length === 1 && !form.fields[0].multiple;
   return (
@@ -754,34 +763,34 @@ function FormCard({ chatId, form }: { chatId: string; form: Extract<Item, { kind
           />
         ))}
         {!(single && form.fields[0].options.length && !answer[form.fields[0].key]) && (
-          <button
-            onClick={() => send(answer)}
-            className="rounded-full bg-primary px-3.5 py-1.5 text-sm font-medium text-primary-foreground"
-          >
+          <Button tone="primary" onClick={() => send(answer)}>
             Send answer
-          </button>
+          </Button>
         )}
       </fieldset>
     </Card>
   );
 }
 
-const bubbleWidth = 'max-w-[85%] sm:max-w-[max(36rem,90%)]';
-
 export function FileChips({ files, mine }: { files: FileRef[]; mine?: boolean }) {
   const owner = useOwner();
   return (
-    <div className={`flex w-full flex-wrap items-start gap-1.5 ${bubbleWidth} ${mine ? 'justify-end' : ''}`}>
+    <div className={`flex w-full max-w-[85%] flex-wrap items-start gap-2 ${mine ? 'justify-end' : ''}`}>
       {files.map((f) =>
         isImage(f.name) ? (
-          <Picture key={f.id} src={fileUrl(f.id, owner)} alt={f.name} className="w-full rounded-xl" />
+          <Picture
+            key={f.id}
+            src={fileUrl(f.id, owner)}
+            alt={f.name}
+            className="max-h-96 rounded-lg border border-border"
+          />
         ) : (
           <a
             key={f.id}
             href={fileUrl(f.id, owner)}
-            className="flex max-w-60 items-center gap-2 rounded-xl bg-muted px-3 py-2 text-sm"
+            className="flex h-ctl max-w-60 items-center gap-2 rounded-md border border-border px-2.5 text-sm hover:border-strong"
           >
-            <FileIcon className="size-4 shrink-0" />
+            <FileIcon className="size-4 shrink-0 text-muted-foreground" />
             <span className="truncate">{f.name}</span>
           </a>
         ),
@@ -790,19 +799,17 @@ export function FileChips({ files, mine }: { files: FileRef[]; mine?: boolean })
   );
 }
 
-const bubble = 'rounded-2xl px-3.5 py-2';
-
-// When a bubble was sent. Hovering shows the full date.
+// When a message was sent. Hovering shows the full date.
 const Stamp = ({ at }: { at: number }) => (
-  <span title={new Date(at).toLocaleString()} className="px-1 text-[11px] text-muted-foreground">
+  <span data-tip={new Date(at).toLocaleString()} className="text-2xs text-muted-foreground">
     {clock(at)}
   </span>
 );
 
-// A message bubble with its time under it, and a button next to the time that copies the text. With a mouse the
-// button shows while the pointer is over the message. A phone has no hover, so holding a finger on the bubble shows
-// it instead; a tap anywhere else hides it again. While hidden it can't be tapped by accident. The phone's own
-// select-and-copy menu is turned off on the bubble, or it would open on the same hold.
+// A message with a line under it for its time and a button that copies the text. With a mouse the line shows while the
+// pointer is over the message; its room is always there, so nothing moves. A phone has no hover, so the time stays and
+// holding a finger on the message shows the button; a tap anywhere else hides it again. While hidden it can't be
+// tapped by accident. The phone's own select-and-copy menu is turned off, or it would open on the same hold.
 function Copyable({ text, at, mine, children }: { text: string; at: number; mine?: boolean; children: ReactNode }) {
   const [held, setHeld] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -825,7 +832,7 @@ function Copyable({ text, at, mine, children }: { text: string; at: number; mine
     // A scroll ends the hold too: the browser cancels the pointer when it takes over the finger.
     <div
       ref={self}
-      className={`group/copy flex flex-col gap-1 pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] ${bubbleWidth} ${mine ? 'items-end' : 'items-start'}`}
+      className={`group/copy flex min-w-0 flex-col pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] ${mine ? 'max-w-[85%] items-end' : 'w-full items-start'}`}
       onPointerDown={(e) => {
         if (e.pointerType === 'mouse') return;
         release();
@@ -839,15 +846,18 @@ function Copyable({ text, at, mine, children }: { text: string; at: number; mine
       }
     >
       {children}
-      <div className={`flex items-center gap-1 ${mine ? 'flex-row-reverse' : ''}`}>
+      <div
+        className={`flex h-6 items-center gap-1 pointer-fine:h-5 pointer-fine:opacity-0 pointer-fine:group-hover/copy:opacity-100 pointer-fine:focus-within:opacity-100 ${mine ? 'flex-row-reverse' : ''}`}
+      >
         <Stamp at={at} />
         <button
           type="button"
-          onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
-          className={`flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground pointer-coarse:-my-1 pointer-coarse:px-2.5 pointer-coarse:py-1 pointer-coarse:text-xs hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover/copy:opacity-100 ${held ? 'bg-muted text-foreground' : 'opacity-0 pointer-coarse:pointer-events-none'}`}
+          aria-label={copied ? 'Copied' : 'Copy'}
+          data-tip="Copy"
+          onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true), notify)}
+          className={`grid h-5 w-6 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground pointer-coarse:w-11 ${held ? 'bg-muted text-foreground' : 'pointer-coarse:pointer-events-none pointer-coarse:opacity-0'}`}
         >
-          {copied ? <Check className="size-3 text-ok" /> : <Copy className="size-3" />}
-          {copied ? 'Copied' : 'Copy'}
+          {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
         </button>
       </div>
     </div>
@@ -858,9 +868,9 @@ function Copyable({ text, at, mine, children }: { text: string; at: number; mine
 // Loading history can replace a tool card with a much taller one before we restore the scroll position.
 function Day({ at, children }: { at: number; children: ReactNode }) {
   return (
-    <section className="relative space-y-2 before:absolute before:inset-x-0 before:top-3.5 before:border-t before:border-border [&>*+*]:[contain:content]">
-      <div className="pointer-events-none sticky top-0 z-10 flex h-7 items-center justify-center">
-        <span className="rounded-full border border-border bg-background px-3 py-0.5 text-xs font-medium shadow-sm">
+    <section className="space-y-2 [&>*+*]:[contain:content]">
+      <div className="pointer-events-none sticky top-0 z-10 flex h-12 items-center justify-center bg-linear-to-b from-background from-60% to-transparent">
+        <span className="rounded-full border border-border bg-background px-2.5 text-2xs leading-5 text-muted-foreground">
           {dayLabel(at)}
         </span>
       </div>
@@ -872,7 +882,7 @@ function Day({ at, children }: { at: number; children: ReactNode }) {
 type Block = Item | Tool[];
 
 // Back-to-back steps share one card; a step that waits for approval gets its own.
-function blocksOf(items: Item[]) {
+export function blocksOf(items: Item[]) {
   const blocks: Block[] = [];
   for (const item of items) {
     // A subagent's steps show inside its card, not in the chat's own flow.
@@ -886,6 +896,8 @@ function blocksOf(items: Item[]) {
   }
   return blocks;
 }
+
+const dockRow = 'flex min-h-8 items-center gap-2.5 px-3 text-xs max-md:min-h-10';
 
 function BackgroundTask({ chatId, task, steps }: { chatId: string; task: Tool; steps?: Tool[] }) {
   const job = task.job!;
@@ -913,32 +925,108 @@ function BackgroundTask({ chatId, task, steps }: { chatId: string; task: Tool; s
     };
   }, [path, job.shellID]);
   const latest = steps?.at(-1);
-  const progress = output || latest?.progress || latest?.detail || task.progress;
+  const count = steps && `${steps.length} ${steps.length === 1 ? 'step' : 'steps'}`;
+  const progress = [count, output || latest?.progress || latest?.detail || task.progress].filter(Boolean).join(' · ');
   return (
-    <div className="flex items-center gap-2 text-sm">
-      <div className="min-w-0 flex-1">
-        <div className="truncate">{task.detail}</div>
-        <div className="truncate text-xs text-muted-foreground">
-          {elapsed(now - job.started)}
-          {steps?.length ? ' · ' + steps.length + (steps.length === 1 ? ' step' : ' steps') : ''}
-          {progress && <> · {progress}</>}
-        </div>
-      </div>
+    <div className={`${dockRow} pr-1`}>
+      <Ring />
+      <span className="flex min-w-0 flex-1 items-baseline gap-x-2.5 max-md:flex-col max-md:py-1.5">
+        {/* Touch has no tooltip for a name that is cut, so it wraps there. */}
+        <span className="max-w-full wrap-anywhere md:max-w-[60%] md:shrink-0 pointer-fine:truncate">{task.detail}</span>
+        <span className="max-w-full min-w-0 truncate font-mono text-2xs text-muted-foreground">{progress}</span>
+      </span>
+      <span className="num shrink-0 text-2xs text-muted-foreground">{elapsed(now - job.started)}</span>
       <button
         type="button"
         disabled={stopping}
         aria-label={'Stop ' + task.detail}
-        className="rounded-full border border-border px-3 py-1 text-xs disabled:opacity-50"
+        data-tip="Stop"
+        className={`${iconButton} size-6! rounded-sm max-md:size-ctl!`}
         onClick={() => {
           setStopping(true);
           request(path + '/cancel', {}).catch((err) => {
             setStopping(false);
-            alert(err.message);
+            notify(err);
           });
         }}
       >
-        {stopping ? 'Stopping…' : 'Stop'}
+        {stopping ? <Ring /> : <Square className="size-3 fill-current" />}
       </button>
+    </div>
+  );
+}
+
+// What goes on besides the conversation: the goal, work in the background and planned wake-ups. It sits on top of the
+// message box, so it is in view wherever you are in the chat. More than two tasks fold into one line.
+export function Dock({ chat, items }: { chat: Chat; items: Item[] }) {
+  const [open, setOpen] = useState(false);
+  // The goal in full. It can be a paragraph.
+  const [whole, setWhole] = useState(false);
+  const nested = nestedOf(items);
+  const jobs = items.filter((item): item is Tool => item.kind === 'tool' && item.job?.status === 'running');
+  const pending = chat.pending ?? [];
+  const goals = pending.filter((text) => text.startsWith('Goal: '));
+  const tasks = pending.filter((text) => !text.startsWith('Goal: '));
+  const count = jobs.length + tasks.length;
+  if (!goals.length && !count) return null;
+  const label = `${count} background ${count === 1 ? 'task' : 'tasks'}`;
+  return (
+    <section
+      aria-label={count ? label : 'Goal'}
+      className="mx-3 max-h-[30dvh] divide-y divide-border overflow-x-hidden overflow-y-auto rounded-t-lg border border-b-0 border-border bg-sidebar"
+    >
+      {goals.map((text) => (
+        <button
+          key={text}
+          type="button"
+          aria-expanded={whole}
+          onClick={() => setWhole(!whole)}
+          className={`${dockRow} w-full py-1.5 text-left -outline-offset-2 hover:bg-hover`}
+        >
+          <Target role="img" aria-label="Goal" data-tip="Goal" className="size-3.5 shrink-0" />
+          <span className={`min-w-0 ${whole ? 'wrap-anywhere' : 'truncate'}`}>{text.slice('Goal: '.length)}</span>
+        </button>
+      ))}
+      {count > 2 && (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className={`${dockRow} w-full -outline-offset-2 hover:bg-hover`}
+        >
+          <Ring />
+          <span className="flex-1 text-left">{label}</span>
+          <ChevronDown className={`size-3.5 text-muted-foreground ${open ? '' : 'rotate-180'}`} />
+        </button>
+      )}
+      {(open || count <= 2) && (
+        <>
+          {/* They are only words, and two can be the same. */}
+          {tasks.map((text, i) => (
+            <div key={i} className={`${dockRow} py-1`}>
+              {text.startsWith('Wakes up') ? (
+                <Clock className="size-3.5 shrink-0 text-muted-foreground" />
+              ) : (
+                <Ring className="size-3.5" />
+              )}
+              <span className="min-w-0 wrap-anywhere pointer-fine:truncate">{text}</span>
+            </div>
+          ))}
+          {jobs.map((task) => (
+            <BackgroundTask key={task.id} chatId={chat.id} task={task} steps={nested.get(task.id)} />
+          ))}
+        </>
+      )}
+    </section>
+  );
+}
+
+function Working({ since }: { since: number }) {
+  const now = useNow(true);
+  return (
+    <div className="flex items-center gap-2.5 text-sm text-muted-foreground" aria-label="Working">
+      <Ring className="size-4 p-px" />
+      Working <span className="num text-xs">{elapsed(now - since)}</span>
     </div>
   );
 }
@@ -960,12 +1048,10 @@ export function Messages({
   const top = items
     .filter((item) => !item.parent || (item.kind === 'tool' && item.ask?.state === 'pending'))
     .map((item) => (item.parent ? { ...item, parent: undefined } : item));
-  const nested = nestedOf(items);
-  const jobs = items.filter((item): item is Tool => item.kind === 'tool' && item.job?.status === 'running');
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <ChatIdCtx.Provider value={chat.id}>
-        <NestedCtx.Provider value={nested}>
+        <NestedCtx.Provider value={nestedOf(items)}>
           {byDay(top).map((day) => (
             <Day key={dayOf(day[0].at)} at={day[0].at}>
               <Blocks chatId={chat.id} blocks={blocksOf(day)} target={target} />
@@ -973,64 +1059,51 @@ export function Messages({
           ))}
         </NestedCtx.Provider>
       </ChatIdCtx.Provider>
-      {!historical && !!chat.pending?.length && (
-        <Card>
-          <div className="flex items-center gap-2 text-sm">
-            <Loader2 className="size-4 shrink-0 animate-spin" />
-            <span className="whitespace-pre-line">{chat.pending.join('\n')}</span>
-          </div>
-        </Card>
-      )}
-      {!historical && jobs.length > 0 && (
-        <Card>
-          <div className="space-y-2">
-            <div className="flex items-center gap-2 text-sm font-medium">
-              <Loader2 className="size-4 animate-spin" />
-              {jobs.length} background {jobs.length === 1 ? 'task' : 'tasks'}
-            </div>
-            {jobs.map((task) => (
-              <BackgroundTask key={task.id} chatId={chat.id} task={task} steps={nested.get(task.id)} />
-            ))}
-          </div>
-        </Card>
-      )}
-      {chat.status === 'working' && !historical && (
-        <div className="flex w-fit gap-1 rounded-2xl bg-bubble px-3.5 py-3" aria-label="Working">
-          {[0, 150, 300].map((d) => (
-            <span
-              key={d}
-              className="size-1.5 animate-bounce rounded-full bg-muted-foreground"
-              style={{ animationDelay: `${d}ms` }}
-            />
-          ))}
-        </div>
-      )}
-      {!historical && <ContextBar chat={chat} />}
+      {/* Its room is always there, so the page does not jump when the work starts or stops. */}
+      <div className="h-6">{chat.status === 'working' && !historical && <Working since={chat.statusAt} />}</div>
     </div>
   );
 }
 
-// How full the model's context window was after its latest call, as a small bar and "15K / 1M". It sits in the
-// message flow, so it scrolls with the chat and can never cover the box below.
-function ContextBar({ chat }: { chat: Chat }) {
-  const { models } = useModels(chat.engine);
-  const used = chat.contextUsed;
-  const max = chat.contextWindow ?? models?.models.find((m) => m.id === chat.model)?.context ?? 0;
+// How full the model's context window was after its latest call. The numbers are in the tooltip and in Details.
+function useContextUse(chat?: Chat) {
+  const { models } = useModels(chat?.engine);
+  const used = chat?.contextUsed ?? null;
+  const max = chat?.contextWindow ?? models?.models.find((m) => m.id === chat?.model)?.context ?? 0;
   if (used === null || !max) return null;
+  return { used, max, share: Math.min(1, used / max), text: `${tokens(used)} / ${tokens(max)}` };
+}
+type ContextUse = NonNullable<ReturnType<typeof useContextUse>>;
+const Meter = ({ share, text }: ContextUse) => (
+  <span className="flex min-w-0 items-center gap-3">
+    <span className="h-1 w-24 shrink-0 overflow-hidden rounded-full bg-muted">
+      <span className="block h-full bg-foreground" style={{ width: `${share * 100}%` }} />
+    </span>
+    <span className="num shrink-0 text-xs text-muted-foreground">{text}</span>
+  </span>
+);
+function ContextRing({ used, max, share, text }: ContextUse) {
+  const around = 2 * Math.PI * 6;
   return (
-    <div
+    <span
       role="progressbar"
       aria-label="Context window used"
       aria-valuenow={Math.min(used, max)}
       aria-valuemax={max}
-      title={`Context window used: ${tokens(used)} of ${tokens(max)} tokens`}
-      className="flex w-fit items-center gap-2 px-1 text-[11px] text-muted-foreground tabular-nums"
+      data-tip={`Context: ${text} tokens`}
+      className="grid size-ctl shrink-0 place-items-center"
     >
-      <span className="h-1 w-16 overflow-hidden rounded-full bg-muted">
-        <span className="block h-full bg-primary" style={{ width: `${Math.min(100, (used / max) * 100)}%` }} />
-      </span>
-      {tokens(used)} / {tokens(max)}
-    </div>
+      <svg viewBox="0 0 16 16" className="size-4 -rotate-90" fill="none" strokeWidth="2">
+        <circle cx="8" cy="8" r="6" className="stroke-strong" />
+        <circle
+          cx="8"
+          cy="8"
+          r="6"
+          className={share > 0.9 ? 'stroke-warn' : 'stroke-muted-foreground'}
+          strokeDasharray={`${share * around} ${around}`}
+        />
+      </svg>
+    </span>
   );
 }
 
@@ -1049,21 +1122,21 @@ const Bubble = memo(function Bubble({
     <div
       data-match={match || undefined}
       data-user-at={mine ? item.at : undefined}
-      className={`min-w-0 scroll-mt-12 rounded-2xl ${match ? 'bg-accent/10 ring-2 ring-accent/70' : ''} ${mine ? 'flex flex-col items-end gap-1.5' : ''} ${mine && !first ? 'pt-2' : ''}`}
+      className={`min-w-0 scroll-mt-12 ${match ? '-mx-3 rounded-lg bg-accent/10 px-3 pt-3' : ''} ${mine ? 'flex flex-col items-end gap-2' : ''} ${mine && !first ? 'mt-5!' : ''}`}
     >
       {mine && item.files && <FileChips files={item.files} mine />}
       {item.text ? (
         <Copyable text={shownText(item)} at={item.at} mine={mine}>
           {mine ? (
-            <div className={`${bubble} max-w-full bg-mine whitespace-pre-wrap break-words text-mine-foreground`}>
+            <div className="max-w-full rounded-lg bg-muted px-3.5 py-2 break-words whitespace-pre-wrap">
               {item.batch ? <Batch batch={item.batch} /> : item.text}
             </div>
           ) : (
-            <div className={`${bubble} max-w-full bg-bubble has-[iframe[title]]:w-full has-[img]:w-full`}>
-              <InMessage.Provider value={item}>
+            <InMessage.Provider value={item}>
+              <div className="w-full min-w-0">
                 <Markdown text={item.text} />
-              </InMessage.Provider>
-            </div>
+              </div>
+            </InMessage.Provider>
           )}
         </Copyable>
       ) : (
@@ -1073,31 +1146,33 @@ const Bubble = memo(function Bubble({
   );
 });
 
+// What a note from the app is about, by how it starts.
+const NOTES: [RegExp, LucideIcon][] = [
+  [/^Goal/, Target],
+  [/^Plan mode/, ListTodo],
+  [/^Retrying/, RotateCw],
+  [/^(Interrupted|Stopped)/, CircleStop],
+];
+
 function Blocks({ chatId, blocks, target }: { chatId: string; blocks: Block[]; target?: string }) {
   return (
     <>
       {blocks.map((b, i) => {
-        if (Array.isArray(b))
-          return (
-            <div key={b[0].id} className="w-full max-w-md rounded-2xl bg-bubble px-3 py-1.5">
-              {b.map((t) => (
-                <Step key={t.id} part={t} />
-              ))}
-            </div>
-          );
+        if (Array.isArray(b)) return <Steps key={b[0].id} parts={b} />;
         if (b.kind === 'message') return <Bubble key={b.id} item={b} first={!i} match={target === b.at + ':' + b.id} />;
         if (b.kind === 'tool') return <AskCard key={b.id} chatId={chatId} part={b} />;
         if (b.kind === 'form') return <FormCard key={b.id} chatId={chatId} form={b} />;
-        if (b.kind === 'error')
-          return (
-            <div key={b.id} className={`${bubble} ${bubbleWidth} w-fit border border-bad/40 text-bad`}>
-              {b.text}
-            </div>
-          );
+        const failed = b.kind === 'error';
+        const Icon = failed ? CircleAlert : (NOTES.find(([starts]) => starts.test(b.text))?.[1] ?? Info);
         return (
-          <p key={b.id} className="py-1 text-center text-xs text-muted-foreground">
-            {b.text}
-          </p>
+          <div key={b.id} className={failed ? '' : '-mx-2'}>
+            <p
+              className={`${line} items-start ${failed ? 'border border-bad/30 bg-bad/5 px-3 py-2 text-foreground!' : 'py-1'}`}
+            >
+              <Icon className={`mt-0.5 size-4 shrink-0 ${failed ? 'text-bad' : ''}`} />
+              <span className="min-w-0 wrap-anywhere">{b.text}</span>
+            </p>
+          </div>
         );
       })}
     </>
@@ -1106,39 +1181,8 @@ function Blocks({ chatId, blocks, target }: { chatId: string; blocks: Block[]; t
 
 // ---------- Composer ----------
 
-// Only the shield shows, to keep the box small. Its name and what it means are in the tooltip and for screen readers.
-function AccessPill({
-  access,
-  onChange,
-  codex,
-  disabled,
-}: {
-  access: Access;
-  onChange: (a: Access) => void;
-  codex: boolean;
-  disabled: boolean;
-}) {
-  const full = access === 'full';
-  const Icon = full ? ShieldAlert : ShieldCheck;
-  const mode = ACCESS.find((a) => a.id === access)!;
-  return (
-    <button
-      type="button"
-      onClick={() => onChange(full ? 'ask' : 'full')}
-      aria-label={mode.name}
-      disabled={disabled}
-      title={
-        disabled ? 'Stop Codex before changing access' : `${mode.name}: ${codex && !full ? codexAskHint : mode.hint}`
-      }
-      className={`grid size-8 shrink-0 place-items-center rounded-full ${full ? 'bg-warn/15 text-warn' : 'text-muted-foreground hover:bg-muted'}`}
-    >
-      <Icon className="size-4" />
-    </button>
-  );
-}
-
 // The engine's own mark.
-export function EngineLogo({ engine, className }: { engine: Engine; className?: string }) {
+export function EngineLogo({ engine, className = 'size-4 shrink-0' }: { engine: Engine; className?: string }) {
   if (engine === 'codex')
     return (
       <svg
@@ -1166,8 +1210,8 @@ export function EngineLogo({ engine, className }: { engine: Engine; className?: 
             x2="12"
             y2={i % 2 ? 3.5 : 1.5}
             transform={`rotate(${deg} 12 12)`}
-            stroke="#D97757"
-            strokeWidth="2.6"
+            stroke="currentColor"
+            strokeWidth="2.4"
             strokeLinecap="round"
           />
         ))}
@@ -1175,390 +1219,118 @@ export function EngineLogo({ engine, className }: { engine: Engine; className?: 
     );
   return (
     <svg viewBox="0 0 24 24" className={className} aria-hidden>
-      <rect x="3" y="2" width="18" height="20" rx="1" fill="none" stroke="currentColor" strokeWidth="2.5" />
-      <rect x="7.5" y="11" width="9" height="7" fill="currentColor" />
+      <rect x="4" y="3" width="16" height="18" rx="1" fill="none" stroke="currentColor" strokeWidth="2.4" />
+      <rect x="8" y="11" width="8" height="6" fill="currentColor" />
     </svg>
   );
 }
 
-// Which engine the chat runs on, as its logo. Before the chat starts it can be picked; after that it only shows it.
-function EnginePill({ value, onChange }: { value: Engine; onChange?: (engine: Engine) => void }) {
-  return (
-    <label
-      title={ENGINES[value]}
-      className="relative flex shrink-0 items-center gap-0.5 rounded-full px-2 py-1.5 text-muted-foreground has-[select]:hover:bg-muted @max-[350px]:px-1"
-    >
-      <EngineLogo engine={value} className={value === 'codex' ? 'size-4 @max-[310px]:hidden' : 'size-4'} />
-      <span className={value === 'codex' ? 'pl-1 text-xs @max-[310px]:pl-0' : 'sr-only'}>{ENGINES[value]}</span>
-      {onChange && (
-        <>
-          <ChevronDown className="size-3.5 shrink-0" />
-          <select
-            aria-label="Engine"
-            value={value}
-            onChange={(e) => onChange(e.target.value as Engine)}
-            className="absolute inset-0 cursor-pointer opacity-0"
-          >
-            {Object.entries(ENGINES).map(([id, name]) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </>
-      )}
-    </label>
-  );
-}
+export const engineOptions = (Object.entries(ENGINES) as [Engine, string][]).map(([id, name]) => ({
+  id,
+  name,
+  icon: <EngineLogo engine={id} />,
+}));
+export const botOptions = (bots: Bot[]): Option[] => bots.map(({ id, name }) => ({ id, name }));
+const LEVEL_HINTS: Record<string, string> = {
+  ultra: 'Maximum reasoning with automatic delegation',
+  persistent: 'Works longer and may use more of your limits',
+};
+// The model's own levels, and leaving it to the model.
+const levelOptions = ({ levels, defaultLevel }: Model): Option[] => [
+  { id: '', name: 'Default', hint: defaultLevel && reasoningName(defaultLevel) },
+  ...levels.map((id) => ({ id, name: reasoningName(id), hint: LEVEL_HINTS[id] })),
+];
+const speedOptions = (speeds: NonNullable<Model['speeds']>): Option[] => [
+  { id: '', name: 'Standard' },
+  ...speeds.map(({ id, name, description }) => ({ id, name, hint: description })),
+];
+const nameOf = (models: Model[], id: string) =>
+  models.find((m) => m.id === id)?.name ?? (id.split('/').at(-1) || 'Model');
 
-// The bot a chat talks to. Before the chat starts it can be picked (with the phone's or browser's own list); after
-// that it only says which bot it is, since a chat keeps its bot.
-function BotPill({ bots, value, onChange }: { bots: Bot[]; value: string; onChange?: (id: string) => void }) {
-  return (
-    <label className="relative flex min-w-0 shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-xs text-muted-foreground has-[select]:hover:bg-muted @max-[350px]:px-1">
-      <BotIcon className="size-3.5 shrink-0 @max-[350px]:hidden" />
-      <span className="max-w-28 truncate @max-[350px]:max-w-24">{bots.find((b) => b.id === value)?.name}</span>
-      {onChange && (
-        <>
-          <ChevronDown className="size-3.5 shrink-0" />
-          <select
-            aria-label="Bot"
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
-            className="absolute inset-0 cursor-pointer opacity-0"
-          >
-            {bots.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-        </>
-      )}
-    </label>
-  );
-}
+type PickProps = { value: string; onChange: (id: string) => void; className?: string; end?: boolean };
 
-const nameOf = (models: Model[], id: string) => models.find((m) => m.id === id)?.name ?? (id.split('/')[1] || 'Model');
-
-// The list a picker opens: a sheet from the bottom on phones; on bigger screens a panel above the button (`up`) or
-// below it. A tap on the dark area closes it.
-function Popup({
-  open,
-  onClose,
-  up,
-  children,
-  right,
-}: {
-  open: boolean;
-  onClose: () => void;
-  up?: boolean;
-  children: ReactNode;
-  right?: boolean;
-}) {
-  // Escape dismisses the picker without discarding an automation being edited behind it.
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-  if (!open) return null;
-  return (
-    <>
-      <div onClick={onClose} className="fixed inset-0 z-30 bg-black/40 md:bg-transparent" />
-      <div
-        className={`fixed inset-x-0 bottom-0 z-40 flex max-h-[75dvh] flex-col rounded-t-2xl border border-border bg-card pb-[env(safe-area-inset-bottom)] shadow-xl md:absolute md:inset-x-auto ${right ? 'md:right-0' : 'md:left-0'} md:max-h-96 md:w-full md:min-w-80 md:rounded-xl md:pb-0 ${up ? 'md:top-auto md:bottom-full md:mb-2' : 'md:top-full md:bottom-auto md:mt-2'}`}
-      >
-        {children}
-      </div>
-    </>
-  );
-}
-
-// A button showing the model; it opens a searchable list. On phones the list slides up from the bottom; on bigger
-// screens it opens above the button (`up`) or below it.
 export function ModelPicker({
   models,
   value,
+  children,
+  ...rest
+}: PickProps & { models: Model[]; children?: ReactNode }) {
+  return (
+    <Picker label="Model" options={models} value={value} popup="md:w-72" {...rest}>
+      {children ?? <span className="min-w-0 flex-1 truncate">{nameOf(models, value)}</span>}
+    </Picker>
+  );
+}
+
+// How hard the model thinks, and how fast it answers. Neither shows for a model without the choice, so there is never
+// an empty control to explain.
+export function ReasoningPicker({ model, ...rest }: PickProps & { model?: Model }) {
+  if (!model?.levels.length) return null;
+  const compact = rest.className === pill;
+  return (
+    <Picker label="Reasoning" options={levelOptions(model)} {...rest}>
+      {compact && <Brain className="size-3.5 shrink-0" />}
+      <span className="min-w-0 flex-1 truncate">
+        {reasoningName(rest.value || (compact && model.defaultLevel) || '')}
+      </span>
+    </Picker>
+  );
+}
+export function SpeedPicker({ model, ...rest }: PickProps & { model?: Model }) {
+  if (!model?.speeds?.length) return null;
+  const compact = rest.className === pill;
+  const current = model.speeds.find((s) => s.id === rest.value);
+  return (
+    <Picker label="Speed" options={speedOptions(model.speeds)} {...rest}>
+      {compact && <Zap className={`size-3.5 shrink-0 ${current ? 'fill-current text-foreground' : ''}`} />}
+      {(!compact || current) && <span className="min-w-0 flex-1 truncate">{current?.name ?? 'Standard'}</span>}
+    </Picker>
+  );
+}
+
+const accessTip = (access: Access, codex: boolean) => {
+  const mode = ACCESS.find((a) => a.id === access)!;
+  return `${mode.name}: ${codex && access === 'ask' ? codexAskHint : mode.hint}`;
+};
+
+// Amber means the bot does not ask before it acts.
+const AccessIcon = ({ access, className }: { access: Access; className: string }) => {
+  const Icon = access === 'full' ? ShieldAlert : ShieldCheck;
+  return <Icon className={`${className} ${access === 'full' ? 'text-warn' : 'text-muted-foreground'}`} />;
+};
+
+// Only the shield shows, to keep the box small.
+function AccessButton({
+  access,
   onChange,
-  up,
-  className,
+  codex,
+  disabled,
 }: {
-  models: Model[];
-  value: string;
-  onChange: (id: string) => void;
-  up?: boolean;
-  className: string;
+  access: Access;
+  onChange: (a: Access) => void;
+  codex: boolean;
+  disabled: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const [q, setQ] = useState('');
-  // The highlighted row, moved with the arrow keys.
-  const [at, setAt] = useState(0);
-  const list = useRef<HTMLDivElement>(null);
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = models.filter((m) => words.every((w) => `${m.name} ${m.id}`.toLowerCase().includes(w)));
-
-  // A block body on purpose: newer browsers return a Promise from scrollIntoView, and React would call anything an
-  // effect returns as its cleanup.
-  useEffect(() => {
-    list.current?.querySelector('[data-at="true"]')?.scrollIntoView({ block: 'nearest' });
-  }, [at]);
-
-  const close = () => (setOpen(false), setQ(''));
-  const pick = (m?: Model) => {
-    if (!m) return;
-    close();
-    if (m.id !== value) onChange(m.id);
-  };
-  const toggle = () => {
-    // Opens on the current model.
-    setAt(
-      Math.max(
-        0,
-        models.findIndex((m) => m.id === value),
-      ),
-    );
-    setOpen(!open);
-  };
-  // Enter is taken here too, so it never sends the message the picker sits under.
-  const keys: Record<string, () => void> = {
-    Escape: close,
-    Enter: () => pick(found[at]),
-    ArrowDown: () => setAt(Math.max(0, Math.min(at + 1, found.length - 1))),
-    ArrowUp: () => setAt(Math.max(at - 1, 0)),
-  };
-
+  const full = access === 'full';
   return (
-    <div className="relative min-w-0">
-      <button type="button" onClick={toggle} aria-expanded={open} className={className}>
-        <Sparkles className="size-3.5 shrink-0 @max-[350px]:hidden" />
-        <span className="truncate">{nameOf(models, value)}</span>
-        <ChevronDown className="size-3.5 shrink-0" />
-      </button>
-      <Popup open={open} onClose={close} up={up}>
-        <div className="p-2">
-          <label className="flex items-center gap-2 rounded-lg bg-muted px-2.5 py-2 text-muted-foreground md:py-1.5">
-            <Search className="size-4 shrink-0" />
-            <input
-              value={q}
-              // Phones would pop the keyboard over the list.
-              autoFocus={!matchMedia('(pointer: coarse)').matches}
-              onChange={(e) => (setQ(e.target.value), setAt(0))}
-              onKeyDown={(e) => {
-                if (!keys[e.key]) return;
-                e.preventDefault();
-                keys[e.key]();
-              }}
-              placeholder="Search models"
-              className="w-full bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground md:text-sm"
-            />
-          </label>
-        </div>
-        <div ref={list} role="listbox" className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 scroll-thin">
-          {found.map((m, i) => (
-            <div key={m.id}>
-              {m.group !== found[i - 1]?.group && (
-                <p className="px-2.5 pt-2 pb-1 text-xs text-muted-foreground">{m.group}</p>
-              )}
-              <button
-                type="button"
-                role="option"
-                aria-selected={m.id === value}
-                data-at={i === at}
-                onClick={() => pick(m)}
-                onMouseMove={() => setAt(i)}
-                className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-left text-sm md:py-1.5 ${i === at ? 'bg-muted' : ''}`}
-              >
-                <span className="min-w-0 flex-1 truncate">{m.name}</span>
-                {m.id === value && <Check className="size-4 shrink-0" />}
-              </button>
-            </div>
-          ))}
-          {!found.length && <p className="px-2.5 py-6 text-center text-sm text-muted-foreground">No models found</p>}
-        </div>
-      </Popup>
-    </div>
+    <IconButton
+      icon={full ? ShieldAlert : ShieldCheck}
+      label={ACCESS.find((a) => a.id === access)!.name}
+      data-tip={disabled ? 'Stop Codex before changing access' : accessTip(access, codex)}
+      aria-disabled={disabled}
+      onClick={() => !disabled && onChange(full ? 'ask' : 'full')}
+      className={`${full ? 'text-warn hover:text-warn' : ''} aria-disabled:opacity-50`}
+    />
   );
 }
 
-// How hard the chosen model thinks, as one of its own levels (they differ per model), or its own default. Nothing is
-// shown for a model without levels, so there is no empty control to explain.
-export function ReasoningPicker({
-  levels,
-  value,
-  onChange,
-  up,
-  className,
-}: {
-  levels: string[];
-  value: string;
-  onChange: (level: string) => void;
-  up?: boolean;
-  className: string;
-}) {
-  const [open, setOpen] = useState(false);
-  if (!levels.length) return null;
-  const close = () => setOpen(false);
-  const pick = (level: string) => {
-    close();
-    if (level !== value) onChange(level);
-  };
-  return (
-    <div className="relative shrink-0">
-      <button
-        type="button"
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
-        aria-label="Reasoning level"
-        className={className}
-      >
-        <Brain className="size-3.5 shrink-0" />
-        <span className="truncate">{reasoningName(value)}</span>
-        <ChevronDown className="size-3.5 shrink-0" />
-      </button>
-      <Popup open={open} onClose={close} up={up}>
-        <p className="px-4 pt-3 pb-1 text-xs text-muted-foreground md:px-4 md:pt-2">Reasoning level</p>
-        <div role="listbox" aria-label="Reasoning level" className="min-h-0 flex-1 overflow-y-auto p-2 scroll-thin">
-          {['', ...levels].map((level) => (
-            <button
-              key={level || 'default'}
-              type="button"
-              role="option"
-              aria-selected={level === value}
-              onClick={() => pick(level)}
-              className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-left text-sm hover:bg-muted md:py-1.5 ${level === value ? 'bg-muted' : ''}`}
-            >
-              <span className="min-w-0 flex-1">{reasoningName(level)}</span>
-              {level === value && <Check className="size-4 shrink-0" />}
-            </button>
-          ))}
-        </div>
-      </Popup>
-    </div>
-  );
-}
-
-// A single control for the two independent Codex choices, even on a narrow phone.
-export function CodexOptions({
-  model,
-  reasoning,
-  speed,
-  onReasoning,
-  onSpeed,
-  up,
-}: {
-  model: Model;
-  reasoning: string;
-  speed: string;
-  onReasoning: (value: string) => void;
-  onSpeed: (value: string) => void;
-  up?: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  const speeds = model.speeds ?? [];
-  if (!model.levels.length && !speeds.length) return null;
-  const current = speeds.find((s) => s.id === speed);
-  const level = reasoningName(reasoning || model.defaultLevel || '');
-  return (
-    <div className="relative shrink-0">
-      <button
-        type="button"
-        aria-label="Reasoning and speed"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className={
-          up
-            ? 'flex items-center gap-1.5 rounded-full px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted aria-expanded:bg-muted @max-[350px]:gap-1 @max-[350px]:px-1'
-            : 'flex w-full items-center gap-2 rounded-xl border border-border px-3 py-2 text-sm'
-        }
-      >
-        {!!model.levels.length && (
-          <>
-            <Brain className="size-3.5 @max-[350px]:hidden" />
-            {level}
-          </>
-        )}
-        {!!speeds.length && (
-          <span className={`flex items-center gap-1 ${current ? 'text-amber-600 dark:text-amber-400' : ''}`}>
-            <Zap className={`size-3.5 ${current ? 'fill-current' : ''}`} />
-            {(current || !up || !model.levels.length) && (current?.name ?? 'Standard')}
-          </span>
-        )}
-        <ChevronDown className="size-3.5" />
-      </button>
-      <Popup open={open} onClose={() => setOpen(false)} up={up} right={up}>
-        <div className="space-y-4 overflow-y-auto p-4">
-          {!!model.levels.length && (
-            <div role="group" aria-label="Reasoning level">
-              <div className="mb-2 flex items-center gap-2 text-sm font-medium">
-                <Brain className="size-4" />
-                Reasoning
-                <button
-                  type="button"
-                  onClick={() => onReasoning('')}
-                  aria-pressed={!reasoning}
-                  className="ml-auto rounded-full border border-border px-2.5 py-1 text-xs font-normal text-muted-foreground hover:bg-muted aria-pressed:bg-muted aria-pressed:text-foreground"
-                >
-                  Default{model.defaultLevel && ` · ${reasoningName(model.defaultLevel)}`}
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {model.levels.map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={value === reasoning}
-                    className="grow basis-[30%] rounded-lg border border-border py-2.5 text-xs hover:bg-muted aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground"
-                    onClick={() => onReasoning(value)}
-                  >
-                    {reasoningName(value)}
-                  </button>
-                ))}
-              </div>
-              {(reasoning === 'ultra' || reasoning === 'persistent') && (
-                <p className="mt-2 text-xs text-muted-foreground">
-                  {reasoning === 'ultra'
-                    ? 'Maximum reasoning with automatic delegation.'
-                    : 'Works longer on a task and may use more of your limits.'}
-                </p>
-              )}
-            </div>
-          )}
-          {!!speeds.length && (
-            <div role="group" aria-label="Speed" className="border-t border-border pt-3">
-              <p className="mb-1 flex items-center gap-2 text-sm font-medium">
-                <Zap className="size-4" />
-                Speed
-              </p>
-              {[{ id: '', name: 'Standard', description: 'Regular usage' }, ...speeds].map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  aria-pressed={speed === s.id}
-                  onClick={() => onSpeed(s.id)}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-muted aria-pressed:bg-muted"
-                >
-                  <span className="flex-1">
-                    {s.name}
-                    {s.description && <span className="block text-xs text-muted-foreground">{s.description}</span>}
-                  </span>
-                  {speed === s.id && <Check className="size-4" />}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      </Popup>
-    </div>
-  );
-}
-
+// One setting: what it is on the left, the control on the right.
+const SheetRow = ({ label, children }: { label: string; children: ReactNode }) => (
+  <div className="flex min-h-13 items-center justify-between gap-4 px-4 py-1.5 text-sm md:min-h-11 md:px-3">
+    <span className="shrink-0 text-muted-foreground">{label}</span>
+    {children}
+  </div>
+);
 // A message being sent belongs to the draft, not to this box: opening another chat replaces the box while the
 // request is still running, and the box that comes back must not send the same words again.
 const flying = new Set<string>();
@@ -1570,47 +1342,41 @@ const subscribeFlight = (listener: () => void) => {
 const tellFlight = () => flightListeners.forEach((listener) => listener());
 const useFlying = (draftId: string) => useSyncExternalStore(subscribeFlight, () => flying.has(draftId));
 
-// Takes one attachment out of the message being written. An image has it in a corner; a file has it after the name.
-const RemoveUpload = ({ name, className, onClick }: { name: string; className: string; onClick: () => void }) => (
-  <button type="button" aria-label={`Remove ${name}`} onClick={onClick} className={className}>
-    <X className="size-3" />
-  </button>
-);
-
 // What is attached to the message being written: an image shows as a thumbnail, the way it will in the message,
 // and other files by name. A file still uploading keeps its name and a spinner.
 export function PendingUploads({ uploads, onRemove }: { uploads: Draft['uploads']; onRemove: (key: string) => void }) {
   const owner = useOwner();
   if (!uploads.length) return null;
+  const remove = (key: string, name: string, className: string) => (
+    <button
+      type="button"
+      aria-label={`Remove ${name}`}
+      onClick={() => onRemove(key)}
+      className={`grid size-5 shrink-0 place-items-center text-muted-foreground hover:text-foreground pointer-coarse:size-7 ${className}`}
+    >
+      <X className="size-3" />
+    </button>
+  );
   return (
-    <div className="flex flex-wrap items-center gap-1.5 px-1.5 pt-1 pb-1.5">
+    <div className="flex flex-wrap items-center gap-2 px-3 pt-3">
       {uploads.map((u) =>
         u.ref && isImage(u.name) ? (
           <span key={u.key} className="relative">
             <Picture
               src={fileUrl(u.ref.id, owner)}
               alt={u.name}
-              className="size-16 rounded-lg border border-border object-cover"
+              className="size-16 rounded-md border border-border object-cover"
             />
-            <RemoveUpload
-              name={u.name}
-              onClick={() => onRemove(u.key)}
-              className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full border border-border bg-card text-muted-foreground hover:text-foreground"
-            />
+            {remove(u.key, u.name, 'absolute -top-1.5 -right-1.5 rounded-full border border-border bg-card')}
           </span>
         ) : (
-          <span key={u.key} className="flex max-w-52 items-center gap-1.5 rounded-lg bg-muted py-1 pr-1 pl-2 text-xs">
-            {u.ref ? (
-              <FileIcon className="size-3.5 shrink-0" />
-            ) : (
-              <Loader2 className="size-3.5 shrink-0 animate-spin" />
-            )}
+          <span
+            key={u.key}
+            className="flex h-ctl-sm max-w-52 items-center gap-1.5 rounded-md border border-border pr-1 pl-2 text-xs"
+          >
+            {u.ref ? <FileIcon className="size-3.5 shrink-0 text-muted-foreground" /> : <Ring />}
             <span className="truncate">{u.name}</span>
-            <RemoveUpload
-              name={u.name}
-              onClick={() => onRemove(u.key)}
-              className="grid size-5 place-items-center rounded hover:bg-background/60"
-            />
+            {remove(u.key, u.name, 'rounded-sm hover:bg-muted')}
           </span>
         ),
       )}
@@ -1623,7 +1389,8 @@ export function PendingUploads({ uploads, onRemove }: { uploads: Draft['uploads'
 const MENU_RETRY_MS = 1000;
 const MENU_RETRY_MAX_MS = 15000;
 
-// Grok Bot-style box: attach on the left, access mode, send or stop on the right.
+// The message box: words on top with the whole width to themselves, then one row of controls. With room, each choice
+// has its own control. Without it (a phone, or next to an artifact) they share one button that opens them as a list.
 // Without a chat it starts one; `onCreated` then gets the new chat's id. What is in the box is kept under `draftId`.
 export function Composer({
   chat,
@@ -1654,7 +1421,6 @@ export function Composer({
   // The reasoning level for it: one of the model's, or '' for the model's own default.
   const reasoning = chat?.reasoning ?? draft.reasoning ?? '';
   const selected = models?.models.find((m) => m.id === model);
-  const levels = selected?.levels ?? [];
   const speed = chat?.speed ?? draft.speed ?? '';
   const codex = engine === 'codex';
   // The bot a new chat will talk to, once picked. Until then the first one, which is acobot.
@@ -1742,12 +1508,13 @@ export function Composer({
     ref.current!.dispatchEvent(new Event('input', { bubbles: true }));
   };
 
-  // A take takes the text away, so there is no box to size while it records.
+  // The box grows with the words, up to a third of a phone's screen. A take takes the text away, so there is no box to
+  // size while it records.
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, Math.max(176, innerHeight * 0.34))}px`;
   }, [text]);
 
   // The upload may finish after this screen is gone (another chat was opened), so it writes to the draft, not to a
@@ -1759,7 +1526,7 @@ export function Composer({
       uploadFile(file, owner)
         .then((ref) => edit({ uploads: draftOf(draftId).uploads.map((x) => (x.key === key ? { ...x, ref } : x)) }))
         .catch((err) => {
-          alert(err.message);
+          notify(err);
           edit({ uploads: draftOf(draftId).uploads.filter((x) => x.key !== key) });
         });
     }
@@ -1802,7 +1569,7 @@ export function Composer({
         onCreated?.(id, draftId);
       }
     } catch (err) {
-      alert((err as Error).message);
+      notify(err);
     } finally {
       flying.delete(draftId);
       tellFlight();
@@ -1811,7 +1578,7 @@ export function Composer({
 
   // The server refuses a level the model does not have, so a new model without it goes back to its own default.
   const chooseModel = (id: string) => {
-    if (chat) return void setModel(chat.id, id).catch((err) => alert(err.message));
+    if (chat) return void setModel(chat.id, id).catch((err) => notify(err));
     const keepsReasoning = (models?.models.find((m) => m.id === id)?.levels ?? []).includes(draft.reasoning ?? '');
     edit({
       engine,
@@ -1821,10 +1588,26 @@ export function Composer({
     });
   };
   const chooseReasoning = (level: string) => {
-    if (chat) return void setReasoning(chat.id, level).catch((err) => alert(err.message));
+    if (chat) return void setReasoning(chat.id, level).catch((err) => notify(err));
     edit({ engine, reasoning: level });
   };
   const dictating = voice.state === 'recording' || voice.state === 'finishing';
+  const chooseSpeed = (value: string) => {
+    if (chat) return void setSpeed(chat.id, value).catch(notify);
+    edit({ engine, speed: value });
+  };
+  const chooseEngine = (id: string) =>
+    edit({ engine: id as Engine, model: undefined, reasoning: undefined, speed: undefined });
+  const chooseAccess = (a: Access) => (chat ? void setAccess(chat.id, a).catch(notify) : edit({ access: a }));
+  const context = useContextUse(chat);
+  const sheet = useId();
+  // A turn runs with what it started on.
+  const fixed = engine === 'claude' && busy;
+  const locked = codex && busy;
+  const modelName = nameOf(models?.models ?? [], model);
+  const level = selected?.levels.length ? reasoningName(reasoning || selected.defaultLevel || '') : '';
+  const access_ = <AccessButton access={access} codex={codex} disabled={locked} onChange={chooseAccess} />;
+  const loading = !resolved && !models?.error;
 
   return (
     <form
@@ -1832,21 +1615,14 @@ export function Composer({
         e.preventDefault();
         void submit();
       }}
-      className="@container relative rounded-[22px] border border-border bg-card p-1.5"
+      className="@container relative rounded-lg border border-border bg-card focus-within:border-strong"
     >
       {menu && <CommandMenu codex={codex} items={menu.items} active={active} onActive={setLit} onPick={pick} />}
-      {models?.error && (
-        <p role="alert" className="px-2.5 py-1.5 text-xs text-bad">
-          {models.error}{' '}
-          <button type="button" className="underline" onClick={reload}>
-            Retry
-          </button>
-        </p>
-      )}
-      {voice.error && (
-        <p role="alert" className="px-2.5 py-1.5 text-xs text-bad">
-          {voice.error}
-        </p>
+      {(models?.error || voice.error) && (
+        <div className="space-y-1 border-b border-border px-3.5 py-2">
+          {models?.error && <Alert retry={reload}>{models.error}</Alert>}
+          {voice.error && <Alert>{voice.error}</Alert>}
+        </div>
       )}
       {dictating ? (
         <Recording
@@ -1894,9 +1670,9 @@ export function Composer({
               e.preventDefault();
               void submit();
             }}
-            className="block w-full resize-none bg-transparent px-2.5 py-1.5 text-base outline-none placeholder:text-muted-foreground"
+            className="block w-full resize-none bg-transparent px-3.5 pt-3 pb-1.5 placeholder:text-muted-foreground max-md:px-4 max-md:pt-3.5 max-md:pb-2.5"
           />
-          <div className="flex items-end gap-1">
+          <div className="flex items-center gap-1 px-2 pb-2">
             <input
               ref={picker}
               type="file"
@@ -1904,119 +1680,177 @@ export function Composer({
               hidden
               onChange={(e) => (attach(e.target.files), (e.target.value = ''))}
             />
-            {/* On phones the controls take two lines: attach, bot, engine and access, then the model and its level. The mic
-            and send stay at the end. */}
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-              <button
-                type="button"
-                aria-label="Attach files"
-                onClick={() => picker.current?.click()}
-                className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted"
-              >
-                <Paperclip className="size-4.5" />
-              </button>
-              {bots.length > 0 && (
-                <BotPill bots={bots} value={botId} onChange={chat ? undefined : (id) => edit({ botId: id })} />
-              )}
-              {resolved || models?.error ? (
-                <EnginePill
-                  value={engine}
-                  onChange={
-                    chat
-                      ? undefined
-                      : (engine) => edit({ engine, model: undefined, reasoning: undefined, speed: undefined })
-                  }
-                />
-              ) : (
-                <Loader2 aria-label="Loading harness" className="mx-2 size-4 animate-spin" />
-              )}
-              <AccessPill
-                access={access}
-                codex={codex}
-                disabled={codex && busy}
-                onChange={(a) =>
-                  chat ? void setAccess(chat.id, a).catch((err) => alert(err.message)) : edit({ access: a })
-                }
-              />
-              {/* The model and its level stay together on one line, which is their own line on phones. */}
-              {models && !models.error && (
-                <fieldset
-                  disabled={engine === 'claude' && busy}
-                  className="flex min-w-0 items-center gap-1 max-md:basis-full disabled:opacity-60"
+            <IconButton icon={Paperclip} label="Attach files" onClick={() => picker.current?.click()} />
+            <div className="hidden min-w-0 items-center gap-1 @min-[600px]:flex">
+              {!chat && bots.length > 0 && (
+                <Picker
+                  label="Bot"
+                  options={botOptions(bots)}
+                  value={botId}
+                  onChange={(id) => edit({ botId: id })}
+                  className={pill}
                 >
-                  <ModelPicker
-                    up
-                    models={models.models}
-                    value={model}
-                    onChange={chooseModel}
-                    className="flex max-w-full items-center gap-1 rounded-full px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted @max-[350px]:px-1"
-                  />
-                  {codex && selected ? (
-                    <CodexOptions
-                      model={selected}
-                      reasoning={reasoning}
-                      speed={speed}
-                      up
-                      onReasoning={chooseReasoning}
-                      onSpeed={(value) =>
-                        chat
-                          ? void setSpeed(chat.id, value).catch((err) => alert(err.message))
-                          : edit({ engine, speed: value })
-                      }
-                    />
-                  ) : (
-                    <ReasoningPicker
-                      up
-                      levels={levels}
-                      value={reasoning}
-                      onChange={chooseReasoning}
-                      className="flex max-w-full items-center gap-1 rounded-full px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted"
-                    />
-                  )}
+                  <BotIcon className="size-3.5 shrink-0" />
+                  <span className="truncate">{bots.find((b) => b.id === botId)?.name}</span>
+                </Picker>
+              )}
+              {!chat && !loading && (
+                <Picker label="Engine" options={engineOptions} value={engine} onChange={chooseEngine} className={pill}>
+                  <EngineLogo engine={engine} className="size-3.5 shrink-0" />
+                  <span className="truncate">{ENGINES[engine]}</span>
+                </Picker>
+              )}
+              {chat && models?.error && (
+                <span className="flex items-center gap-1.5 px-2 text-xs text-muted-foreground">
+                  <EngineLogo engine={engine} className="size-3.5" /> {ENGINES[engine]}
+                </span>
+              )}
+              {models && !models.error && (
+                <fieldset disabled={fixed} className="flex min-w-0 items-center gap-1">
+                  <ModelPicker models={models.models} value={model} onChange={chooseModel} className={pill}>
+                    {chat && <EngineLogo engine={engine} className="size-3.5 shrink-0" />}
+                    <span className="truncate">{modelName}</span>
+                  </ModelPicker>
+                  <ReasoningPicker model={selected} value={reasoning} onChange={chooseReasoning} className={pill} />
+                  <SpeedPicker model={selected} value={speed} onChange={chooseSpeed} className={pill} />
                 </fieldset>
               )}
             </div>
-            {/* The mic sits above the send where a narrow box has no room beside it, and beside it from 390 px of
-            composer width. Its words go to the server, which hears them on this computer. */}
-            <div className="flex shrink-0 flex-col items-center gap-1 @min-[390px]:flex-row">
+            <span className="hidden @min-[600px]:contents">{access_}</span>
+            {loading ? (
+              <Ring label="Loading harness" className="mx-2 size-4 text-muted-foreground" />
+            ) : (
               <button
                 type="button"
-                aria-label="Dictate"
-                disabled={voice.state !== 'off'}
-                onClick={begin}
-                className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted disabled:opacity-40"
+                aria-label={`Chat options: ${[ENGINES[engine], modelName, level, ACCESS.find((a) => a.id === access)!.name].filter(Boolean).join(', ')}`}
+                aria-haspopup="dialog"
+                popoverTarget={sheet}
+                className={`${pill} h-ctl! text-foreground! @min-[600px]:hidden`}
               >
-                {voice.state === 'asking' ? (
-                  <Loader2 className="size-4.5 animate-spin" />
-                ) : (
-                  <Mic className="size-4.5" />
-                )}
+                <AccessIcon access={access} className="size-4 shrink-0" />
+                <EngineLogo engine={engine} className="size-3.5 shrink-0 @max-[310px]:hidden" />
+                {/* One line of room: what does not fit beside the name drops to a second line that never shows. */}
+                <span className="flex h-5 min-w-0 flex-wrap items-center gap-x-1.5 overflow-hidden text-left leading-5">
+                  <span className="max-w-full truncate">{modelName}</span>
+                  {level && <span className="text-muted-foreground">{level}</span>}
+                  {speed && <Zap className="h-5 w-3 fill-current text-muted-foreground" />}
+                </span>
               </button>
-              {busy && !ready ? (
-                <button
-                  type="button"
-                  aria-label="Stop"
-                  onClick={() => void stop(chat!.id)}
-                  className="grid size-8 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"
-                >
-                  <Square className="size-3 fill-current" />
-                </button>
-              ) : (
-                <button
-                  aria-label="Send"
-                  disabled={!ready}
-                  className="grid size-8 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground disabled:opacity-30"
-                >
-                  <ArrowUp className="size-4.5" />
-                </button>
-              )}
-            </div>
+            )}
+            <Popup id={sheet} className="md:w-80">
+              <div className="min-h-0 divide-y divide-border overflow-y-auto">
+                {context && (
+                  <SheetRow label="Context">
+                    <Meter {...context} />
+                  </SheetRow>
+                )}
+                <SheetRow label="Bot">
+                  {chat ? (
+                    <span className="truncate">{bots.find((b) => b.id === botId)?.name}</span>
+                  ) : (
+                    <Picker
+                      label="Bot"
+                      options={botOptions(bots)}
+                      value={botId}
+                      onChange={(id) => edit({ botId: id })}
+                      className={sheetPick}
+                      end
+                    />
+                  )}
+                </SheetRow>
+                <SheetRow label="Engine">
+                  {chat ? (
+                    <span className="flex items-center gap-2">
+                      <EngineLogo engine={engine} /> {ENGINES[engine]}
+                    </span>
+                  ) : (
+                    <Picker
+                      label="Engine"
+                      options={engineOptions}
+                      value={engine}
+                      onChange={chooseEngine}
+                      className={sheetPick}
+                      end
+                    />
+                  )}
+                </SheetRow>
+                {models && !models.error && (
+                  <fieldset disabled={fixed} className="divide-y divide-border">
+                    <SheetRow label="Model">
+                      <ModelPicker
+                        models={models.models}
+                        value={model}
+                        onChange={chooseModel}
+                        className={sheetPick}
+                        end
+                      />
+                    </SheetRow>
+                    {!!selected?.levels.length && (
+                      <SheetRow label="Reasoning">
+                        <ReasoningPicker
+                          model={selected}
+                          value={reasoning}
+                          onChange={chooseReasoning}
+                          className={sheetPick}
+                          end
+                        />
+                      </SheetRow>
+                    )}
+                    {!!selected?.speeds?.length && (
+                      <SheetRow label="Speed">
+                        <SpeedPicker model={selected} value={speed} onChange={chooseSpeed} className={sheetPick} end />
+                      </SheetRow>
+                    )}
+                  </fieldset>
+                )}
+                <fieldset disabled={locked} className="space-y-2 px-4 py-3 disabled:opacity-50 md:px-3">
+                  <Segmented label="Access" value={access} options={ACCESS} onChange={chooseAccess} />
+                  <p className="text-xs text-muted-foreground">
+                    {locked ? 'Stop Codex before changing access.' : accessTip(access, codex).split(': ')[1]}
+                  </p>
+                </fieldset>
+              </div>
+            </Popup>
+            <span className="flex-1" />
+            <span className="hidden @min-[600px]:contents">{context && <ContextRing {...context} />}</span>
+            {/* The words go to the server, which hears them on this computer. */}
+            {voice.state === 'asking' ? (
+              <span className={iconButton}>
+                <Ring className="size-4" />
+              </span>
+            ) : (
+              <IconButton icon={Mic} label="Dictate" disabled={voice.state !== 'off'} onClick={begin} />
+            )}
+            {busy && !ready ? (
+              <button
+                type="button"
+                aria-label="Stop"
+                data-tip="Stop"
+                onClick={() => void stop(chat!.id).catch(notify)}
+                className={`${sendButton} ml-1`}
+              >
+                <Square className="size-3 fill-current max-md:size-3.5" />
+              </button>
+            ) : (
+              <button
+                aria-label="Send"
+                data-tip="Send"
+                data-keys="↵"
+                disabled={!ready}
+                className={`${sendButton} ml-1 disabled:bg-muted disabled:text-muted-foreground`}
+              >
+                {sending ? <Ring className="size-4" /> : <ArrowUp className="size-ico" />}
+              </button>
+            )}
           </div>
         </>
       )}
     </form>
   );
 }
+const sendButton =
+  'grid size-ctl shrink-0 place-items-center rounded-md bg-primary text-primary-foreground hover:opacity-85 disabled:opacity-100';
+const sheetPick = `${pill} h-ctl! text-sm! text-foreground!`;
 
 // The levels that fit `width` px of 2px bars with 2px gaps. The newest stay on the right: a wider box gets silence
 // on the left, a narrower one drops the oldest.
@@ -2065,36 +1899,25 @@ export function Recording({
     return () => clearInterval(timer);
   }, [peak]);
   return (
-    <div className="flex min-h-9 items-center gap-2 px-1">
-      <button
-        type="button"
-        aria-label="Cancel dictation"
-        onClick={onCancel}
-        className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted"
-      >
-        <X className="size-4.5" />
-      </button>
-      <div className="min-w-0 flex-1">
+    <div className="flex items-center gap-2 p-2">
+      <IconButton icon={X} label="Cancel dictation" onClick={onCancel} />
+      <div className="min-w-0 flex-1 space-y-1">
         {text && <p className="truncate text-xs text-muted-foreground">{text}</p>}
         <div ref={wave} aria-hidden className="flex h-4 items-center gap-[2px] overflow-hidden">
           {levels.map((level, i) => (
-            <i
-              key={i}
-              className="w-[2px] rounded-full bg-foreground/70 transition-[height] duration-50"
-              style={{ height: `${2 + level * 14}px` }}
-            />
+            <i key={i} className="w-[2px] rounded-full bg-foreground/70" style={{ height: `${2 + level * 14}px` }} />
           ))}
         </div>
       </div>
-      <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">{time}</span>
+      <span className="num shrink-0 text-xs text-muted-foreground">{time}</span>
       <button
         type="button"
         aria-label={finishing ? 'Finishing dictation' : 'Stop dictation'}
         disabled={finishing}
         onClick={onStop}
-        className="grid size-8 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"
+        className={sendButton}
       >
-        {finishing ? <Loader2 className="size-4 animate-spin" /> : <Square className="size-3 fill-current" />}
+        {finishing ? <Ring className="size-4" /> : <Square className="size-3 fill-current" />}
       </button>
     </div>
   );
@@ -2128,6 +1951,8 @@ export function useStickToBottom(dep: unknown, key?: string | null, follow = tru
       setTop(el, el.scrollHeight);
     });
     observer.observe(content);
+    // The view itself gets shorter when the message box or what sits on it grows.
+    observer.observe(el);
     return () => observer.disconnect();
   }, [key, setTop]);
   const onScroll = () => {
@@ -2140,32 +1965,38 @@ export function useStickToBottom(dep: unknown, key?: string | null, follow = tru
   const onWheel = (e: WheelEvent<HTMLDivElement>) => {
     if (e.deltaY < 0 && e.currentTarget.scrollTop > 0) near.current = false;
   };
+  // Opening something is reading it, so its row stays put, also when its details arrive later. Closing it at the
+  // bottom follows again. A line can stream in before the check, so near the bottom counts too.
+  const onClick = (e: MouseEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    const toggle = (e.target as Element).closest('[aria-expanded]');
+    if (toggle?.ariaExpanded === 'false') near.current = false;
+    else if (toggle)
+      requestAnimationFrame(() => {
+        if (follow && el.scrollHeight - el.scrollTop - el.clientHeight < 40) near.current = true;
+      });
+  };
   return {
     ref,
     setTop,
     onScroll,
     onWheel,
+    onClick,
     pause: () => {
       near.current = false;
     },
   };
 }
 
-function RenameDialog({ chat, onClose }: { chat: Chat; onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const input = useRef<HTMLInputElement>(null);
+export function RenameDialog({ chat, onClose }: { chat: Chat; onClose: () => void }) {
   const [title, setTitle] = useState(chat.title);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  useLayoutEffect(() => {
-    dialog.current?.showModal();
-    input.current?.select();
-  }, []);
-  const save = async () => {
+  const save = async (close: () => void) => {
     setSaving(true);
     try {
       await request(`/api/chats/${chat.id}/rename`, { title: title.trim() });
-      dialog.current?.close();
+      close();
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -2173,97 +2004,60 @@ function RenameDialog({ chat, onClose }: { chat: Chat; onClose: () => void }) {
     }
   };
   return (
-    <dialog
-      ref={dialog}
-      onClose={onClose}
-      aria-label="Rename chat"
-      onClick={(e) => e.target === dialog.current && dialog.current.close()}
-      className="m-auto w-[min(26rem,calc(100%-2rem))] rounded-2xl bg-card text-foreground shadow-xl backdrop:bg-black/50"
-    >
-      <form
-        className="p-5"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void save();
-        }}
-      >
-        <label className="block font-semibold">
-          Rename chat
-          <input
-            ref={input}
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            maxLength={CHAT_TITLE_MAX}
-            enterKeyHint="done"
-            className="mt-4 block h-11 w-full rounded-lg border border-border bg-background px-3 text-base font-normal outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
-          />
-        </label>
-        {error && (
-          <p role="alert" className="mt-2 text-sm text-bad">
-            {error}
-          </p>
-        )}
-        <div className="mt-5 flex items-center gap-2">
-          <span className="mr-auto text-xs tabular-nums text-muted-foreground">
-            {title.length}/{CHAT_TITLE_MAX}
-          </span>
-          <button
-            type="button"
-            onClick={() => dialog.current?.close()}
-            className="h-10 rounded-lg px-4 text-sm hover:bg-muted"
-          >
-            Cancel
-          </button>
-          <button
-            disabled={saving || !title.trim() || title.trim().length > CHAT_TITLE_MAX}
-            className="h-10 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-40"
-          >
-            {saving ? 'Saving…' : 'Save'}
-          </button>
-        </div>
-      </form>
-    </dialog>
-  );
-}
-
-export function ChatTitle({ chat }: { chat: Chat }) {
-  const [editing, setEditing] = useState(false);
-  const [titling, setTitling] = useState(false);
-  const regenerate = () => {
-    setTitling(true);
-    // The socket delivers title changes in order. A late HTTP response could undo a newer edit.
-    request(`/api/chats/${chat.id}/title`, {})
-      .catch((err) => alert(err.message))
-      .finally(() => setTitling(false));
-  };
-  return (
-    <>
-      <button
-        onClick={() => setEditing(true)}
-        aria-label={`Rename chat: ${chat.title}`}
-        className="flex h-10 min-w-10 items-center gap-2 rounded-lg px-1 font-medium hover:bg-muted"
-      >
-        <span className="truncate">{chat.title}</span>
-        <Pencil className="size-3.5 shrink-0 text-muted-foreground" />
-      </button>
-      {editing && <RenameDialog chat={chat} onClose={() => setEditing(false)} />}
-      <button
-        aria-label="Regenerate title"
-        title="Regenerate title"
-        disabled={titling}
-        onClick={regenerate}
-        className="grid size-10 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-      >
-        <RefreshCw className={`size-4 ${titling ? 'animate-spin' : ''}`} />
-      </button>
-    </>
+    <Modal title="Rename chat" onClose={onClose}>
+      {(close) => (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save(close);
+          }}
+        >
+          <div className="space-y-2 p-4">
+            <input
+              aria-label="Title"
+              autoFocus
+              onFocus={(e) => e.target.select()}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              maxLength={CHAT_TITLE_MAX}
+              enterKeyHint="done"
+              className={`w-full ${input}`}
+            />
+            {error && <Alert>{error}</Alert>}
+          </div>
+          <ModalFooter>
+            <span className="num mr-auto text-2xs text-muted-foreground">
+              {title.length}/{CHAT_TITLE_MAX}
+            </span>
+            <Button onClick={close}>Cancel</Button>
+            <Button
+              type="submit"
+              tone="primary"
+              disabled={saving || !title.trim() || title.trim().length > CHAT_TITLE_MAX}
+            >
+              Save
+            </Button>
+          </ModalFooter>
+        </form>
+      )}
+    </Modal>
   );
 }
 
 // ---------- Details ----------
 
-export function Details({ chat, onClose }: { chat: Chat; onClose: () => void }) {
+const Fact = ({ label, children }: { label: string; children: ReactNode }) => (
+  <div className="flex min-h-8 items-center gap-4 text-sm">
+    <dt className="w-20 shrink-0 text-muted-foreground">{label}</dt>
+    <dd className="flex min-w-0 flex-1 items-center gap-2">{children}</dd>
+  </div>
+);
+
+export function Details({ chat, machine, onClose }: { chat: Chat; machine?: string; onClose: () => void }) {
   const { feed } = useApp();
+  const { bots } = useBots();
+  const { models } = useModels(chat.engine);
+  const context = useContextUse(chat);
   const latest = useSyncExternalStore(feed.subscribe, () => feed.tools(chat.id));
   const [history, setHistory] = useState<Item[]>();
   const [error, setError] = useState(false);
@@ -2277,31 +2071,52 @@ export function Details({ chat, onClose }: { chat: Chat; onClose: () => void }) 
   const items = mergeItems(history ?? [], latest ?? []);
   // A subagent's steps show inside its card, not in the activity list.
   const steps = items.filter((i): i is Tool => !i.parent && i.kind === 'tool' && i.name !== 'question');
+  const model = models?.models.find((m) => m.id === chat.model);
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-14 shrink-0 items-center justify-between px-4">
-        <span className="font-medium">Details</span>
-        <button
-          onClick={onClose}
-          aria-label="Close details"
-          className="grid size-9 place-items-center rounded-full hover:bg-muted"
-        >
-          <X className="size-4.5" />
-        </button>
-      </div>
-      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 pb-6 scroll-thin">
-        <div className="flex flex-col items-center gap-2 pt-2 text-center">
-          <Blob seed={chat.id} size={64} />
-          <p className="font-medium">{chat.title}</p>
-        </div>
-        <section>
-          <h3 className="mb-1.5 text-xs text-muted-foreground">Activity</h3>
-          {error && <p className="text-sm text-bad">Could not load activity.</p>}
+      <header className="flex h-bar shrink-0 items-center justify-between border-b border-border pr-2 pl-4">
+        <h2 className="text-sm font-medium">Details</h2>
+        <IconButton icon={X} label="Close details" onClick={onClose} />
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
+        <dl className="border-b border-border px-4 py-3">
+          <Fact label="Bot">
+            <span className="truncate">{bots.find((b) => b.id === chat.botId)?.name}</span>
+          </Fact>
+          <Fact label="Engine">
+            <EngineLogo engine={chat.engine} /> {ENGINES[chat.engine]}
+          </Fact>
+          <Fact label="Model">
+            <span className="truncate">{nameOf(models?.models ?? [], chat.model)}</span>
+          </Fact>
+          {!!model?.levels.length && (
+            <Fact label="Reasoning">{reasoningName(chat.reasoning || model.defaultLevel || '')}</Fact>
+          )}
+          <Fact label="Access">{ACCESS.find((a) => a.id === chat.access)?.name}</Fact>
+          {machine && (
+            <Fact label="Machine">
+              <span className="truncate">{machine}</span>
+            </Fact>
+          )}
+          {context && (
+            <Fact label="Context">
+              <Meter {...context} />
+            </Fact>
+          )}
+          <Fact label="Started">
+            <span className="truncate">
+              {shortDate.format(chat.createdAt)}, {clock(chat.createdAt)}
+            </span>
+          </Fact>
+        </dl>
+        <section className="px-4 py-3">
+          <h3 className="mb-1 text-xs text-muted-foreground">Activity</h3>
+          {error && <Alert>Could not load activity.</Alert>}
           {steps.length ? (
             <ChatIdCtx.Provider value={chat.id}>
               <NestedCtx.Provider value={nestedOf(items)}>
-                <div className="rounded-xl bg-bubble px-3 py-1.5">
+                <div className="-mx-2">
                   {steps.map((p) => (
                     <Step key={p.id} part={p} />
                   ))}
@@ -2314,22 +2129,5 @@ export function Details({ chat, onClose }: { chat: Chat; onClose: () => void }) 
         </section>
       </div>
     </div>
-  );
-}
-
-export function EnginePicker({ value, onChange }: { value: Engine; onChange: (engine: Engine) => void }) {
-  return (
-    <select
-      aria-label="Engine"
-      value={value}
-      onChange={(e) => onChange(e.target.value as Engine)}
-      className="rounded-full bg-card px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted"
-    >
-      {Object.entries(ENGINES).map(([id, name]) => (
-        <option key={id} value={id}>
-          {name}
-        </option>
-      ))}
-    </select>
   );
 }

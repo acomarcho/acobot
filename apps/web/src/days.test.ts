@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import { byDay, dayLabel, elapsed } from './days';
+import { byDay, dayLabel, elapsed, when } from './days';
 
 // A moment on this machine's clock. Months count from 0, like `Date`.
 const on = (month: number, day: number, hours = 12, minutes = 0, year = 2026) =>
@@ -37,6 +37,17 @@ test('a day is called Today, Yesterday, or its date, with the year only when it 
   expect(dayLabel(on(11, 30, 22, 0, 2026), newYear)).toMatch(/2026/);
   // Yesterday is the day before on the calendar, also across the end of a month.
   expect(dayLabel(on(OCT, 31, 8), on(10, 1, 8))).toBe('Yesterday');
+});
+
+test('a list says when in the shortest way: the time today, then the weekday, then the date', () => {
+  const now = on(OCT, 20, 15);
+  const as = (at: number, options: Intl.DateTimeFormatOptions) => new Date(at).toLocaleString(undefined, options);
+  const today = on(OCT, 20, 0, 5);
+  expect(when(today, now)).toBe(as(today, { hour: 'numeric', minute: '2-digit' }));
+  const lastNight = on(OCT, 19, 23, 59);
+  expect(when(lastNight, now)).toBe(as(lastNight, { weekday: 'short' }));
+  const lastWeek = on(OCT, 13, 9);
+  expect(when(lastWeek, now)).toBe(as(lastWeek, { month: 'short', day: 'numeric' }));
 });
 
 test('how long something has been going on reads as seconds, then minutes, then hours', () => {
