@@ -62,6 +62,8 @@ function Window({ chat, latest, target, jump, markers }: TimelineProps & { lates
   const [retry, setRetry] = useState(0);
   const [cut, setCut] = useState(() => (target ? 0 : cutBefore(latest.items, 18)));
   const { ref, onScroll, onWheel, onClick, pause, setTop } = useStickToBottom(latest, chat.id, !target);
+  // How many blocks fill the view. A tall window needs more of them.
+  const keep = useRef(48);
   // A long live session can add hundreds of cards. Trim in batches only while at the
   // bottom, leaving an expanded history or a reader who scrolled up alone.
   function scrolled() {
@@ -69,7 +71,7 @@ function Window({ chat, latest, target, jump, markers }: TimelineProps & { lates
     const el = ref.current;
     if (target || history || !el || latest.items.length < 72 || el.scrollHeight - el.scrollTop - el.clientHeight > 2)
       return;
-    if (blocksOf(items).length > 72) setCut(cutBefore(latest.items, 48));
+    if (blocksOf(items).length > keep.current + 24) setCut(cutBefore(latest.items, keep.current));
   }
   const gap = history?.after != null && latest.before !== null && history.after < latest.before;
   const before = history ? history.before : latest.before;
@@ -96,6 +98,8 @@ function Window({ chat, latest, target, jump, markers }: TimelineProps & { lates
     const el = ref.current;
     if (!el) return;
     if (el.scrollHeight - el.scrollTop - el.clientHeight > 2) pause();
+    // More was needed while at the bottom: what was there did not fill the view.
+    else keep.current += 48;
     anchor.current = el.scrollHeight - el.scrollTop;
   };
   useLayoutEffect(() => {

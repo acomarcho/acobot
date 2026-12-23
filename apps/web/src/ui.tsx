@@ -1965,14 +1965,16 @@ export function useStickToBottom(dep: unknown, key?: string | null, follow = tru
   const onWheel = (e: WheelEvent<HTMLDivElement>) => {
     if (e.deltaY < 0 && e.currentTarget.scrollTop > 0) near.current = false;
   };
-  // Opening something is reading it, so its row stays put. If nothing went out of view, keep following.
+  // Opening something is reading it, so its row stays put, also when its details arrive later. Closing it at the
+  // bottom follows again. A line can stream in before the check, so near the bottom counts too.
   const onClick = (e: MouseEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
-    if (!(e.target as Element).closest('[aria-expanded]')) return;
-    near.current = false;
-    requestAnimationFrame(() => {
-      near.current = follow && el.scrollHeight - el.scrollTop - el.clientHeight <= 2;
-    });
+    const toggle = (e.target as Element).closest('[aria-expanded]');
+    if (toggle?.ariaExpanded === 'false') near.current = false;
+    else if (toggle)
+      requestAnimationFrame(() => {
+        if (follow && el.scrollHeight - el.scrollTop - el.clientHeight < 40) near.current = true;
+      });
   };
   return {
     ref,
