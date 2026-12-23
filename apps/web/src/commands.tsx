@@ -106,12 +106,12 @@ export function CommandMenu({ codex, items, active, onActive, onPick }: MenuProp
       aria-label="Commands and skills"
       // Pressing here must not take the caret out of the message box.
       onMouseDown={(e) => e.preventDefault()}
-      className="absolute bottom-full left-0 z-40 mb-2 max-h-[min(19rem,45dvh)] w-full scroll-py-1 overflow-y-auto overscroll-contain rounded-xl border border-border bg-card p-1 shadow-xl scroll-thin md:w-[26rem]"
+      className="absolute bottom-full left-0 z-40 mb-2 max-h-[min(19rem,45dvh)] w-full scroll-py-1 overflow-y-auto overscroll-contain rounded-lg border border-border bg-card p-1 shadow-float md:w-[28rem]"
     >
       {items.map((command, index) => (
         <div key={`${command.skill}:${command.name}`}>
           {command.skill !== items[index - 1]?.skill && (
-            <p className="px-2.5 pt-2 pb-1 text-xs text-muted-foreground">{command.skill ? 'Skills' : 'Commands'}</p>
+            <p className="px-2 pt-2 pb-1 text-2xs text-muted-foreground">{command.skill ? 'Skills' : 'Commands'}</p>
           )}
           <button
             type="button"
@@ -119,13 +119,13 @@ export function CommandMenu({ codex, items, active, onActive, onPick }: MenuProp
             aria-selected={index === active}
             onMouseMove={() => onActive(index)}
             onClick={() => onPick(command)}
-            className="block w-full rounded-lg px-2.5 py-1.5 text-left aria-selected:bg-muted"
+            className="flex w-full items-baseline gap-3 rounded-md px-2 py-1.5 text-left aria-selected:bg-muted max-md:flex-col max-md:gap-0"
           >
-            <span className="block text-sm font-medium">
+            <span className="shrink-0 font-mono text-xs">
               {codex && command.skill ? '$' : '/'}
               {command.name}
             </span>
-            <span className="block truncate text-xs text-muted-foreground">{command.description}</span>
+            <span className="min-w-0 truncate text-xs text-muted-foreground max-md:w-full">{command.description}</span>
           </button>
         </div>
       ))}

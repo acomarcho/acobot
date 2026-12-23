@@ -1,25 +1,46 @@
 import { createFileRoute, Link } from '@tanstack/react-router';
-import { ArrowDownToLine, ArrowLeft, PanelRight, Plus, Search, Settings } from 'lucide-react';
+import {
+  ArrowDownToLine,
+  ArrowLeft,
+  CalendarClock,
+  Ellipsis,
+  MessageSquare,
+  Moon,
+  Monitor,
+  PanelRight,
+  Pencil,
+  Pin,
+  PinOff,
+  RefreshCw,
+  Search,
+  Settings,
+  SquarePen,
+  Sun,
+  Trash2,
+} from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ArtifactPanel, Artifacts } from '../artifacts';
 import { ChatSearch } from '../search';
 import { Timeline } from '../timeline';
-import { chatSections, type SidebarGroup, useApp } from '../store';
+import { Button, field, IconButton, Kbd, Menu, MOD, notify, Picker, pill, Ring } from '../kit';
+import { chatSections, request, type SidebarGroup, useApp } from '../store';
 import type { Chat } from '@acobot/shared';
 import { Automations } from '../automations';
 import { draftRows, dropDraft, editDraft, useDrafts } from '../drafts';
 import { Owner, ownerOf, scoped } from '../machines';
 import {
   Blob,
-  ChatTitle,
   Composer,
   DeleteDialog,
   Details,
   DraftRow,
   GroupRow,
-  PinButton,
+  pin,
+  pinLabel,
+  RenameDialog,
   Row,
   ThemeButton,
+  useTheme,
 } from '../ui';
 
 // `?c=` is the chat on screen, or `new` for a chat not started yet. `?d=` says which of those (`new` when the
@@ -37,7 +58,50 @@ export const Route = createFileRoute('/')({
   component: Home,
 });
 
-// Grok Bot layout: chat list on the left, conversation in the middle, details on the right.
+// The chat's name and what can be done with it. On a phone everything but Search is behind one button, so the name has
+// the room.
+function ChatHeader({ chat, onDelete, onDetails }: { chat: Chat; onDelete: () => void; onDetails: () => void }) {
+  const [renaming, setRenaming] = useState(false);
+  const [titling, setTitling] = useState(false);
+  const regenerate = () => {
+    setTitling(true);
+    // The socket delivers title changes in order. A late HTTP response could undo a newer edit.
+    request(`/api/chats/${chat.id}/title`, {})
+      .catch(notify)
+      .finally(() => setTitling(false));
+  };
+  const pinIcon = chat.pinnedAt === null ? Pin : PinOff;
+  return (
+    <>
+      <button
+        onClick={() => setRenaming(true)}
+        aria-label={`Rename chat: ${chat.title}`}
+        className="group/title flex h-ctl min-w-0 items-center gap-2 rounded-md px-1.5 text-sm font-medium hover:bg-muted"
+      >
+        <span className="truncate">{chat.title}</span>
+        <Pencil className="hidden size-3 shrink-0 text-muted-foreground pointer-fine:group-hover/title:block" />
+      </button>
+      {titling && <Ring label="Writing a title" className="mx-1 size-3.5 text-muted-foreground" />}
+      <span className="flex-1" />
+      <IconButton icon={pinIcon} label={pinLabel(chat)} onClick={() => pin(chat)} className="max-md:hidden" />
+      <Menu
+        label="More"
+        icon={Ellipsis}
+        className="max-md:order-1"
+        items={[
+          { name: pinLabel(chat), icon: pinIcon, run: () => pin(chat), className: 'md:hidden' },
+          { name: 'Details', icon: PanelRight, run: onDetails, className: 'md:hidden' },
+          { name: 'Rename', icon: Pencil, run: () => setRenaming(true) },
+          { name: 'New title', icon: RefreshCw, run: regenerate },
+          { name: 'Delete', icon: Trash2, run: onDelete, danger: true },
+        ]}
+      />
+      {renaming && <RenameDialog chat={chat} onClose={() => setRenaming(false)} />}
+    </>
+  );
+}
+
+// Chat list on the left, conversation in the middle, details on the right.
 // On phones the list is its own screen and a chat opens full screen.
 function Home() {
   const { chats, groups, wakes, automations, feed, machines, connected } = useApp();
@@ -124,6 +188,12 @@ function Home() {
     openNew(next, true);
   };
   const boxId = chat?.id ?? draftId;
+  const { dark, setDark } = useTheme();
+  const goSettings = () => void nav({ to: '/settings' });
+  const toggleDetails = () => {
+    setDetails(!details);
+    if (artifact) closeArtifact();
+  };
 
   const chatId = chat?.id ?? null;
 
@@ -150,7 +220,7 @@ function Home() {
   const row = (x: Chat) => (
     <Row
       key={x.id}
-      machine={machines.length ? label(ownerOf(x.id)) : undefined}
+      machine={ownerOf(x.id) ? label(ownerOf(x.id)) : undefined}
       chat={x}
       wake={wakes[x.id]}
       active={x.id === open}
@@ -167,7 +237,7 @@ function Home() {
       <GroupRow
         key={x.id}
         group={x}
-        machine={machines.length ? label(ownerOf(x.id)) : undefined}
+        machine={ownerOf(x.id) ? label(ownerOf(x.id)) : undefined}
         expanded={shown}
         toggle={() => {
           if (active) setCollapsed(shown ? { chat: chat.id, group: x.id } : undefined);
@@ -179,24 +249,29 @@ function Home() {
     );
   };
 
+  const heading = 'px-2 pt-4 pb-1 text-2xs font-medium text-muted-foreground first:pt-1';
+  const footer =
+    'flex h-ctl items-center gap-2.5 rounded-md px-2 text-sm text-muted-foreground hover:bg-hover hover:text-foreground';
   return (
-    <div className="flex h-full">
+    <div className="flex h-full overflow-hidden">
       <aside
-        className={`${open ? 'hidden md:flex' : 'flex'} ${artifact ? 'lg:max-xl:hidden' : ''} w-full shrink-0 flex-col bg-sidebar pt-[env(safe-area-inset-top)] md:w-72 md:border-r md:border-border`}
+        className={`${open ? 'hidden md:flex' : 'flex'} ${artifact ? 'lg:max-xl:hidden' : ''} w-full shrink-0 flex-col bg-sidebar pt-[env(safe-area-inset-top)] md:w-74 md:border-r md:border-border`}
       >
-        <div className="flex h-14 shrink-0 items-center gap-1 px-3 md:h-12">
-          <span className="mr-auto flex items-center gap-2 px-1 font-semibold">
-            <Blob size={22} /> acobot
+        <div className="flex h-bar shrink-0 items-center gap-1 pr-2 pl-4">
+          <span className="mr-auto flex items-center gap-2.5 text-sm font-semibold">
+            <Blob className="size-5 max-md:size-6" /> acobot
           </span>
-          <button
-            onClick={() => openNew()}
-            aria-label="New chat"
-            className="grid size-10 place-items-center rounded-full text-muted-foreground hover:bg-sidebar-accent hover:text-foreground md:size-8 md:rounded-lg"
-          >
-            <Plus className="size-5 md:size-4.5" />
-          </button>
+          <IconButton
+            icon={Search}
+            label="Search chats and messages"
+            aria-haspopup="dialog"
+            aria-keyshortcuts="Meta+K Control+K"
+            data-keys={`${MOD}K`}
+            onClick={() => setSearching(true)}
+          />
+          <IconButton icon={SquarePen} label="New chat" onClick={() => openNew()} />
         </div>
-        <div role="tablist" className="mx-3 mb-2 grid shrink-0 grid-cols-2 rounded-lg bg-muted p-0.5 text-sm">
+        <div role="tablist" className="flex h-10 shrink-0 gap-5 border-b border-border px-4 max-md:h-12">
           {[
             { id: undefined, name: 'Chats' },
             { id: 'automations' as const, name: 'Automations', count: automations.filter((a) => a.on).length },
@@ -208,73 +283,52 @@ function Home() {
               onClick={() =>
                 void nav({ search: { c: open, d: open === 'new' ? draftId : undefined, t: x.id, m: target, a: shown } })
               }
-              className={`rounded-md py-1.5 ${tab === x.id ? 'bg-background font-medium shadow-sm' : 'text-muted-foreground'}`}
+              className="-mb-px flex items-center gap-1.5 border-b border-transparent text-sm text-muted-foreground hover:text-foreground aria-selected:border-foreground aria-selected:text-foreground"
             >
               {x.name}
-              {!!x.count && ` · ${x.count}`}
+              {!!x.count && <span className="num text-2xs text-muted-foreground">{x.count}</span>}
             </button>
           ))}
         </div>
         {tab === 'automations' ? (
           <Automations open={open} onOpen={go} />
         ) : (
-          <>
-            <div className="px-3 pb-2">
-              <button
-                onClick={() => setSearching(true)}
-                aria-label="Search chats and messages"
-                aria-haspopup="dialog"
-                aria-keyshortcuts="Meta+K Control+K"
-                className="flex w-full items-center gap-2 rounded-xl bg-muted px-3 py-2.5 text-sm text-muted-foreground hover:text-foreground"
-              >
-                <Search className="size-4 shrink-0" />
-                Search chats and messages
-                <kbd className="ml-auto hidden text-xs md:inline">⌘K</kbd>
-              </button>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 scroll-thin">
-              {pinned.length > 0 && (
-                <>
-                  <h2 className="px-2.5 py-1.5 text-xs font-medium text-muted-foreground">Pinned</h2>
-                  {pinned.map(entry)}
-                  {(drafts.length > 0 || recent.length > 0) && (
-                    <h2 className="px-2.5 pt-4 pb-1.5 text-xs font-medium text-muted-foreground">Recent</h2>
-                  )}
-                </>
-              )}
-              {drafts.map(([id, draft]) => (
-                <DraftRow
-                  key={id}
-                  draft={draft}
-                  machine={machines.length || ownerOf(id) ? label(ownerOf(id)) : undefined}
-                  active={open === 'new' && draftId === id}
-                  onClick={() => openNew(id)}
-                  onDiscard={() => {
-                    dropDraft(id);
-                    // Throwing away the one on screen leaves a fresh, empty one, in place of the one thrown away.
-                    if (open === 'new' && draftId === id) openNew(undefined, true);
-                  }}
-                />
-              ))}
-              {recent.map(entry)}
-              {!chats.length && !groups.length && !drafts.length && (
-                <button
-                  onClick={() => openNew()}
-                  className="mx-auto mt-10 flex flex-col items-center gap-3 text-sm text-muted-foreground"
-                >
-                  <Blob size={48} />
-                  Start a chat
-                </button>
-              )}
-            </div>
-          </>
+          <div className="min-h-0 flex-1 overflow-y-auto py-2 pr-0 pl-2 scroll-thin pointer-coarse:pr-2">
+            {pinned.length > 0 && (
+              <>
+                <h2 className={heading}>Pinned</h2>
+                {pinned.map(entry)}
+                {(drafts.length > 0 || recent.length > 0) && <h2 className={heading}>Recent</h2>}
+              </>
+            )}
+            {drafts.map(([id, draft]) => (
+              <DraftRow
+                key={id}
+                draft={draft}
+                machine={ownerOf(id) ? label(ownerOf(id)) : undefined}
+                active={open === 'new' && draftId === id}
+                onClick={() => openNew(id)}
+                onDiscard={() => {
+                  dropDraft(id);
+                  // Throwing away the one on screen leaves a fresh, empty one, in place of the one thrown away.
+                  if (open === 'new' && draftId === id) openNew(undefined, true);
+                }}
+              />
+            ))}
+            {recent.map(entry)}
+            {!chats.length && !groups.length && !drafts.length && (
+              <div className="flex flex-col items-center gap-4 px-4 pt-16 text-sm text-muted-foreground">
+                No chats yet
+                <Button onClick={() => openNew()}>
+                  <SquarePen className="size-3.5" /> New chat
+                </Button>
+              </div>
+            )}
+          </div>
         )}
-        <div className="border-t border-border p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-          <Link
-            to="/settings"
-            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm hover:bg-sidebar-accent/60"
-          >
-            <Settings className="size-4" /> Settings
+        <div className="flex h-bar shrink-0 items-center gap-1 border-t border-border px-2 pb-[env(safe-area-inset-bottom)] box-content">
+          <Link to="/settings" className={`${footer} flex-1`}>
+            <Settings className="size-ico" /> Settings
           </Link>
           <ThemeButton />
         </div>
@@ -283,105 +337,95 @@ function Home() {
       {open ? (
         <Owner.Provider value={owner}>
           <main className="flex min-w-0 flex-1 flex-col">
-            <header className="flex h-14 shrink-0 items-center border-b border-border px-2 pt-[env(safe-area-inset-top)] md:gap-2 md:px-4">
-              <button
-                onClick={() => go()}
-                aria-label="Back"
-                className="grid size-10 place-items-center rounded-full hover:bg-muted md:hidden"
-              >
-                <ArrowLeft className="size-5" />
-              </button>
-              <span className="mr-1 hidden min-[375px]:block md:mr-0">
-                <Blob seed={chat?.id} size={24} />
-              </span>
-              <div className="flex min-w-0 flex-1 items-center">
-                {chat ? <ChatTitle key={chat.id} chat={chat} /> : <span className="font-medium">acobot</span>}
-              </div>
+            <header className="box-content flex h-bar shrink-0 items-center gap-1 border-b border-border px-2 pt-[env(safe-area-inset-top)] md:px-4">
+              <IconButton icon={ArrowLeft} label="Back" onClick={() => go()} className="md:hidden" />
+              <Blob seed={chat?.id} className="mr-0.5 size-5 max-md:size-6" />
+              {chat ? (
+                <ChatHeader key={chat.id} chat={chat} onDelete={() => setDeleting(chat)} onDetails={toggleDetails} />
+              ) : (
+                <span className="flex-1 truncate px-1.5 text-sm font-medium">
+                  {open === 'new' ? 'New chat' : 'acobot'}
+                </span>
+              )}
               {open === 'new' && (machines.length > 0 || owner) ? (
-                <select
-                  aria-label="Run on"
+                <Picker
+                  label={allDrafts[draftId]?.uploads.length ? 'Remove attachments to change machines' : 'Run on'}
                   value={owner}
                   disabled={!!allDrafts[draftId]?.uploads.length}
-                  title={allDrafts[draftId]?.uploads.length ? 'Remove attachments to change machines' : 'Run on'}
-                  onChange={(e) => changeMachine(e.target.value)}
-                  className="max-w-36 rounded-lg bg-muted px-2 py-1.5 text-sm disabled:opacity-60"
+                  onChange={changeMachine}
+                  className={`${pill} h-ctl!`}
+                  end
+                  options={[
+                    { id: '', name: 'This machine' },
+                    ...machines.map((m) => ({
+                      id: m.id,
+                      name: m.host,
+                      hint: connected.includes(m.id) ? undefined : 'Offline',
+                      disabled: !connected.includes(m.id),
+                    })),
+                    ...(owner && !machines.some((m) => m.id === owner)
+                      ? [{ id: owner, name: 'Disconnected', disabled: true }]
+                      : []),
+                  ]}
                 >
-                  <option value="">Local</option>
-                  {machines.map((m) => (
-                    <option key={m.id} value={m.id} disabled={!connected.includes(m.id)}>
-                      {m.host}
-                      {connected.includes(m.id) ? '' : ' · Offline'}
-                    </option>
-                  ))}
-                  {owner && !machines.some((m) => m.id === owner) && (
-                    <option value={owner} disabled>
-                      Disconnected
-                    </option>
-                  )}
-                </select>
+                  <Monitor className="size-3.5 shrink-0" />
+                  <span className="max-w-32 truncate">{owner ? label(owner) : 'This machine'}</span>
+                </Picker>
               ) : (
-                owner && <span className="max-w-32 truncate text-sm text-muted-foreground">{label(owner)}</span>
+                owner && (
+                  <span className="flex max-w-32 items-center gap-1.5 text-xs text-muted-foreground">
+                    <Monitor className="size-3.5 shrink-0" />
+                    <span className="truncate">{label(owner)}</span>
+                  </span>
+                )
               )}
-              {chat && <PinButton chat={chat} />}
               {target && chat && (
-                <button
-                  className="grid size-10 shrink-0 place-items-center text-xs font-medium text-accent md:w-auto"
-                  onClick={latest}
-                  aria-label="Jump to latest"
-                >
-                  <ArrowDownToLine className="size-4 md:hidden" />
-                  <span className="hidden md:block">Jump to latest</span>
-                </button>
+                <IconButton icon={ArrowDownToLine} label="Jump to latest" onClick={latest} className="text-accent!" />
               )}
-              <button
-                aria-label="Search messages"
+              <IconButton
+                icon={Search}
+                label="Search messages"
                 onClick={() => setSearching(true)}
-                className="grid size-10 shrink-0 place-items-center rounded-full hover:bg-muted md:hidden"
-              >
-                <Search className="size-5" />
-              </button>
+                className="md:hidden"
+              />
               {chat && (
-                <button
-                  onClick={() => {
-                    setDetails(!details);
-                    if (artifact) closeArtifact();
-                  }}
-                  aria-label="Details"
-                  className={`grid size-10 place-items-center rounded-full hover:bg-muted ${details ? 'bg-muted' : ''}`}
-                >
-                  <PanelRight className="size-4.5" />
-                </button>
+                <IconButton
+                  icon={PanelRight}
+                  label="Details"
+                  aria-pressed={details}
+                  onClick={toggleDetails}
+                  className="max-md:hidden"
+                />
               )}
             </header>
             {unavailable ? (
-              <div className="m-auto p-6 text-center text-sm text-muted-foreground">
-                {label(owner)} unavailable. Sending is paused.
+              <div className="m-auto flex w-full max-w-sm flex-col items-center gap-4 p-6 text-center text-sm text-muted-foreground">
+                <Monitor className="size-5" />
+                {label(owner)} is offline. Sending is paused.
                 {offlineDraft && (
-                  <div className="mt-4 text-left">
+                  <div className="w-full space-y-2 text-left">
                     <textarea
                       aria-label="Offline draft"
                       readOnly
-                      className="w-full rounded-lg border p-2"
+                      className={`block h-24 w-full py-2 text-foreground ${field}`}
                       value={offlineDraft.text}
                     />
                     {offlineDraft.uploads.map((file) => (
-                      <div key={file.key} className="flex gap-3">
-                        <span className="truncate">{file.name}</span>
-                        <button
-                          className="underline"
+                      <div key={file.key} className="flex items-center gap-3">
+                        <span className="min-w-0 flex-1 truncate">{file.name}</span>
+                        <Button
+                          small
                           onClick={() =>
                             editDraft(activeId, { uploads: offlineDraft.uploads.filter((u) => u.key !== file.key) })
                           }
                         >
                           Remove
-                        </button>
+                        </Button>
                       </div>
                     ))}
                   </div>
                 )}
-                <button className="mx-auto mt-3 block underline" onClick={() => go()}>
-                  Back to chats
-                </button>
+                <Button onClick={() => go()}>Back to chats</Button>
               </div>
             ) : chat ? (
               <Artifacts.Provider value={artifacts}>
@@ -393,27 +437,36 @@ function Home() {
                 />
               </Artifacts.Provider>
             ) : (
-              <div className="flex flex-1 flex-col items-center justify-center gap-3">
-                <Blob size={64} />
-                <p className="font-medium">acobot</p>
+              <div className="grid flex-1 place-items-center">
+                <Blob className="size-12" />
               </div>
             )}
-            <div className="px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-6">
-              {!unavailable && (chat || open === 'new') && (
-                <Composer
-                  key={boxId}
-                  chat={chat}
-                  draftId={boxId}
-                  onCreated={started}
-                  onReply={target ? latest : undefined}
-                />
-              )}
-            </div>
+            {!unavailable && (chat || open === 'new') && (
+              <div className="px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-12 md:pb-4">
+                <div className="mx-auto max-w-3xl">
+                  <Composer
+                    key={boxId}
+                    chat={chat}
+                    draftId={boxId}
+                    onCreated={started}
+                    onReply={target ? latest : undefined}
+                  />
+                </div>
+              </div>
+            )}
           </main>
         </Owner.Provider>
       ) : (
-        <main className="hidden flex-1 items-center justify-center md:flex">
-          <Blob size={56} />
+        <main className="hidden flex-1 flex-col items-center justify-center gap-6 md:flex">
+          <Blob className="size-12" />
+          <div className="flex gap-2">
+            <Button onClick={() => openNew()}>
+              <SquarePen className="size-3.5" /> New chat
+            </Button>
+            <Button onClick={() => setSearching(true)}>
+              <Search className="size-3.5" /> Search <Kbd>{MOD}K</Kbd>
+            </Button>
+          </div>
         </main>
       )}
 
@@ -427,6 +480,18 @@ function Home() {
               document.querySelector('main [data-match]')?.scrollIntoView({ block: 'start' });
             else void nav({ search: { c: id, m } });
           }}
+          actions={[
+            { name: 'New chat', icon: SquarePen, run: () => openNew() },
+            tab
+              ? { name: 'Chats', icon: MessageSquare, run: () => void nav({ search: { c: open } }) }
+              : {
+                  name: 'Automations',
+                  icon: CalendarClock,
+                  run: () => void nav({ search: { t: 'automations' } }),
+                },
+            { name: 'Settings', icon: Settings, run: goSettings },
+            { name: dark ? 'Light theme' : 'Dark theme', icon: dark ? Sun : Moon, run: () => setDark(!dark) },
+          ]}
         />
       )}
       {deleting && <DeleteDialog chat={deleting} onClose={() => setDeleting(null)} />}
@@ -437,9 +502,14 @@ function Home() {
         </Owner.Provider>
       )}
       {chat && details && (
-        <aside className="fixed inset-0 z-20 bg-background pt-[env(safe-area-inset-top)] lg:static lg:w-80 lg:shrink-0 lg:border-l lg:border-border lg:bg-sidebar">
+        <aside className="fixed inset-0 z-20 bg-background pt-[env(safe-area-inset-top)] lg:static lg:w-80 lg:shrink-0 lg:border-l lg:border-border">
           <Owner.Provider value={owner}>
-            <Details key={chat.id} chat={chat} onClose={() => setDetails(false)} />
+            <Details
+              key={chat.id}
+              chat={chat}
+              machine={machines.length ? (owner ? label(owner) : 'This machine') : undefined}
+              onClose={() => setDetails(false)}
+            />
           </Owner.Provider>
         </aside>
       )}

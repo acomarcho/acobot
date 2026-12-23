@@ -26,7 +26,7 @@
     statusAt: Date.now() - 232000,
     preview: i === 1 ? 'Round 3 is complete. All deployment checks passed.' : 'Completed the review.',
   }));
-  const group = { name: 'Cortex without Kubernetes', members, updatedAt: Date.now() };
+  const group = { name: 'Cortex without Kubernetes, all six rounds and notes', members, updatedAt: Date.now() };
   createRoot(document.querySelector('#root')).render(
     h(
       ThemeProvider,

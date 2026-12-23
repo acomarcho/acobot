@@ -1,11 +1,25 @@
 // Automations: a message sent to a bot in a fresh chat at set times. Shown as cards in the sidebar's Automations tab,
 // each with its latest run, and made or changed in a popup.
-import { ACCESS, codexAskHint, type Automation, type NewAutomation, type Schedule } from '@acobot/shared';
-import { Pencil, Play, Plus } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { ACCESS, codexAskHint, type Automation, type Engine, type NewAutomation, type Schedule } from '@acobot/shared';
+import { ArrowUpRight, Pencil, Play, Plus, Trash2 } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { clock } from './days';
 import { useApp, useBots, useModels } from './store';
-import { CodexOptions, EnginePicker, ModelPicker, Preview, ReasoningPicker, Toggle } from './ui';
+import {
+  Alert,
+  Button,
+  Confirm,
+  field,
+  IconButton,
+  input,
+  Modal,
+  ModalFooter,
+  notify,
+  Picker,
+  Segmented,
+  Toggle,
+} from './kit';
+import { botOptions, engineOptions, ModelPicker, Preview, ReasoningPicker, SpeedPicker, Status } from './ui';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const WEEKDAYS = [0, 1, 2, 3, 4];
@@ -64,16 +78,21 @@ export function nextLabel(nextAt: number | null, now = Date.now()) {
   return `Next: ${name}, ${clock(nextAt)}`;
 }
 
-const field =
-  'w-full rounded-lg border border-border bg-background px-3 py-2 text-base outline-none focus:border-muted-foreground md:text-sm';
-const label = 'mb-1.5 block text-xs text-muted-foreground';
+// One setting: what it is on the left, the control on the right.
+const Setting = ({ label, children }: { label: string; children: ReactNode }) => (
+  <div className="flex min-h-13 items-center justify-between gap-4 px-4 py-2 text-sm">
+    <span className="shrink-0">{label}</span>
+    {children}
+  </div>
+);
+const control = `w-56 max-md:w-48 ${input}`;
+const picker = `flex items-center gap-2 text-left ${control}`;
 
 // Makes a new automation, or changes `automation`. Esc, Cancel or a tap outside closes it.
 function AutomationDialog({ automation, onClose }: { automation?: Automation; onClose: () => void }) {
   const { saveAutomation, deleteAutomation, utcOffset } = useApp();
   const { bots } = useBots();
 
-  const ref = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState<NewAutomation>(
     () =>
       automation ?? {
@@ -93,198 +112,201 @@ function AutomationDialog({ automation, onClose }: { automation?: Automation; on
   // The first bot and the default model, until others are picked.
   const value = { ...draft, botId: draft.botId || bots[0]?.id || '', model: draft.model || models?.default || '' };
   const selected = models?.models.find((m) => m.id === value.model);
-  const levels = selected?.levels ?? [];
   const set = (change: Partial<NewAutomation>) => setDraft((d) => ({ ...d, ...change }));
   const ready = value.text.trim() && value.days.length && value.time && value.botId && value.model && !saving;
-  useEffect(() => ref.current?.showModal(), []);
-  const close = () => ref.current?.close();
-  const act = (work: Promise<unknown>) => {
-    setSaving(true);
-    work.then(close, (err: Error) => alert(err.message)).finally(() => setSaving(false));
-  };
-  const remove = () =>
-    confirm(`Delete "${automation!.name}"? The chats it started stay.`) && act(deleteAutomation(automation!.id));
+  const [removing, setRemoving] = useState(false);
+  const engine = draft.engine ?? 'opencode';
+  const hint =
+    value.access === 'full'
+      ? 'Each run starts and finishes on its own.'
+      : engine === 'codex'
+        ? codexAskHint
+        : 'A run waits for you before commands and edits.';
 
   return (
-    <dialog
-      ref={ref}
+    <Modal
+      title={automation ? 'Edit automation' : 'New automation'}
       onClose={onClose}
-      onClick={(e) => e.target === ref.current && close()}
-      className="m-auto max-h-[90dvh] overflow-y-auto w-[min(32rem,calc(100%-2rem))] rounded-2xl bg-card text-foreground backdrop:bg-black/50"
+      className="w-[min(34rem,calc(100%-1.5rem))]"
     >
-      <form
-        onSubmit={(e) => (e.preventDefault(), ready && act(saveAutomation(value, automation?.id)))}
-        className="space-y-4 p-5"
-      >
-        <h2 className="font-semibold">{automation ? 'Edit automation' : 'New automation'}</h2>
-        <label className="block">
-          <span className={label}>Name</span>
-          <input
-            placeholder="Morning briefing"
-            maxLength={60}
-            value={value.name}
-            onChange={(e) => set({ name: e.target.value })}
-            className={field}
-          />
-        </label>
-        <label className="block">
-          <span className={label}>Message</span>
-          <textarea
-            rows={4}
-            placeholder="What the bot does each time, like: check my disk and GitHub, and sum it up in 3 lines."
-            value={value.text}
-            onChange={(e) => set({ text: e.target.value })}
-            className={`${field} resize-y`}
-          />
-        </label>
-        <div role="group" aria-label="Days">
-          <span className={label}>Days</span>
-          <div className="flex flex-wrap gap-1">
-            {DAYS.map((name, day) => {
-              const on = value.days.includes(day);
-              return (
-                <button
-                  key={name}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => set({ days: on ? value.days.filter((d) => d !== day) : [...value.days, day].sort() })}
-                  className={`h-8 w-11 rounded-lg text-xs font-medium ${on ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground'}`}
-                >
-                  {name}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <label className="block">
-            <span className={label}>Time</span>
-            <input type="time" value={value.time} onChange={(e) => set({ time: e.target.value })} className={field} />
-          </label>
-          <label className="block">
-            <span className={label}>Bot</span>
-            <select value={value.botId} onChange={(e) => set({ botId: e.target.value })} className={field}>
-              {bots.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        <div>
-          <span className={label}>Engine</span>
-          <EnginePicker
-            value={draft.engine ?? 'opencode'}
-            onChange={(engine) => set({ engine, model: '', reasoning: '', speed: '' })}
-          />
-        </div>
-        {models?.error && (
-          <p role="alert" className="text-sm text-bad">
-            {models.error}{' '}
-            <button type="button" onClick={reload} className="underline">
-              Retry
-            </button>
-          </p>
-        )}
-        {models && !models.error && (
-          <div>
-            <span className={label}>Model</span>
-            <ModelPicker
-              models={models.models}
-              value={value.model}
-              onChange={(model) =>
-                set({
-                  model,
-                  speed: '',
-                  // A level the new model does not have goes back to its own default.
-                  reasoning: (models.models.find((m) => m.id === model)?.levels ?? []).includes(value.reasoning)
-                    ? value.reasoning
-                    : '',
-                })
-              }
-              className={`${field} flex items-center gap-2 text-left [&>span]:flex-1`}
-            />
-          </div>
-        )}
-        {selected && value.engine === 'codex' ? (
-          <CodexOptions
-            model={selected}
-            reasoning={value.reasoning}
-            speed={value.speed ?? ''}
-            onSpeed={(speed) => set({ speed })}
-            onReasoning={(reasoning) => set({ reasoning })}
-          />
-        ) : (
-          models &&
-          levels.length > 0 && (
-            <div>
-              <span className={label}>Reasoning</span>
-              <ReasoningPicker
-                levels={levels}
-                value={value.reasoning}
-                onChange={(reasoning) => set({ reasoning })}
-                className={`${field} flex items-center gap-2 text-left [&>span]:flex-1`}
+      {(close) => (
+        <form
+          className="flex min-h-0 flex-col"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!ready) return;
+            setSaving(true);
+            saveAutomation(value, automation?.id)
+              .then(close, notify)
+              .finally(() => setSaving(false));
+          }}
+        >
+          <div className="min-h-0 divide-y divide-border overflow-y-auto">
+            <div className="space-y-2 p-4">
+              <input
+                aria-label="Name"
+                placeholder="Name"
+                maxLength={60}
+                value={value.name}
+                onChange={(e) => set({ name: e.target.value })}
+                className={`w-full ${input}`}
+              />
+              <textarea
+                aria-label="Message"
+                rows={4}
+                placeholder="What should the bot do each time?"
+                value={value.text}
+                onChange={(e) => set({ text: e.target.value })}
+                className={`block w-full resize-y py-2 ${field}`}
               />
             </div>
-          )
-        )}
-        <div role="radiogroup" aria-label="Access">
-          <span className={label}>Access</span>
-          <div className="overflow-hidden rounded-xl border border-border">
-            {ACCESS.map((a) => (
-              <button
-                key={a.id}
-                type="button"
-                role="radio"
-                aria-checked={value.access === a.id}
-                onClick={() => set({ access: a.id })}
-                className="flex w-full items-center gap-2.5 border-border px-3 py-2 text-left text-sm not-first:border-t hover:bg-muted"
-              >
-                <span
-                  className={`size-3.5 shrink-0 rounded-full border-2 ${value.access === a.id ? 'border-primary bg-primary' : 'border-muted-foreground'}`}
+            <div className="space-y-3 p-4">
+              <div className="flex items-center justify-between gap-4 text-sm max-md:flex-col max-md:items-stretch">
+                Days
+                <div role="group" aria-label="Days" className="flex gap-1">
+                  {DAYS.map((name, day) => {
+                    const on = value.days.includes(day);
+                    return (
+                      <button
+                        key={name}
+                        type="button"
+                        aria-label={name}
+                        aria-pressed={on}
+                        onClick={() =>
+                          set({ days: on ? value.days.filter((d) => d !== day) : [...value.days, day].sort() })
+                        }
+                        className="grid h-ctl w-9 place-items-center rounded-md border border-border text-xs text-muted-foreground hover:border-strong hover:text-foreground aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground max-md:flex-1"
+                      >
+                        {name.slice(0, 2)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <label className="flex items-center justify-between gap-4 text-sm">
+                Time
+                <input
+                  type="time"
+                  value={value.time}
+                  onChange={(e) => set({ time: e.target.value })}
+                  className={control}
                 />
-                <span className="flex-1">
-                  {a.name}
-                  <span className="block text-xs text-muted-foreground">
-                    {a.id === 'full'
-                      ? 'Each run starts and finishes on its own'
-                      : value.engine === 'codex'
-                        ? codexAskHint
-                        : 'A run waits for you before commands and edits'}
-                  </span>
-                </span>
-              </button>
-            ))}
+              </label>
+              <p className="text-xs text-muted-foreground">
+                {/* The time box can be emptied while typing. */}
+                {value.time && `${describe(value, utcOffset)}${inYourTime(value, utcOffset)}. `}
+                Skipped if the server is off.
+              </p>
+            </div>
+            <Setting label="Bot">
+              <Picker
+                label="Bot"
+                options={botOptions(bots)}
+                value={value.botId}
+                onChange={(botId) => set({ botId })}
+                className={picker}
+                end
+              />
+            </Setting>
+            <Setting label="Engine">
+              <Picker
+                label="Engine"
+                options={engineOptions}
+                value={engine}
+                onChange={(id) => set({ engine: id as Engine, model: '', reasoning: '', speed: '' })}
+                className={picker}
+                end
+              />
+            </Setting>
+            {models?.error && (
+              <div className="px-4 py-3">
+                <Alert retry={reload}>{models.error}</Alert>
+              </div>
+            )}
+            {models && !models.error && (
+              <Setting label="Model">
+                <ModelPicker
+                  models={models.models}
+                  value={value.model}
+                  onChange={(model) =>
+                    set({
+                      model,
+                      speed: '',
+                      // A level the new model does not have goes back to its own default.
+                      reasoning: (models.models.find((m) => m.id === model)?.levels ?? []).includes(value.reasoning)
+                        ? value.reasoning
+                        : '',
+                    })
+                  }
+                  className={picker}
+                  end
+                />
+              </Setting>
+            )}
+            {!!selected?.levels.length && (
+              <Setting label="Reasoning">
+                <ReasoningPicker
+                  model={selected}
+                  value={value.reasoning}
+                  onChange={(reasoning) => set({ reasoning })}
+                  className={picker}
+                  end
+                />
+              </Setting>
+            )}
+            {!!selected?.speeds?.length && (
+              <Setting label="Speed">
+                <SpeedPicker
+                  model={selected}
+                  value={value.speed ?? ''}
+                  onChange={(speed) => set({ speed })}
+                  className={picker}
+                  end
+                />
+              </Setting>
+            )}
+            <div className="space-y-1 pb-3">
+              <Setting label="Access">
+                <Segmented
+                  label="Access"
+                  value={value.access}
+                  options={ACCESS}
+                  onChange={(access) => set({ access })}
+                />
+              </Setting>
+              <p className="px-4 text-xs text-muted-foreground">{hint}</p>
+            </div>
           </div>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          {/* The time box can be emptied while typing. */}
-          {value.time && `${describe(value, utcOffset)}${inYourTime(value, utcOffset)}. `}
-          Each run is a new chat. A run is skipped if the server is off at that time.
-        </p>
-        <div className="flex items-center gap-2">
-          {automation && (
-            <button type="button" onClick={remove} className="rounded-lg px-3 py-1.5 text-sm text-bad hover:bg-muted">
-              Delete
-            </button>
+          <ModalFooter>
+            {automation && (
+              <IconButton
+                icon={Trash2}
+                label="Delete automation"
+                onClick={() => setRemoving(true)}
+                className="mr-auto hover:text-bad!"
+              />
+            )}
+            <Button onClick={close}>Cancel</Button>
+            <Button type="submit" tone="primary" disabled={!ready}>
+              {automation ? 'Save' : 'Create'}
+            </Button>
+          </ModalFooter>
+          {removing && (
+            <Confirm
+              title="Delete automation"
+              body={`“${automation!.name}” stops running. The chats it started stay.`}
+              action="Delete"
+              onConfirm={() => deleteAutomation(automation!.id).then(close)}
+              onClose={() => setRemoving(false)}
+            />
           )}
-          <button type="button" onClick={close} className="ml-auto rounded-lg px-3 py-1.5 text-sm hover:bg-muted">
-            Cancel
-          </button>
-          <button
-            disabled={!ready}
-            className="rounded-lg bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-40"
-          >
-            {automation ? 'Save' : 'Create'}
-          </button>
-        </div>
-      </form>
-    </dialog>
+        </form>
+      )}
+    </Modal>
   );
 }
 
-// One automation: name, schedule and on/off on top, its latest run in the middle, Edit and Run now below.
+// One automation: name, schedule and on/off on top, then its latest run, and when it runs next.
 function Card({
   automation,
   open,
@@ -301,65 +323,59 @@ function Card({
   // The run started last, even when an older one was replied to since.
   const runs = chats.filter((c) => c.automationId === automation.id).sort((a, b) => b.createdAt - a.createdAt);
   const last = runs[0];
-  const fail = (err: Error) => alert(err.message);
-  const toggle = () => void saveAutomation({ ...automation, on: !automation.on }, automation.id).catch(fail);
-  const run = () => void runAutomation(automation.id).then((chat) => onOpen(chat.id), fail);
+  const toggle = () => void saveAutomation({ ...automation, on: !automation.on }, automation.id).catch(notify);
+  const run = () => void runAutomation(automation.id).then((chat) => onOpen(chat.id), notify);
   const bot = bots.find((b) => b.id === automation.botId)?.name;
   return (
-    <div className="rounded-xl border border-border bg-card p-3">
-      <div className="flex items-start gap-2">
-        <span className={`min-w-0 flex-1 ${automation.on ? '' : 'opacity-60'}`}>
-          <span className="block truncate font-medium">{automation.name}</span>
-          <span className="block text-xs text-muted-foreground">
-            {describe(automation, utcOffset)}
-            {inYourTime(automation, utcOffset)}
-            {bot && ` · ${bot}`}
-          </span>
-        </span>
+    <section aria-label={automation.name} className="border-b border-border px-4 py-3">
+      <div className="flex items-center gap-1">
+        <h2 className={`min-w-0 flex-1 truncate text-sm font-medium ${automation.on ? '' : 'text-muted-foreground'}`}>
+          {automation.name}
+        </h2>
+        <IconButton icon={Play} label="Run now" onClick={run} className="size-ctl-sm!" iconClass="size-3.5" />
+        <IconButton icon={Pencil} label="Edit" onClick={onEdit} className="size-ctl-sm!" iconClass="size-3.5" />
         <button
           role="switch"
           aria-checked={automation.on}
           aria-label={`${automation.name} on`}
+          data-tip={automation.on ? 'Pause' : 'Resume'}
           onClick={toggle}
-          className="pt-0.5"
+          className="ml-1 flex h-ctl-sm items-center rounded-full"
         >
           <Toggle on={automation.on} />
         </button>
       </div>
-      {last ? (
+      <p className="text-xs text-muted-foreground">
+        {describe(automation, utcOffset)}
+        {inYourTime(automation, utcOffset)}
+        {bot && ` · ${bot}`}
+      </p>
+      {automation.on && <p className="text-xs text-muted-foreground">{nextLabel(automation.nextAt)}</p>}
+      {last && (
         <button
           onClick={() => onOpen(last.id)}
-          className={`mt-2 block w-full rounded-lg px-2.5 py-2 text-left text-sm ${last.id === open ? 'bg-sidebar-accent' : 'bg-muted hover:bg-sidebar-accent'}`}
+          aria-current={last.id === open || undefined}
+          className="mt-2 -ml-2 flex w-[calc(100%+1rem)] items-start gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-hover aria-[current]:bg-muted"
         >
-          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            Last run ·{' '}
-            {new Date(last.createdAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}
-            {last.unread && <span className="size-1.5 rounded-full bg-accent" aria-label="Unread" />}
-            {runs.length > 1 && <span className="ml-auto">{runs.length} runs</span>}
+          <span className="grid h-4 w-3.5 shrink-0 place-items-center">
+            {last.status !== 'idle' ? (
+              <Status is={last.status} />
+            ) : last.unread ? (
+              <Status is="unread" />
+            ) : (
+              <ArrowUpRight className="size-3.5 text-muted-foreground" />
+            )}
           </span>
-          <span className="line-clamp-2">
+          <span className="line-clamp-2 min-w-0 flex-1">
             <Preview chat={last} />
           </span>
+          <span className="shrink-0 text-2xs text-muted-foreground">
+            {new Date(last.createdAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}
+            {runs.length > 1 && <span className="num block text-right">{runs.length} runs</span>}
+          </span>
         </button>
-      ) : (
-        <p className="mt-2 rounded-lg bg-muted px-2.5 py-2 text-sm text-muted-foreground">No runs yet</p>
       )}
-      <div className="mt-2 flex items-center gap-1 text-xs text-muted-foreground">
-        <span className="flex-1">{nextLabel(automation.nextAt)}</span>
-        <button
-          onClick={onEdit}
-          className="flex items-center gap-1 rounded-md px-2 py-1 hover:bg-muted hover:text-foreground"
-        >
-          <Pencil className="size-3" /> Edit
-        </button>
-        <button
-          onClick={run}
-          className="flex items-center gap-1 rounded-md px-2 py-1 hover:bg-muted hover:text-foreground"
-        >
-          <Play className="size-3" /> Run now
-        </button>
-      </div>
-    </div>
+    </section>
   );
 }
 
@@ -369,21 +385,20 @@ export function Automations({ open, onOpen }: { open?: string; onOpen: (chatId: 
   // The automation in the popup, as it was when opened, 'new' for one being made, or none.
   const [editing, setEditing] = useState<Automation | 'new'>();
   return (
-    <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 pb-3 scroll-thin">
+    <div className="min-h-0 flex-1 overflow-y-auto">
       {automations.map((a) => (
         <Card key={a.id} automation={a} open={open} onOpen={onOpen} onEdit={() => setEditing(a)} />
       ))}
-      <button
-        onClick={() => setEditing('new')}
-        className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-border py-3 text-sm text-muted-foreground hover:text-foreground"
-      >
-        <Plus className="size-4" /> New automation
-      </button>
-      {!automations.length && (
-        <p className="px-2 text-center text-sm text-muted-foreground">
-          An automation sends a message to a bot at set times. Each run is a new chat.
-        </p>
-      )}
+      <div className="flex flex-col items-center gap-3 p-4">
+        {!automations.length && (
+          <p className="pt-10 text-center text-sm text-muted-foreground">
+            Send a bot the same message at set times. Each run is a new chat.
+          </p>
+        )}
+        <Button onClick={() => setEditing('new')} className="w-full">
+          <Plus className="size-4" /> New automation
+        </Button>
+      </div>
       {editing && (
         <AutomationDialog automation={editing === 'new' ? undefined : editing} onClose={() => setEditing(undefined)} />
       )}

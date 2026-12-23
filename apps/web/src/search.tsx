@@ -1,14 +1,17 @@
 import { matcher, searchWord, type Chat, type MessageHit } from '@acobot/shared';
-import { ArrowUpRight, MessageSquare, Search, X } from 'lucide-react';
+import { MessageSquare, Search, Text, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { IconButton, Kbd, Picker, pill, Ring } from './kit';
+import { when } from './days';
 import { request, useApp, useBots } from './store';
 import { endpoint, ownerOf, scoped } from './machines';
 
 type Result = { chat: Chat; hit?: MessageHit };
+type Action = { name: string; icon: LucideIcon; run: () => void };
 export function results(chats: Chat[], bot: string, query: string, hits: MessageHit[]): Result[] {
   const visible = chats.filter((chat) => !bot || chat.botId === bot);
   const lower = query.toLowerCase();
-  const titles = lower ? visible.filter((chat) => chat.title.toLowerCase().includes(lower)) : visible.slice(0, 12);
+  const titles = lower ? visible.filter((chat) => chat.title.toLowerCase().includes(lower)) : visible.slice(0, 8);
   const byId = new Map(visible.map((chat) => [chat.id, chat]));
   return [
     ...titles.map((chat) => ({ chat })),
@@ -19,9 +22,12 @@ export function results(chats: Chat[], bot: string, query: string, hits: Message
   ];
 }
 
+// A link or a page reads as its name in a snippet, not as its address.
+const link = /!?\[([^\]]*)\]\([^)\s]*\)?/g;
+
 function mark(text: string, query: string, title = false) {
   const paint = (word: string, i: number) => (
-    <mark key={i} className="rounded-sm bg-amber-400/35 font-medium text-foreground">
+    <mark key={i} className="rounded-sm bg-accent/30 text-foreground">
       {word}
     </mark>
   );
@@ -39,16 +45,17 @@ function mark(text: string, query: string, title = false) {
   const matches = matcher(query);
   return text.split(searchWord).map((part, i) => (i % 2 && matches(part) ? paint(part, i) : part));
 }
-const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
 export function ChatSearch({
   chats,
   close,
   pick,
+  actions,
 }: {
   chats: Chat[];
   close: () => void;
   pick: (chat: string, target?: string) => void;
+  actions: Action[];
 }) {
   const { bots } = useBots();
   const { connected, machines } = useApp();
@@ -103,25 +110,42 @@ export function ChatSearch({
     () =>
       rows.map(({ chat, hit }) => ({
         title: mark(chat.title, q, true),
-        date: date.format(hit?.at ?? chat.updatedAt),
-        snippet: hit && mark(hit.snippet, q),
+        date: when(hit?.at ?? chat.updatedAt),
+        snippet: hit && mark(hit.snippet.replace(link, '$1'), q),
       })),
     [rows, q],
   );
-  const active = Math.min(selected, rows.length - 1);
+  // Places to go and things to do, under the chats until the words say which one is meant.
+  const lower = q.toLowerCase();
+  const doable = actions.filter((x) => x.name.toLowerCase().includes(lower));
+  const total = rows.length + doable.length;
+  const active = Math.min(selected, total - 1);
+  const run = (i: number) => {
+    if (i < rows.length) return open(rows[i]);
+    modal.current?.close();
+    doable[i - rows.length].run();
+  };
   function open({ chat, hit }: Result) {
     modal.current?.close();
     pick(chat.id, hit ? hit.at + ':' + hit.id : undefined);
   }
-  const status = !q
-    ? 'Recent chats'
-    : hits === undefined
-      ? 'Searching messages…'
-      : hits === null
-        ? 'Could not search messages. Try again.'
-        : rows.length
-          ? rows.length + ' matches'
-          : 'No matching chats or messages.';
+  const searching = !!q && hits === undefined;
+  const status =
+    hits === null
+      ? 'Could not search messages. Try again.'
+      : q && !searching && !total
+        ? 'No matching chats or messages.'
+        : '';
+  const option = (i: number) => ({
+    role: 'option',
+    id: id + '-' + i,
+    tabIndex: -1,
+    'aria-selected': i === active,
+    onMouseMove: () => i !== selected && setSelected(i),
+    onClick: () => run(i),
+    className: 'flex w-full gap-3 rounded-md px-2.5 py-2 text-left text-sm aria-selected:bg-muted max-md:py-2.5',
+  });
+  const heading = 'px-2.5 pt-2 pb-1 text-2xs text-muted-foreground';
   return (
     <dialog
       ref={modal}
@@ -130,111 +154,119 @@ export function ChatSearch({
       onClick={(e) => {
         if (e.target === e.currentTarget) modal.current?.close();
       }}
-      className="fixed top-[max(2dvh,env(safe-area-inset-top))] mx-auto flex max-h-[88dvh] w-[calc(100%-1rem)] max-w-xl flex-col overflow-hidden rounded-2xl border border-border bg-background text-foreground shadow-xl backdrop:bg-black/40 md:top-[12dvh] md:max-h-[72dvh]"
+      className="fixed top-0 mx-auto flex h-dvh max-h-none w-full max-w-none flex-col overflow-hidden bg-card pt-[env(safe-area-inset-top)] text-base text-foreground backdrop:bg-black/60 md:top-[12dvh] md:h-auto md:max-h-[68dvh] md:max-w-xl md:rounded-lg md:border md:border-border md:shadow-float"
     >
-      <div className="flex shrink-0 items-center gap-3 px-4 py-2">
-        <Search className="size-5 shrink-0 text-muted-foreground" />
+      <div className="flex h-bar shrink-0 items-center gap-3 border-b border-border pr-2 pl-4">
+        {searching ? (
+          <Ring label="Searching messages" className="size-4 text-muted-foreground" />
+        ) : (
+          <Search className="size-4 shrink-0 text-muted-foreground" />
+        )}
         <input
           role="combobox"
           aria-label="Search chats and messages"
           aria-controls={id}
           aria-activedescendant={active >= 0 ? id + '-' + active : undefined}
-          aria-expanded={!!rows.length}
+          aria-expanded={!!total}
           aria-autocomplete="list"
           autoComplete="off"
           maxLength={200}
           placeholder="Search chats and messages"
           value={query}
-          className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground"
+          className="min-w-0 flex-1 bg-transparent placeholder:text-muted-foreground"
           onChange={(e) => {
             setQuery(e.target.value);
             setSelected(0);
           }}
           onKeyDown={(e) => {
-            if (!rows.length || e.nativeEvent.isComposing) return;
+            if (!total || e.nativeEvent.isComposing) return;
             if (e.key === 'Enter') {
               e.preventDefault();
-              open(rows[active]);
+              run(active);
               return;
             }
             if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
             e.preventDefault();
-            const next = (active + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+            const next = (active + (e.key === 'ArrowDown' ? 1 : -1) + total) % total;
             setSelected(next);
-            list.current?.children[next]?.scrollIntoView({ block: 'nearest' });
+            list.current?.querySelectorAll('[role=option]')[next]?.scrollIntoView({ block: 'nearest' });
           }}
         />
-        <button
-          aria-label="Close search"
+        {names.size > 1 && (
+          <Picker
+            label="Filter by bot"
+            options={[{ id: '', name: 'All bots' }, ...[...names].map(([id, name]) => ({ id, name }))]}
+            value={bot}
+            onChange={(next) => {
+              setBot(next);
+              setSelected(0);
+            }}
+            className={`${pill} max-w-32`}
+            end
+          />
+        )}
+        <IconButton
+          icon={X}
+          label="Close search"
+          data-tip={undefined}
           onClick={() => modal.current?.close()}
-          className="grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted"
-        >
-          <X className="size-5" />
-        </button>
+          className="md:hidden"
+        />
       </div>
-      <div className="flex shrink-0 items-center justify-between gap-2 border-y border-border bg-sidebar px-4 py-2 text-xs text-muted-foreground">
-        <div role="status">{status}</div>
-        <select
-          aria-label="Filter by bot"
-          className="max-w-1/2 rounded-lg border border-border bg-background px-2 py-1.5 text-foreground"
-          value={bot}
-          onChange={(e) => {
-            setBot(e.target.value);
-            setSelected(0);
-          }}
-        >
-          <option value="">All bots</option>
-          {[...names].map(([id, name]) => (
-            <option key={id} value={id}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </div>
+      <p role="status" className={status ? 'px-4 py-6 text-center text-sm text-muted-foreground' : 'sr-only'}>
+        {status || (q && !searching ? rows.length + ' matches' : '')}
+      </p>
       <div
         ref={list}
         id={id}
         key={url}
         role="listbox"
         aria-label="Search results"
-        className="min-h-0 overflow-y-auto overscroll-contain p-1.5 scroll-thin"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5"
       >
-        {rows.map(({ chat, hit }, i) => (
-          <button
-            role="option"
-            key={JSON.stringify([chat.id, hit?.id])}
-            id={id + '-' + i}
-            tabIndex={-1}
-            aria-selected={i === active}
-            onMouseMove={() => setSelected(i)}
-            onClick={() => open(rows[i])}
-            className="flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left text-sm aria-selected:bg-muted"
-          >
-            {hit ? (
-              <ArrowUpRight className="mt-0.5 size-4 shrink-0 text-accent" />
-            ) : (
-              <MessageSquare className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-            )}
-            <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-2">
-                <span className="flex-1 truncate font-medium">
-                  {machines.length > 0 && `${machines.find((m) => m.id === ownerOf(chat.id))?.host ?? 'Local'} · `}
-                  {labels[i].title}
+        {!q && rows.length > 0 && <p className={heading}>Recent</p>}
+        {rows.map(({ chat, hit }, i) => {
+          const machine = ownerOf(chat.id);
+          const Icon = hit ? Text : MessageSquare;
+          return (
+            <button key={JSON.stringify([chat.id, hit?.id])} {...option(i)}>
+              <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-2">
+                  <span className="flex-1 truncate">
+                    {machine && `${machines.find((m) => m.id === machine)?.host} · `}
+                    {labels[i].title}
+                  </span>
+                  <span className="text-2xs text-muted-foreground">{labels[i].date}</span>
                 </span>
-                <span className="text-xs text-muted-foreground">{labels[i].date}</span>
+                {hit && (
+                  <span className="mt-0.5 line-clamp-2 text-xs wrap-anywhere text-muted-foreground">
+                    {hit.by === 'user' ? 'You: ' : ''}
+                    {labels[i].snippet}
+                  </span>
+                )}
               </span>
-              {hit && (
-                <span className="mt-1 block wrap-anywhere text-foreground/80">
-                  <span className="mr-1 font-medium text-muted-foreground">{hit.by === 'user' ? 'You' : 'Bot'} ·</span>
-                  {labels[i].snippet}
-                </span>
-              )}
-            </span>
+            </button>
+          );
+        })}
+        {doable.length > 0 && <p className={heading}>Actions</p>}
+        {doable.map(({ name, icon: Icon }, i) => (
+          <button key={name} {...option(rows.length + i)}>
+            <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+            {name}
           </button>
         ))}
       </div>
-      <div className="hidden shrink-0 border-t border-border px-4 py-3 text-xs text-muted-foreground md:block">
-        ↑ ↓ Select &nbsp; ↵ Open &nbsp; Esc Close
+      <div className="hidden h-9 shrink-0 items-center gap-4 border-t border-border px-4 text-2xs text-muted-foreground md:flex">
+        <span className="space-x-1">
+          <Kbd>↑</Kbd> <Kbd>↓</Kbd> <span>Select</span>
+        </span>
+        <span className="space-x-1">
+          <Kbd>↵</Kbd> <span>Open</span>
+        </span>
+        <span className="space-x-1">
+          <Kbd>Esc</Kbd> <span>Close</span>
+        </span>
       </div>
     </dialog>
   );

@@ -5,6 +5,14 @@ export const dayOf = (at: number) => new Date(at).toDateString();
 
 export const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format;
 
+const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
+export const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+// The shortest way to say when, for a list: the time today, then the weekday, then the date.
+export function when(at: number, now = Date.now()) {
+  if (dayOf(at) === dayOf(now)) return clock(at);
+  return (now - at < 6 * 86_400_000 ? weekday : shortDate).format(at);
+}
+
 // Rows cut into days. Each day gets its own date pill in the chat.
 export function byDay<T extends { at: number }>(rows: T[]): T[][] {
   const days: T[][] = [];

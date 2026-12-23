@@ -17,7 +17,6 @@ import {
   CornerLeftUp,
   ExternalLink,
   LayoutTemplate,
-  Loader2,
   MessageSquare,
   MessageSquarePlus,
   X,
@@ -32,6 +31,7 @@ import {
   useState,
   type KeyboardEvent,
 } from 'react';
+import { Alert, Button, field, IconButton, iconButton, Ring } from './kit';
 import { endpoint, useOwner } from './machines';
 import { request } from './store';
 
@@ -41,7 +41,7 @@ export const Artifacts = createContext<{ list: Artifact[]; open: (id: string) =>
 export const InMessage = createContext<Pick<Extract<Item, { kind: 'message' }>, 'artifacts' | 'live'>>({});
 
 const SANDBOX = 'allow-scripts allow-popups';
-const cardSize = 'my-1 block w-72 max-w-full overflow-hidden rounded-xl border border-border bg-card';
+const cardSize = 'my-1 block w-72 max-w-full overflow-hidden rounded-lg border border-border bg-card';
 
 export function ArtifactCard({ id, name }: { id?: string; name?: string }) {
   const owner = useOwner();
@@ -50,8 +50,8 @@ export function ArtifactCard({ id, name }: { id?: string; name?: string }) {
   const title = artifact?.title ?? name;
   const count = artifact?.comments.length ?? 0;
   return (
-    <span className={`relative ${cardSize} ${artifact ? 'hover:border-muted-foreground' : 'animate-pulse'}`}>
-      <span className="block h-40 overflow-hidden border-b border-border bg-white">
+    <span className={`relative ${cardSize} ${artifact ? 'hover:border-strong' : ''}`}>
+      <span className={`block h-40 overflow-hidden border-b border-border ${artifact ? 'bg-white' : 'bg-muted'}`}>
         {artifact && (
           // The whole page, a quarter of its size.
           <iframe
@@ -69,7 +69,7 @@ export function ArtifactCard({ id, name }: { id?: string; name?: string }) {
         <LayoutTemplate className="size-4 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate">{title}</span>
         {count > 0 && (
-          <span className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
+          <span className="num flex items-center gap-1 text-xs text-muted-foreground">
             <MessageSquare className="size-3.5" />
             {count}
           </span>
@@ -80,7 +80,7 @@ export function ArtifactCard({ id, name }: { id?: string; name?: string }) {
           type="button"
           aria-label={`Open ${title}`}
           onClick={() => open(artifact.id)}
-          className="absolute inset-0 rounded-xl"
+          className="absolute inset-0 rounded-lg -outline-offset-2"
         />
       )}
     </span>
@@ -95,7 +95,7 @@ export function Batch({ batch }: { batch: NonNullable<Extract<Item, { kind: 'mes
       <button
         type="button"
         onClick={() => open(batch.artifact)}
-        className="flex max-w-full items-center gap-1.5 text-xs opacity-70 hover:opacity-100"
+        className="mb-1 flex max-w-full items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
       >
         <LayoutTemplate className="size-3.5 shrink-0" />
         <span className="truncate">{batch.title}</span>
@@ -144,11 +144,13 @@ const Outline = ({ at, strong }: { at: Box | null; strong?: boolean }) =>
   at && (
     <div
       style={{ left: at.x - 3, top: at.y - 3, width: at.width + 6, height: at.height + 6 }}
-      className={`absolute rounded-md border-2 border-warn ${strong ? 'bg-warn/20' : 'bg-warn/10'}`}
+      className={`absolute rounded-sm border-2 border-accent ${strong ? 'bg-accent/20' : 'bg-accent/10'}`}
     />
   );
 
-const icon = 'grid size-10 shrink-0 place-items-center rounded-full hover:bg-muted md:size-9';
+// Comments are drawn over the page in the accent color, the only one the page is sure not to be mistaken for.
+const badge =
+  'num grid size-5 shrink-0 place-items-center rounded-full bg-accent text-2xs font-medium text-accent-foreground';
 
 export function ArtifactPanel({ artifact, chat, onClose }: { artifact: Artifact; chat: Chat; onClose: () => void }) {
   const { id, title, version, comments } = artifact;
@@ -253,20 +255,17 @@ export function ArtifactPanel({ artifact, chat, onClose }: { artifact: Artifact;
       className={
         docked
           ? 'border-t border-border p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]'
-          : 'pointer-events-auto absolute w-80 rounded-xl border border-border bg-card p-3 shadow-xl'
+          : 'pointer-events-auto absolute w-80 rounded-lg border border-border bg-card p-3 shadow-float'
       }
     >
-      <div className="mb-2 flex items-center gap-1 text-sm font-medium">
-        <span className="min-w-0 flex-1 truncate">Annotate &lt;{anchor.tag}&gt;</span>
-        <button
-          type="button"
-          aria-label="Select the parent"
-          title="Select the parent"
+      <div className="mb-2 flex items-center gap-1">
+        <code className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">&lt;{anchor.tag}&gt;</code>
+        <IconButton
+          icon={CornerLeftUp}
+          label="Select the parent"
           onClick={() => tell({ parent: true })}
-          className="-my-1 grid size-9 place-items-center rounded-full text-muted-foreground hover:bg-muted md:size-7"
-        >
-          <CornerLeftUp className="size-4" />
-        </button>
+          className="-my-1.5"
+        />
       </div>
       <textarea
         aria-label="Comment"
@@ -280,18 +279,14 @@ export function ArtifactPanel({ artifact, chat, onClose }: { artifact: Artifact;
         }}
         maxLength={COMMENT_MAX}
         rows={3}
-        className="block w-full resize-none rounded-lg border border-border bg-background px-3 py-2 text-base outline-none focus:border-warn md:text-sm"
+        placeholder="What should change?"
+        className={`block w-full resize-none py-2 ${field}`}
       />
-      <div className="mt-2 flex justify-end gap-2 text-sm">
-        <button type="button" onClick={dismiss} className="h-9 rounded-lg px-3 hover:bg-muted">
-          Cancel
-        </button>
-        <button
-          disabled={busy || !draft.trim()}
-          className="h-9 rounded-lg bg-warn px-3 font-medium text-black disabled:opacity-40"
-        >
+      <div className="mt-2 flex justify-end gap-2">
+        <Button onClick={dismiss}>Cancel</Button>
+        <Button type="submit" tone="primary" disabled={busy || !draft.trim()}>
           Queue
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -300,32 +295,28 @@ export function ArtifactPanel({ artifact, chat, onClose }: { artifact: Artifact;
     <aside
       aria-label={title}
       onKeyDown={onKeyDown}
-      className="fixed inset-0 z-20 flex flex-col bg-background pt-[env(safe-area-inset-top)] transition-transform duration-200 motion-reduce:transition-none max-lg:starting:translate-x-full lg:static lg:w-[clamp(30rem,50vw,72rem)] lg:shrink-0 lg:border-l lg:border-border"
+      className="fixed inset-0 z-20 flex flex-col bg-background pt-[env(safe-area-inset-top)] transition-transform duration-200 ease-out motion-reduce:transition-none starting:translate-x-full lg:static lg:w-[clamp(30rem,50vw,72rem)] lg:shrink-0 lg:border-l lg:border-border"
     >
-      <header className="flex h-14 shrink-0 items-center gap-1 border-b border-border px-2 pl-4">
-        <h2 className="min-w-0 flex-1 truncate font-medium">{title}</h2>
-        <button
-          aria-label="Comment"
-          title="Comment on an element"
+      <header className="flex h-bar shrink-0 items-center gap-1 border-b border-border pr-2 pl-4">
+        <h2 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h2>
+        <IconButton
+          icon={MessageSquarePlus}
+          label="Comment on an element"
           aria-pressed={picking}
           onClick={() => setPicking(!picking)}
-          className={`${icon} pointer-coarse:hidden ${picking ? 'bg-warn/20 text-warn' : ''}`}
-        >
-          <MessageSquarePlus className="size-4.5" />
-        </button>
+          className="pointer-coarse:hidden aria-pressed:bg-accent/15! aria-pressed:text-accent!"
+        />
         <a
           href={url}
           target="_blank"
           rel="noopener"
           aria-label="Open in a new tab"
-          title="Open in a new tab"
-          className={icon}
+          data-tip="Open in a new tab"
+          className={iconButton}
         >
-          <ExternalLink className="size-4.5" />
+          <ExternalLink className="size-ico" />
         </a>
-        <button aria-label="Close" onClick={onClose} className={icon}>
-          <X className="size-4.5" />
-        </button>
+        <IconButton icon={X} label="Close" onClick={onClose} />
       </header>
 
       <div className="relative min-h-0 flex-1 overflow-hidden bg-white">
@@ -343,7 +334,7 @@ export function ArtifactPanel({ artifact, chat, onClose }: { artifact: Artifact;
           {!open && view.hovered && (
             <span
               style={{ left: Math.max(2, view.hovered.x - 3), top: Math.max(2, view.hovered.y - 24) }}
-              className="absolute rounded bg-warn px-1.5 font-mono text-[11px] leading-4.5 text-black"
+              className="absolute rounded-sm bg-accent px-1.5 font-mono text-2xs text-accent-foreground"
             >
               {view.tag}
             </span>
@@ -356,7 +347,7 @@ export function ArtifactPanel({ artifact, chat, onClose }: { artifact: Artifact;
                 <span
                   key={comment.id}
                   style={{ left: Math.max(0, at.x - 10), top: Math.max(0, at.y - 10) }}
-                  className={`absolute grid size-5 place-items-center rounded-full bg-warn text-[11px] font-semibold text-black shadow ${taken(comment) ? 'opacity-50' : ''}`}
+                  className={`absolute ${badge} ${taken(comment) ? 'opacity-50' : ''}`}
                 >
                   {i + 1}
                 </span>
@@ -369,9 +360,9 @@ export function ArtifactPanel({ artifact, chat, onClose }: { artifact: Artifact;
 
       {docked && composer}
       {error && (
-        <p role="alert" className="border-t border-border px-4 py-2 text-sm text-bad">
-          {error}
-        </p>
+        <div className="border-t border-border px-4 py-2">
+          <Alert>{error}</Alert>
+        </div>
       )}
       {!(docked && open) && (
         <footer
@@ -383,58 +374,51 @@ export function ArtifactPanel({ artifact, chat, onClose }: { artifact: Artifact;
           {listed && comments.length > 0 && (
             <ol className="max-h-[40dvh] overflow-y-auto border-b border-border py-1 scroll-thin">
               {comments.map((comment, i) => (
-                <li key={comment.id} className="flex items-start gap-1 pr-2 text-sm hover:bg-muted">
+                <li key={comment.id} className="flex items-start gap-1 pr-2 text-sm hover:bg-hover">
                   <button
                     onClick={() => tell({ show: comment.selector })}
                     className="flex min-w-0 flex-1 items-start gap-2.5 py-2.5 pl-4 text-left"
                   >
-                    <span className="grid size-5 shrink-0 place-items-center rounded-full bg-warn text-[11px] font-semibold text-black">
-                      {i + 1}
-                    </span>
+                    <span className={badge}>{i + 1}</span>
                     <span className="min-w-0 wrap-anywhere whitespace-pre-wrap">{comment.text}</span>
                   </button>
                   {!taken(comment) && (
-                    <button
-                      aria-label={`Remove comment ${i + 1}`}
+                    <IconButton
+                      icon={X}
+                      label={`Remove comment ${i + 1}`}
                       onClick={() => void run(`comments/${comment.id}/delete`, {})}
-                      className="grid size-10 shrink-0 place-items-center rounded-full text-muted-foreground hover:text-foreground"
-                    >
-                      <X className="size-4" />
-                    </button>
+                      className="my-1"
+                    />
                   )}
                 </li>
               ))}
             </ol>
           )}
           {comments.length > 0 && (
-            <div className="flex h-14 items-center gap-2 px-2">
+            <div className="flex h-bar items-center gap-2 px-2">
               <button
                 aria-expanded={listed}
                 aria-label={`${comments.length} ${comments.length === 1 ? 'comment' : 'comments'}`}
                 onClick={() => setListed(!listed)}
-                className="flex h-10 items-center gap-2 rounded-lg px-2 text-sm tabular-nums hover:bg-muted"
+                className="num flex h-ctl items-center gap-2 rounded-md px-2 text-sm hover:bg-muted"
               >
                 <MessageSquare className="size-4" />
                 {comments.length}
-                <ChevronDown className={`size-4 text-muted-foreground ${listed ? '' : 'rotate-180'}`} />
+                <ChevronDown className={`size-3.5 text-muted-foreground ${listed ? '' : 'rotate-180'}`} />
               </button>
               <span className="flex-1" />
               {working &&
                 (chat.status === 'needs' ? (
-                  <button onClick={onClose} className="h-9 rounded-lg px-3 text-sm text-warn hover:bg-muted lg:hidden">
+                  <Button tone="ghost" onClick={onClose} className="text-warn! lg:hidden">
                     Answer in chat
-                  </button>
+                  </Button>
                 ) : (
-                  <Loader2 aria-label="Editing" className="mx-2 size-4 animate-spin text-muted-foreground" />
+                  <Ring label="Editing" className="mx-2 size-4 text-muted-foreground" />
                 ))}
               {!working && (
-                <button
-                  disabled={busy}
-                  onClick={send}
-                  className="flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground disabled:opacity-40"
-                >
+                <Button tone="primary" disabled={busy} onClick={send}>
                   <ArrowUp className="size-4" /> Send {comments.length}
-                </button>
+                </Button>
               )}
             </div>
           )}

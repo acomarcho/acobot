@@ -72,7 +72,7 @@ export function ShownFile({ src, alt, ...rest }: ComponentProps<'img'>) {
   if (owner && src.startsWith(shownPrefix())) src = endpoint(owner, src.slice(location.origin.length));
   const path = pathOf(src);
   const kind = path.split('.').at(-1)?.toLowerCase();
-  const frame = 'block w-full max-w-3xl rounded-md border border-border';
+  const frame = 'block w-full max-w-3xl rounded-lg border border-border';
   if (kind === 'html' || kind === 'htm') {
     // Whether it is an artifact is known once the message is complete. Until then only its card's place is held.
     if (live || artifacts?.[path]) return <ArtifactCard id={artifacts?.[path]} name={alt} />;
@@ -84,7 +84,12 @@ export function ShownFile({ src, alt, ...rest }: ComponentProps<'img'>) {
           sandbox="allow-scripts allow-popups"
           className={`${frame} h-[28rem] bg-white`}
         />
-        <a href={src} target="_blank" rel="noopener" className="text-xs text-muted-foreground underline">
+        <a
+          href={src}
+          target="_blank"
+          rel="noopener"
+          className="mt-1 inline-block text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+        >
           Open in a new tab
         </a>
       </span>
@@ -92,7 +97,7 @@ export function ShownFile({ src, alt, ...rest }: ComponentProps<'img'>) {
   }
   return (
     <span className="my-1 block">
-      <Picture src={src} alt={alt} className="w-full bg-card" />
+      <Picture src={src} alt={alt} className="rounded-lg border border-border bg-card" />
     </span>
   );
 }

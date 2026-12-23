@@ -6,30 +6,448 @@ import {
   type MemorySettings,
   VOICE_PATH,
   type Bot,
+  type Machine,
   type NewBot,
-  type Settings as Defaults,
   type VoiceModels,
 } from '@acobot/shared';
 import { createFileRoute, Link } from '@tanstack/react-router';
-import { ArrowLeft, Bot as BotIcon, Check, ChevronRight, Plus } from 'lucide-react';
+import {
+  ArrowLeft,
+  Bot as BotIcon,
+  Boxes,
+  ChevronRight,
+  Download,
+  Mic,
+  Monitor,
+  Moon,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Sun,
+  Trash2,
+  type LucideIcon,
+} from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
+import {
+  Alert,
+  Button,
+  Confirm,
+  field,
+  IconButton,
+  iconButton,
+  input,
+  notify,
+  Picker,
+  Ring,
+  Segmented,
+  Toggle,
+} from '../kit';
 import { request, useApp, useBots, useModels, useProviders } from '../store';
-import type { Machine } from '@acobot/shared';
-import { ModelPicker, SearchBox, Toggle } from '../ui';
+import { EngineLogo, engineOptions, ModelPicker, useTheme } from '../ui';
 
-export const Route = createFileRoute('/settings')({ component: Settings });
+const SECTIONS = [
+  { id: 'general', name: 'General', icon: SlidersHorizontal, view: General },
+  { id: 'models', name: 'Models', icon: Boxes, view: Models },
+  { id: 'bots', name: 'Bots', icon: BotIcon, view: Bots },
+  { id: 'dictation', name: 'Dictation', icon: Mic, view: Dictation },
+  { id: 'machines', name: 'Machines', icon: Monitor, view: Machines },
+] as const satisfies { id: string; name: string; icon: LucideIcon; view: () => ReactNode }[];
+type Section = (typeof SECTIONS)[number]['id'];
 
-function Section({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
+// `?s=` is the section on screen.
+export const Route = createFileRoute('/settings')({
+  validateSearch: (s: Record<string, unknown>): { s?: Section } => ({ s: SECTIONS.find((x) => x.id === s.s)?.id }),
+  component: Settings,
+});
+
+function Settings() {
+  const { s = 'general' } = Route.useSearch();
+  const View = SECTIONS.find((x) => x.id === s)!.view;
   return (
-    <section className="mx-auto max-w-xl px-4 py-4">
-      <h2 className="font-medium">{title}</h2>
-      <p className="mt-0.5 mb-3 text-sm text-muted-foreground">{hint}</p>
-      {children}
+    <div className="flex h-full flex-col pt-[env(safe-area-inset-top)] md:flex-row">
+      <aside className="shrink-0 bg-sidebar max-md:border-b max-md:border-border md:w-74 md:border-r md:border-border">
+        <header className="flex h-bar items-center gap-1 px-2">
+          <Link to="/" aria-label="Back" data-tip="Back" className={iconButton}>
+            <ArrowLeft className="size-ico" />
+          </Link>
+          <h1 className="px-1 text-sm font-medium">Settings</h1>
+        </header>
+        <nav className="flex gap-0.5 overflow-x-auto px-2 pb-2 [scrollbar-width:none] md:flex-col md:pt-2">
+          {SECTIONS.map(({ id, name, icon: Icon }) => (
+            <Link
+              key={id}
+              to="/settings"
+              search={{ s: id }}
+              replace
+              aria-current={id === s ? 'page' : undefined}
+              className="flex h-ctl shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm text-muted-foreground hover:bg-hover hover:text-foreground max-md:px-2 aria-[current=page]:bg-muted aria-[current=page]:text-foreground"
+            >
+              <Icon className="size-4 shrink-0 max-md:hidden" />
+              {name}
+            </Link>
+          ))}
+        </nav>
+      </aside>
+      <main className="min-h-0 min-w-0 flex-1 overflow-y-auto scroll-thin [scrollbar-gutter:stable_both-edges]">
+        <div className="mx-auto max-w-2xl space-y-8 px-4 pt-6 pb-[max(3rem,env(safe-area-inset-bottom))] md:px-8 md:pt-14">
+          <View key={s} />
+        </div>
+      </main>
+    </div>
+  );
+}
+
+// ---------- Rows ----------
+
+// A card of rows with its name above it.
+function Group({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section>
+      <div className="mb-2 flex min-h-ctl-sm items-end justify-between gap-2">
+        <h2 className="text-sm font-medium">{title}</h2>
+        {action}
+      </div>
+      <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">{children}</div>
     </section>
   );
 }
 
-const field = 'w-full rounded-lg border border-border bg-background px-3 py-2 text-base outline-none md:text-sm';
+const rowClass = 'flex min-h-14 items-center gap-3 px-4 py-2.5 text-sm';
+
+// One setting: its name, and one line only where the name is not enough, on the left. The control on the right.
+function Row({
+  icon,
+  label,
+  hint,
+  children,
+}: {
+  icon?: ReactNode;
+  label: ReactNode;
+  hint?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <div className={rowClass}>
+      {icon && <span className="shrink-0 text-muted-foreground">{icon}</span>}
+      <span className="min-w-0 flex-1">
+        <span className="block md:truncate">{label}</span>
+        {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
+      </span>
+      {children}
+    </div>
+  );
+}
+const Rest = () => (
+  <div className={`${rowClass} late text-muted-foreground`}>
+    <Ring label="Loading" />
+  </div>
+);
+const Notice = ({ children }: { children: ReactNode }) => <div className="px-4 py-3">{children}</div>;
+const control = 'w-48 max-md:w-44';
+const picker = `flex items-center gap-2 text-left ${input} ${control}`;
+
+const Switch = ({ on, label, onClick }: { on: boolean; label: string; onClick: () => void }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={on}
+    aria-label={label}
+    onClick={onClick}
+    className="rounded-full py-2"
+  >
+    <Toggle on={on} />
+  </button>
+);
+
+// ---------- General ----------
+
+const harnessPath = '/api/settings/harness';
+
+// The engine new chats start on. Undefined while it loads.
+function useDefaultEngine() {
+  const [engine, setEngine] = useState<Engine>();
+  const [error, setError] = useState('');
+  const load = () =>
+    void request<{ engine: Engine }>(harnessPath).then(
+      (saved) => (setError(''), setEngine(saved.engine)),
+      (err: Error) => setError(err.message),
+    );
+  useEffect(load, []);
+  const save = (value: Engine) =>
+    request(harnessPath, { engine: value }).then(
+      () => setEngine(value),
+      (err: Error) => notify(err),
+    );
+  return { engine, error, load, save };
+}
+
+function General() {
+  const { dark, setDark } = useTheme();
+  const harness = useDefaultEngine();
+  const { models, setDefault } = useModels(harness.engine);
+  const access = models?.defaultAccess;
+  const mode = ACCESS.find((a) => a.id === access);
+  return (
+    <>
+      <Group title="Appearance">
+        <Row label="Theme">
+          <Segmented
+            label="Theme"
+            value={dark ? 'dark' : 'light'}
+            onChange={(id) => setDark(id === 'dark')}
+            options={[
+              { id: 'dark', name: 'Dark', icon: Moon },
+              { id: 'light', name: 'Light', icon: Sun },
+            ]}
+          />
+        </Row>
+      </Group>
+      <Group title="New chats">
+        {harness.error ? (
+          <Notice>
+            <Alert retry={harness.load}>{harness.error}</Alert>
+          </Notice>
+        ) : (
+          <Row label="Engine">
+            <Picker
+              label="Default engine"
+              options={engineOptions}
+              value={harness.engine ?? ''}
+              disabled={!harness.engine}
+              onChange={(id) => void harness.save(id as Engine)}
+              className={picker}
+              end
+            />
+          </Row>
+        )}
+        <Row label="Access" hint={mode && (harness.engine === 'codex' && mode.id === 'ask' ? codexAskHint : mode.hint)}>
+          <Segmented
+            label="Default access"
+            value={access}
+            options={ACCESS}
+            onChange={(id) => void setDefault({ defaultAccess: id }).catch(notify)}
+          />
+        </Row>
+      </Group>
+    </>
+  );
+}
+
+// ---------- Models ----------
+
+function DefaultModel({ engine }: { engine: Engine }) {
+  const { models, setDefault, reload } = useModels(engine);
+  return (
+    <Row
+      icon={<EngineLogo engine={engine} />}
+      label={ENGINES[engine]}
+      hint={models?.error && <Alert retry={reload}>{models.error}</Alert>}
+    >
+      {!models ? (
+        <Ring label="Loading" className="late size-4 text-muted-foreground" />
+      ) : (
+        !models.error && (
+          <ModelPicker
+            models={models.models}
+            value={models.default}
+            onChange={(id) => void setDefault({ defaultModel: id }).catch(notify)}
+            className={picker}
+            end
+          />
+        )
+      )}
+    </Row>
+  );
+}
+
+function Models() {
+  const { reload } = useModels('opencode');
+  return (
+    <>
+      <Group title="Default model">
+        {(Object.keys(ENGINES) as Engine[]).map((engine) => (
+          <DefaultModel key={engine} engine={engine} />
+        ))}
+      </Group>
+      <Providers onChange={reload} />
+    </>
+  );
+}
+
+type Named = { id: string; name: string };
+const matches = (p: Named, words: string[]) => words.every((w) => `${p.name} ${p.id}`.toLowerCase().includes(w));
+
+// The key being typed for a provider.
+function KeyForm({
+  provider,
+  onConnect,
+  onClose,
+}: {
+  provider: Named;
+  onConnect: (id: string, key: string) => Promise<unknown>;
+  onClose: () => void;
+}) {
+  const [key, setKey] = useState('');
+  const [saving, setSaving] = useState(false);
+  const connect = () => {
+    setSaving(true);
+    onConnect(provider.id, key)
+      .then(onClose, notify)
+      .finally(() => setSaving(false));
+  };
+  return (
+    <form onSubmit={(e) => (e.preventDefault(), connect())} className="space-y-3 p-4">
+      <p className="text-sm font-medium">{provider.name}</p>
+      <input
+        aria-label="Key"
+        type="password"
+        autoComplete="off"
+        autoFocus
+        placeholder="API key"
+        value={key}
+        onChange={(e) => setKey(e.target.value)}
+        className={`w-full ${input}`}
+      />
+      <div className="flex items-center justify-end gap-2">
+        <p className="mr-auto text-xs text-muted-foreground">Stays on this machine</p>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button type="submit" tone="primary" disabled={saving || !key.trim()}>
+          Connect
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+// Searches OpenCode's catalog for a provider to add. One already in use is pointed to instead of found again.
+function FindProvider({
+  catalog,
+  added,
+  onPick,
+  onClose,
+}: {
+  catalog: Named[];
+  added: Named[];
+  onPick: (provider: Named) => void;
+  onClose: () => void;
+}) {
+  const [q, setQ] = useState('');
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = catalog.filter((p) => matches(p, words)).slice(0, 8);
+  const already = added.find((p) => matches(p, words));
+  return (
+    <div>
+      <div className="flex h-12 items-center gap-2.5 border-b border-border pr-2 pl-4">
+        <Search className="size-4 shrink-0 text-muted-foreground" />
+        <input
+          autoFocus
+          aria-label="Find a provider"
+          placeholder="Find a provider"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          className="min-w-0 flex-1 bg-transparent text-sm placeholder:text-muted-foreground max-md:text-base"
+        />
+        <Button tone="ghost" small onClick={onClose}>
+          Cancel
+        </Button>
+      </div>
+      <div className="p-2">
+        {found.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            onClick={() => onPick(p)}
+            className="block h-ctl w-full rounded-md px-2 text-left text-sm hover:bg-hover"
+          >
+            {p.name}
+          </button>
+        ))}
+        {words.length > 0 && !found.length && (
+          <p className="px-2 py-1.5 text-sm text-muted-foreground">
+            {already ? `${already.name} is already added.` : 'No provider by that name.'}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// OpenCode's providers in use, each shown in the model picker or not, and a way to add one from its catalog. A
+// provider without a key gets one here too.
+function Providers({ onChange }: { onChange: () => void }) {
+  const { providers, connect, hide, remove } = useProviders(onChange);
+  // The search, or the provider a key is being typed for.
+  const [open, setOpen] = useState<'find' | Named>();
+  const [removing, setRemoving] = useState<Named>();
+  const close = () => setOpen(undefined);
+  const typing = typeof open === 'object' ? open : undefined;
+  return (
+    <Group
+      title="OpenCode providers"
+      action={
+        <Button small disabled={!providers} onClick={() => setOpen('find')}>
+          <Plus className="size-3.5" /> Add
+        </Button>
+      }
+    >
+      {open === 'find' && providers && (
+        <FindProvider catalog={providers.catalog} added={providers.connected} onPick={setOpen} onClose={close} />
+      )}
+      {typing && !providers?.connected.some((p) => p.id === typing.id) && (
+        <KeyForm provider={typing} onConnect={connect} onClose={close} />
+      )}
+      {!providers && <Rest />}
+      {providers?.connected.map((p) =>
+        typing?.id === p.id ? (
+          <KeyForm key={p.id} provider={p} onConnect={connect} onClose={close} />
+        ) : (
+          <Row
+            key={p.id}
+            label={p.name}
+            hint={
+              <>
+                {p.models} {p.models === 1 ? 'model' : 'models'}
+                {!p.key && <span className="text-warn"> · No key</span>}
+              </>
+            }
+          >
+            {!p.key && (
+              <Button small onClick={() => setOpen(p)}>
+                Add key
+              </Button>
+            )}
+            {p.removable && (
+              <IconButton
+                icon={Trash2}
+                label={`Remove the key for ${p.name}`}
+                className="hover:text-bad!"
+                onClick={() => setRemoving(p)}
+              />
+            )}
+            <span data-tip="Show in the model picker" className="flex">
+              <Switch
+                on={!p.hidden}
+                label={`Show ${p.name} in the model picker`}
+                onClick={() => void hide(p.id, !p.hidden).catch(notify)}
+              />
+            </span>
+          </Row>
+        ),
+      )}
+      {removing && (
+        <Confirm
+          title="Remove key"
+          body={`The key for ${removing.name} is deleted from this machine. Its models stop working.`}
+          action="Remove"
+          onConfirm={() => remove(removing.id)}
+          onClose={() => setRemoving(undefined)}
+        />
+      )}
+    </Group>
+  );
+}
+
+// ---------- Bots ----------
 
 const memoryPath = '/api/settings/memory';
 
@@ -55,7 +473,18 @@ function DailyMemory() {
     return () => controller.abort();
   }, [time, saved?.time]);
 
-  if (!saved || !value) return <p role="status">{error || 'Loading schedule…'}</p>;
+  if (!saved || !value)
+    return (
+      <Group title="Memory">
+        {error ? (
+          <Notice>
+            <Alert>{error}</Alert>
+          </Notice>
+        ) : (
+          <Rest />
+        )}
+      </Group>
+    );
   const next = [saved, preview].find((item) => item?.time === time)?.nextAt;
   const model = value.model || models?.default || '';
   const save = async () => {
@@ -70,95 +499,71 @@ function DailyMemory() {
       setBusy(false);
     }
   };
+  const own = (at: number) =>
+    new Date(at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
   return (
-    <fieldset disabled={busy} className="mt-3 min-w-0 space-y-3 rounded-xl border border-border bg-card p-3 text-sm">
-      <button
-        type="button"
-        role="switch"
-        aria-checked={value.on}
-        className="flex w-full items-center justify-between font-medium"
-        onClick={() => setDraft({ ...value, on: !value.on, time: value.time || saved.time })}
-      >
-        Auto-consolidate memory
-        <Toggle on={value.on} />
-      </button>
-      {value.on && (
-        <>
-          <p className="text-xs text-muted-foreground">
-            Automatically apply daily cleanup to all bots on this machine. Each bot keeps its previous memory in
-            memories.bak.
-          </p>
-          <label className="flex items-center justify-between gap-2">
-            Daily at ({value.zone})
-            <input
-              type="time"
-              className="rounded-lg border border-border bg-background px-2 py-1"
-              value={value.time}
-              onChange={(e) => setDraft({ ...value, time: e.target.value })}
-            />
-          </label>
-          {next && (
-            <p className="text-xs text-muted-foreground">
-              In your browser:{' '}
-              {new Date(next).toLocaleString(undefined, {
-                weekday: 'short',
-                hour: '2-digit',
-                minute: '2-digit',
-                hourCycle: 'h23',
-                timeZoneName: 'short',
-              })}
-            </p>
-          )}
-          <label className="flex items-center justify-between gap-2">
-            Harness
-            <select
-              className="rounded-lg border border-border bg-background px-2 py-1"
-              value={value.engine}
-              onChange={(e) => setDraft({ ...value, engine: e.target.value as Engine, model: '' })}
-            >
-              {Object.entries(ENGINES).map(([id, name]) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
-          {models?.error ? (
-            <p role="alert" className="text-bad">
-              {models.error}
-            </p>
-          ) : (
-            models && (
-              <ModelPicker
-                models={models.models}
-                value={model}
-                onChange={(id) => setDraft({ ...value, model: id })}
-                className="flex w-full items-center gap-2 rounded-lg border border-border px-3 py-2 text-left [&>span]:flex-1"
+    <Group title="Memory">
+      <fieldset disabled={busy} className="min-w-0 divide-y divide-border">
+        <Row label="Clean up daily" hint="Tidies every bot’s memory. The old files stay in memories.bak.">
+          <Switch
+            on={value.on}
+            label="Clean up memory daily"
+            onClick={() => setDraft({ ...value, on: !value.on, time: value.time || saved.time })}
+          />
+        </Row>
+        {value.on && (
+          <>
+            <Row label={`Time (${value.zone})`} hint={next && `Next: ${own(next)} your time`}>
+              <input
+                type="time"
+                aria-label="Time"
+                className={`${input} ${control}`}
+                value={value.time}
+                onChange={(e) => setDraft({ ...value, time: e.target.value })}
               />
-            )
-          )}
-        </>
-      )}
-      {error && (
-        <p role="alert" className="text-bad">
-          {error}
-        </p>
-      )}
-      {draft && (
-        <button
-          type="button"
-          disabled={!time || (value.on && !model)}
-          onClick={save}
-          className="rounded-lg border border-border px-3 py-1.5 hover:bg-muted disabled:opacity-50"
-        >
-          {busy ? 'Saving…' : 'Save schedule'}
-        </button>
-      )}
-    </fieldset>
+            </Row>
+            <Row label="Engine">
+              <Picker
+                label="Engine"
+                options={engineOptions}
+                value={value.engine}
+                onChange={(id) => setDraft({ ...value, engine: id as Engine, model: '' })}
+                className={picker}
+                end
+              />
+            </Row>
+            <Row label="Model" hint={models?.error && <Alert>{models.error}</Alert>}>
+              {models && !models.error && (
+                <ModelPicker
+                  models={models.models}
+                  value={model}
+                  onChange={(id) => setDraft({ ...value, model: id })}
+                  className={picker}
+                  end
+                />
+              )}
+            </Row>
+          </>
+        )}
+        {(draft || error) && (
+          <div className="flex items-center justify-end gap-2 px-4 py-3">
+            <span className="mr-auto">{error && <Alert>{error}</Alert>}</span>
+            {draft && (
+              <>
+                <Button onClick={() => (setDraft(undefined), setError(''))}>Cancel</Button>
+                <Button tone="primary" disabled={!time || (value.on && !model)} onClick={save}>
+                  Save
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+      </fieldset>
+    </Group>
   );
 }
 
-function Memory({ bot, engine }: { bot: Bot; engine: Engine }) {
+function Memory({ bot, engine }: { bot: Bot; engine?: Engine }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const run = async () => {
@@ -182,19 +587,18 @@ function Memory({ bot, engine }: { bot: Bot; engine: Engine }) {
     }
   };
   return (
-    <div className="space-y-2 border-t border-border px-3 py-3 text-sm">
-      <p className="text-xs break-words text-muted-foreground">
-        {`Sort ${bot.memory} into short files with the default ${ENGINES[engine]} model. The old files stay in memories.bak.`}
+    <div className="flex items-center gap-3 border-t border-border px-4 py-3">
+      <p role="status" className="min-w-0 flex-1 text-xs wrap-anywhere text-muted-foreground">
+        {notice || <span className="font-mono">{bot.memory}</span>}
       </p>
-      {notice && <p role="status">{notice}</p>}
-      <button
-        type="button"
-        disabled={busy}
+      <Button
+        small
+        disabled={busy || !engine}
+        data-tip={engine && `Sorts it into short files with ${ENGINES[engine]}. The old files stay in memories.bak.`}
         onClick={run}
-        className="rounded-lg border border-border px-3 py-1.5 hover:bg-muted disabled:opacity-50"
       >
-        {busy ? 'Consolidating…' : 'Consolidate memory'}
-      </button>
+        {busy && <Ring />} Tidy memory
+      </Button>
     </div>
   );
 }
@@ -215,254 +619,93 @@ function BotForm({
   const save = () => {
     setSaving(true);
     onSave({ name, prompt })
-      .then(onClose, (err) => alert(err.message))
+      .then(onClose, notify)
       .finally(() => setSaving(false));
   };
   return (
-    <form
-      onSubmit={(e) => (e.preventDefault(), save())}
-      className="space-y-3 border-border px-3 py-3 not-first:border-t"
-    >
+    <form onSubmit={(e) => (e.preventDefault(), save())} className="space-y-3 p-4">
       <input
         aria-label="Name"
         placeholder="Name"
+        autoFocus={!bot}
         maxLength={40}
         value={name}
         onChange={(e) => setName(e.target.value)}
-        className={field}
+        className={`w-full ${input}`}
       />
       <textarea
         aria-label="Prompt"
         placeholder="Who the bot is and how it works, like: You help me write code. Keep answers short."
-        rows={7}
+        rows={8}
         value={prompt}
         onChange={(e) => setPrompt(e.target.value)}
-        className={`${field} resize-y`}
+        className={`block w-full resize-y py-2 ${field}`}
       />
-      {!bot && (
-        <p className="text-xs text-muted-foreground">It gets a memory of its own, kept apart from the other bots.</p>
-      )}
       <div className="flex justify-end gap-2">
-        <button type="button" onClick={onClose} className="rounded-lg px-3 py-1.5 text-sm hover:bg-muted">
-          Cancel
-        </button>
-        <button
-          disabled={saving || !name.trim()}
-          className="rounded-lg bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-40"
-        >
+        <Button onClick={onClose}>Cancel</Button>
+        <Button type="submit" tone="primary" disabled={saving || !name.trim()}>
           Save
-        </button>
+        </Button>
       </div>
     </form>
   );
 }
 
-function Bots({ engine }: { engine: Engine }) {
+function Bots() {
   const { bots, save } = useBots();
+  const { engine } = useDefaultEngine();
   // The bot open for changes, `new` for one being added, or none.
   const [open, setOpen] = useState<string>();
   const close = () => setOpen(undefined);
-  const row =
-    'flex w-full items-center gap-2.5 border-border px-3 py-2.5 text-left text-sm not-first:border-t hover:bg-muted';
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-card">
-      {bots.map((b) =>
-        open === b.id ? (
-          <div key={b.id} className="border-border not-first:border-t">
-            <BotForm bot={b} onSave={(next) => save(next, b.id)} onClose={close} />
-            <Memory bot={b} engine={engine} />
-          </div>
-        ) : (
-          <button key={b.id} type="button" onClick={() => setOpen(b.id)} className={row}>
-            <BotIcon className="size-4 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1">
-              {b.name}
-              <span className="block truncate text-xs text-muted-foreground">
-                {b.prompt.split('\n')[0] || 'No prompt'}
-              </span>
-            </span>
-            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-          </button>
-        ),
-      )}
-      {open === 'new' ? (
-        <BotForm onSave={save} onClose={close} />
-      ) : (
-        <button type="button" onClick={() => setOpen('new')} className={row}>
-          <Plus className="size-4 shrink-0 text-muted-foreground" />
-          <span className="flex-1">Add a bot</span>
-        </button>
-      )}
-    </div>
-  );
-}
-
-type Named = { id: string; name: string };
-const matches = (p: Named, words: string[]) => words.every((w) => `${p.name} ${p.id}`.toLowerCase().includes(w));
-
-// The key being typed for a provider.
-function KeyForm({
-  provider,
-  onConnect,
-  onClose,
-}: {
-  provider: Named;
-  onConnect: (id: string, key: string) => Promise<unknown>;
-  onClose: () => void;
-}) {
-  const [key, setKey] = useState('');
-  const [saving, setSaving] = useState(false);
-  const connect = () => {
-    setSaving(true);
-    onConnect(provider.id, key)
-      .then(onClose, (err) => alert(err.message))
-      .finally(() => setSaving(false));
-  };
-  return (
-    <form
-      onSubmit={(e) => (e.preventDefault(), connect())}
-      className="space-y-3 border-border px-3 py-3 not-first:border-t"
-    >
-      <p className="text-sm">{provider.name}</p>
-      <input
-        aria-label="Key"
-        type="password"
-        autoComplete="off"
-        placeholder="Paste the key"
-        value={key}
-        onChange={(e) => setKey(e.target.value)}
-        className={field}
-      />
-      <div className="flex justify-end gap-2">
-        <button type="button" onClick={onClose} className="rounded-lg px-3 py-1.5 text-sm hover:bg-muted">
-          Cancel
-        </button>
-        <button
-          disabled={saving || !key.trim()}
-          className="rounded-lg bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-40"
-        >
-          Connect
-        </button>
-      </div>
-    </form>
-  );
-}
-
-// Searches OpenCode's catalog for a provider to add. One already in use is pointed to instead of found again.
-function FindProvider({
-  catalog,
-  added,
-  onPick,
-  onClose,
-}: {
-  catalog: Named[];
-  added: Named[];
-  onPick: (provider: Named) => void;
-  onClose: () => void;
-}) {
-  const [q, setQ] = useState('');
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = catalog.filter((p) => matches(p, words)).slice(0, 8);
-  const already = added.find((p) => matches(p, words));
-  return (
-    <div className="space-y-1 border-border px-3 py-3 not-first:border-t">
-      <SearchBox value={q} onChange={setQ} />
-      {found.map((p) => (
-        <button
-          key={p.id}
-          type="button"
-          onClick={() => onPick(p)}
-          className="block w-full rounded-lg px-2 py-1.5 text-left text-sm hover:bg-muted"
-        >
-          {p.name}
-        </button>
-      ))}
-      {words.length > 0 && !found.length && (
-        <p className="px-2 py-1.5 text-sm text-muted-foreground">
-          {already ? `${already.name} is already added, above.` : 'No provider by that name.'}
-        </p>
-      )}
-      <div className="flex justify-end">
-        <button type="button" onClick={onClose} className="rounded-lg px-3 py-1.5 text-sm hover:bg-muted">
-          Cancel
-        </button>
-      </div>
-    </div>
-  );
-}
-
-// The providers in use, each shown in the model picker or not, and a way to add one from OpenCode's catalog. A
-// provider without a key gets one here too.
-function Providers({ onChange }: { onChange: () => void }) {
-  const { providers, connect, hide, remove } = useProviders(onChange);
-  // The search, or the provider a key is being typed for.
-  const [open, setOpen] = useState<'find' | Named>();
-  const close = () => setOpen(undefined);
-  const act = (done: Promise<unknown>) => void done.catch((err) => alert(err.message));
-  if (!providers) return <div className="h-11 animate-pulse rounded-xl bg-muted" />;
-  const typing = typeof open === 'object' ? open : undefined;
-  const row = 'flex w-full items-center gap-2.5 border-border px-3 py-2.5 text-left text-sm not-first:border-t';
-  const small = 'rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted';
-  return (
-    <div className="overflow-hidden rounded-xl border border-border bg-card">
-      {providers.connected.map((p) =>
-        typing?.id === p.id ? (
-          <KeyForm key={p.id} provider={p} onConnect={connect} onClose={close} />
-        ) : (
-          <div key={p.id} className={row}>
-            <span className="min-w-0 flex-1">
-              {p.name}
-              <span className="block truncate text-xs text-muted-foreground">
-                {p.models} {p.models === 1 ? 'model' : 'models'}
-                {!p.key && ', no key saved'}
-                {p.hidden && ', not in the model picker'}
-              </span>
-            </span>
-            {!p.key && (
-              <button type="button" onClick={() => setOpen(p)} className={small}>
-                Add key
-              </button>
-            )}
-            {p.removable && (
-              <button
-                type="button"
-                onClick={() => confirm(`Remove the key for ${p.name}?`) && act(remove(p.id))}
-                className={small}
-              >
-                Remove
-              </button>
-            )}
+    <>
+      <Group
+        title="Bots"
+        action={
+          <Button small onClick={() => setOpen('new')}>
+            <Plus className="size-3.5" /> Add
+          </Button>
+        }
+      >
+        {open === 'new' && <BotForm onSave={save} onClose={close} />}
+        {bots.map((b) =>
+          open === b.id ? (
+            <div key={b.id}>
+              <BotForm bot={b} onSave={(next) => save(next, b.id)} onClose={close} />
+              <Memory bot={b} engine={engine} />
+            </div>
+          ) : (
             <button
+              key={b.id}
               type="button"
-              role="switch"
-              aria-checked={!p.hidden}
-              aria-label={`Show ${p.name} in the model picker`}
-              onClick={() => act(hide(p.id, !p.hidden))}
+              onClick={() => setOpen(b.id)}
+              className={`${rowClass} w-full text-left -outline-offset-2 hover:bg-hover`}
             >
-              <Toggle on={!p.hidden} />
+              <BotIcon className="size-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1">
+                {b.name}
+                <span className="block truncate text-xs text-muted-foreground">
+                  {b.prompt.split('\n')[0] || 'No prompt'}
+                </span>
+              </span>
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
             </button>
-          </div>
-        ),
-      )}
-      {typing && !providers.connected.some((p) => p.id === typing.id) ? (
-        <KeyForm provider={typing} onConnect={connect} onClose={close} />
-      ) : open === 'find' ? (
-        <FindProvider catalog={providers.catalog} added={providers.connected} onPick={setOpen} onClose={close} />
-      ) : (
-        <button type="button" onClick={() => setOpen('find')} className={`${row} hover:bg-muted`}>
-          <Plus className="size-4 shrink-0 text-muted-foreground" />
-          <span className="flex-1">Add a provider</span>
-        </button>
-      )}
-    </div>
+          ),
+        )}
+      </Group>
+      <DailyMemory />
+    </>
   );
 }
+
+// ---------- Dictation ----------
 
 // The speech models: one is downloaded here, and every dictation runs on it, on the computer that runs the server.
 // Sizes are shown before a download starts, so a big one is a choice, never a surprise.
 function Dictation() {
   const [models, setModels] = useState<VoiceModels | null>(null);
   const [error, setError] = useState('');
+  const [removing, setRemoving] = useState<VoiceModels['models'][number]>();
   const load = () => request<VoiceModels>(`${VOICE_PATH}/models`).then(setModels, (err) => setError(err.message));
   useEffect(() => {
     void load();
@@ -474,87 +717,86 @@ function Dictation() {
     const timer = setInterval(load, 800);
     return () => clearInterval(timer);
   }, [downloading]);
-  const act = (done: Promise<VoiceModels>) => void done.then(setModels, (err) => setError(err.message));
+  const act = (path: string, body: object = {}) =>
+    void request<VoiceModels>(`${VOICE_PATH}/${path}`, body).then(setModels, notify);
   // Sizes are shown as megabytes, the way the file lists give them.
   const mb = (bytes: number) => `${Math.round(bytes / 1e6)} MB`;
-  const row = 'flex items-center gap-2.5 border-border px-3 py-3 not-first:border-t';
-  const small = 'rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted';
-  if (!models)
-    return error ? (
-      <p className="text-sm text-bad">{error}</p>
-    ) : (
-      <div className="h-11 animate-pulse rounded-xl bg-muted" />
-    );
   return (
     <>
-      <div className="overflow-hidden rounded-xl border border-border bg-card">
-        {models.models.map((m) => {
+      <Group title="Speech model">
+        {error && (
+          <Notice>
+            <Alert>{error}</Alert>
+          </Notice>
+        )}
+        {!models && !error && <Rest />}
+        {models?.models.map((m) => {
           const share = models.downloading[m.id];
           const there = models.installed.includes(m.id);
           const picked = models.picked === m.id;
+          const percent = Math.round((share ?? 0) * 100);
           return (
-            <div key={m.id} className={row}>
-              <span className="min-w-0 flex-1">
-                <span className="font-medium">{m.name}</span>
-                <span className="block truncate text-xs text-muted-foreground">{m.languages}</span>
-                {models.failed[m.id] && (
-                  <span className="mt-1 block text-xs break-words text-bad">{models.failed[m.id]}</span>
-                )}
-                {share !== undefined && share < 1 && (
-                  <span
-                    role="progressbar"
-                    aria-valuenow={Math.round(share * 100)}
-                    className="mt-1.5 block h-1 overflow-hidden rounded-full bg-muted"
-                  >
-                    <i className="block h-full rounded-full bg-ok" style={{ width: `${Math.round(share * 100)}%` }} />
-                  </span>
-                )}
-              </span>
-              <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{mb(m.bytes)}</span>
+            <Row
+              key={m.id}
+              label={m.name}
+              hint={
+                <>
+                  {m.languages}
+                  {models.failed[m.id] && (
+                    <span className="mt-1 block break-words text-bad">{models.failed[m.id]}</span>
+                  )}
+                </>
+              }
+            >
+              <span className="num shrink-0 text-xs text-muted-foreground">{mb(m.bytes)}</span>
               {picked ? (
-                <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-ok">
-                  <Check className="size-3.5" /> Used
+                <span className="flex h-ctl-sm items-center gap-2 px-2 text-xs">
+                  <span className="size-1.5 rounded-full bg-ok" /> In use
                 </span>
               ) : share !== undefined ? (
-                <span className="shrink-0 text-xs text-muted-foreground">Downloading</span>
+                <span role="progressbar" aria-label={`Downloading ${m.name}`} aria-valuenow={percent} className="w-20">
+                  <span className="num block text-right text-2xs text-muted-foreground">{percent}%</span>
+                  <span className="mt-1 block h-1 overflow-hidden rounded-full bg-muted">
+                    <span className="block h-full bg-foreground" style={{ width: `${percent}%` }} />
+                  </span>
+                </span>
               ) : there ? (
-                <button
-                  type="button"
-                  onClick={() => act(request(`${VOICE_PATH}/model`, { id: m.id }))}
-                  className={small}
-                >
+                <Button small onClick={() => act('model', { id: m.id })}>
                   Use
-                </button>
+                </Button>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => act(request(`${VOICE_PATH}/models/${m.id}`, {}))}
-                  className={small}
-                >
-                  Download
-                </button>
+                <IconButton icon={Download} label={`Download ${m.name}`} onClick={() => act(`models/${m.id}`)} />
               )}
               {/* A failed download keeps the files it finished, so they can be removed too. */}
               {(there || models.failed[m.id]) && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    confirm(`Remove ${m.name}? Freeing ${mb(m.bytes)}.`) &&
-                    act(request(`${VOICE_PATH}/models/${m.id}/delete`, {}))
-                  }
-                  className={small}
-                >
-                  Remove
-                </button>
+                <IconButton
+                  icon={Trash2}
+                  label={`Remove ${m.name}`}
+                  className="hover:text-bad!"
+                  onClick={() => setRemoving(m)}
+                />
               )}
-            </div>
+            </Row>
           );
         })}
-      </div>
-      {error && <p className="mt-2 text-sm text-bad">{error}</p>}
+      </Group>
+      <p className="-mt-5 text-xs text-muted-foreground">Runs on this machine. Nothing you say leaves it.</p>
+      {removing && (
+        <Confirm
+          title="Remove speech model"
+          body={`Removing ${removing.name} frees ${mb(removing.bytes)}. You can download it again later.`}
+          action="Remove"
+          onConfirm={() =>
+            request<VoiceModels>(`${VOICE_PATH}/models/${removing.id}/delete`, {}).then((next) => setModels(next))
+          }
+          onClose={() => setRemoving(undefined)}
+        />
+      )}
     </>
   );
 }
+
+// ---------- Machines ----------
 
 function Machines() {
   const { machines, setMachines, connected } = useApp();
@@ -562,16 +804,12 @@ function Machines() {
   const [back, setBack] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  async function change(id?: string) {
+  const [leaving, setLeaving] = useState<Machine>();
+  async function pair() {
     setBusy(true);
     setError('');
     try {
-      setMachines(
-        await request<Machine[]>(
-          '/api/machines/' + (id ? `${id}/disconnect` : 'pair'),
-          id ? {} : { host: host.trim(), back: back.trim() },
-        ),
-      );
+      setMachines(await request<Machine[]>('/api/machines/pair', { host: host.trim(), back: back.trim() }));
       setHost('');
       setBack('');
     } catch (e) {
@@ -580,207 +818,72 @@ function Machines() {
       setBusy(false);
     }
   }
+  const wide = 'w-60 max-md:w-44';
   return (
-    <Section
-      title="Machines"
-      hint="Pair trusted Acobot installations. Each side can read chats and run commands on the other. SSH must work both ways without a password."
-    >
-      {machines.map((m) => (
-        <div key={m.id} className="mb-2 flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-sm">
-          <div className="min-w-0 flex-1">
-            <div className="truncate">{m.host}</div>
-            <div className="text-xs text-muted-foreground">{connected.includes(m.id) ? 'Connected' : 'Offline'}</div>
-          </div>
-          <button disabled={busy} onClick={() => void change(m.id)} className="text-bad">
-            Disconnect
-          </button>
-        </div>
-      ))}
-      <form
-        className="flex flex-col gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void change();
-        }}
-      >
-        <input
-          aria-label="SSH host"
-          required
-          value={host}
-          onChange={(e) => setHost(e.target.value)}
-          className={field}
-          placeholder="SSH host, e.g. work-laptop"
-        />
-        <input
-          aria-label="Return SSH host"
-          value={back}
-          onChange={(e) => setBack(e.target.value)}
-          className={field}
-          placeholder="SSH name of this computer (defaults to hostname)"
-        />
-        <button
-          disabled={busy || !host.trim()}
-          className="self-start rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50"
-        >
-          {busy ? 'Updating…' : 'Pair machine'}
-        </button>
-        {error && (
-          <p role="alert" className="text-sm break-words text-bad">
-            {error}
-          </p>
-        )}
-      </form>
-    </Section>
-  );
-}
-
-function DefaultHarness() {
-  const [engine, setEngine] = useState<Engine>();
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const path = '/api/settings/harness';
-  const load = () => {
-    void request<{ engine: Engine }>(path)
-      .then((saved) => {
-        setError('');
-        setEngine(saved.engine);
-      })
-      .catch((err) => setError(err.message));
-  };
-  useEffect(load, []);
-  const save = async (value: Engine) => {
-    setSaving(true);
-    try {
-      await request(path, { engine: value });
-      setEngine(value);
-    } catch (err) {
-      alert((err as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <Section title="Default harness" hint="Used for new chats with any bot.">
-      {error ? (
-        <p role="alert" className="text-sm text-bad">
-          {error}{' '}
-          <button className="underline" onClick={load}>
-            Retry
-          </button>
-        </p>
-      ) : (
-        <select
-          aria-label="Default harness"
-          className={field}
-          disabled={!engine || saving}
-          value={engine ?? ''}
-          onChange={(e) => void save(e.target.value as Engine)}
-        >
-          {!engine && <option value="">Loading…</option>}
-          {Object.entries(ENGINES).map(([id, name]) => (
-            <option key={id} value={id}>
-              {name}
-            </option>
-          ))}
-        </select>
-      )}
-    </Section>
-  );
-}
-
-function Settings() {
-  const [engine, setEngine] = useState<Engine>('opencode');
-  const { models, setDefault, reload } = useModels(engine);
-  const save = (settings: Partial<Defaults>) => void setDefault(settings).catch((err) => alert(err.message));
-  const loading = <div className="h-11 animate-pulse rounded-xl bg-muted" />;
-  return (
-    <div className="h-full overflow-y-auto pt-[env(safe-area-inset-top)]">
-      <header className="mx-auto flex h-14 max-w-xl items-center gap-2 px-2 md:px-4">
-        <Link to="/" aria-label="Back" className="grid size-10 place-items-center rounded-full hover:bg-muted">
-          <ArrowLeft className="size-5" />
-        </Link>
-        <h1 className="font-semibold">Settings</h1>
-      </header>
-      <Machines />
-      <Section title="Bots" hint="Each bot has its own prompt and its own memory. Pick one when you start a chat.">
-        <Bots engine={engine} />
-        <DailyMemory />
-      </Section>
-      <DefaultHarness />
-      <div className="mx-auto max-w-xl px-4 pt-4">
-        <div role="group" aria-label="Engine settings" className="flex rounded-xl bg-muted p-1">
-          {Object.entries(ENGINES).map(([id, name]) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={engine === id}
-              onClick={() => setEngine(id as Engine)}
-              className="flex-1 rounded-lg py-2 text-sm font-medium text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm"
-            >
-              {name}
-            </button>
-          ))}
-        </div>
-      </div>
-      <Section title="Default model" hint={`New ${ENGINES[engine]} chats and automations start on this model.`}>
-        {models?.error ? (
-          <div role="alert" className="text-sm text-bad">
-            {models.error}{' '}
-            <button type="button" onClick={reload} className="underline">
-              Retry
-            </button>
-          </div>
-        ) : models ? (
-          <ModelPicker
-            models={models.models}
-            value={models.default}
-            onChange={(id) => save({ defaultModel: id })}
-            className="flex w-full items-center gap-2 rounded-xl border border-border bg-card px-3 py-2.5 text-left text-sm [&>span]:flex-1"
-          />
-        ) : (
-          loading
-        )}
-      </Section>
-      {engine === 'opencode' && (
-        <Section
-          title="Providers"
-          hint="Where models come from. Add a key to use a provider's models; it stays on this machine and is never shown again."
-        >
-          <Providers onChange={reload} />
-        </Section>
-      )}
-      <Section
-        title="Dictation"
-        hint="Where the mic in the message box gets its words. It runs here, on the machine with the server, so nothing said leaves this computer."
-      >
-        <Dictation />
-      </Section>
-      <Section title="Default access" hint="New chats start with this access. Each chat can still switch.">
-        {models ? (
-          <div role="radiogroup" className="overflow-hidden rounded-xl border border-border bg-card">
-            {ACCESS.map((a) => (
-              <button
-                key={a.id}
-                type="button"
-                role="radio"
-                aria-checked={a.id === models.defaultAccess}
-                onClick={() => a.id !== models.defaultAccess && save({ defaultAccess: a.id })}
-                className="flex w-full items-center gap-2 border-border px-3 py-2.5 text-left text-sm not-first:border-t hover:bg-muted"
-              >
-                <span className="flex-1">
-                  {a.name}
-                  <span className="block text-xs text-muted-foreground">
-                    {engine === 'codex' && a.id === 'ask' ? codexAskHint : a.hint}
-                  </span>
+    <>
+      {machines.length > 0 && (
+        <Group title="Machines">
+          {machines.map((m) => {
+            const on = connected.includes(m.id);
+            return (
+              <Row key={m.id} icon={<Monitor className="size-4" />} label={m.host}>
+                <span className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <span className={`size-1.5 rounded-full ${on ? 'bg-ok' : 'bg-strong'}`} />
+                  {on ? 'Connected' : 'Offline'}
                 </span>
-                {a.id === models.defaultAccess && <Check className="size-4 shrink-0" />}
-              </button>
-            ))}
+                <Button small onClick={() => setLeaving(m)}>
+                  Disconnect
+                </Button>
+              </Row>
+            );
+          })}
+        </Group>
+      )}
+      <form onSubmit={(e) => (e.preventDefault(), void pair())}>
+        <Group title="Pair a machine">
+          <Row label="SSH host">
+            <input
+              aria-label="SSH host"
+              required
+              value={host}
+              onChange={(e) => setHost(e.target.value)}
+              className={`${input} ${wide}`}
+              placeholder="work-laptop"
+            />
+          </Row>
+          <Row label="This machine’s name">
+            <input
+              aria-label="Return SSH host"
+              value={back}
+              onChange={(e) => setBack(e.target.value)}
+              className={`${input} ${wide}`}
+              placeholder="Hostname"
+            />
+          </Row>
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            {error ? (
+              <Alert>{error}</Alert>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                Only pair machines you trust. Each can read chats and run commands on the other. SSH must work both ways
+                without a password.
+              </p>
+            )}
+            <Button type="submit" tone="primary" disabled={busy || !host.trim()}>
+              {busy && <Ring />} Pair
+            </Button>
           </div>
-        ) : (
-          loading
-        )}
-      </Section>
-    </div>
+        </Group>
+      </form>
+      {leaving && (
+        <Confirm
+          title="Disconnect machine"
+          body={`Chats on ${leaving.host} leave this list. Nothing on it is deleted.`}
+          action="Disconnect"
+          onConfirm={() => request<Machine[]>(`/api/machines/${leaving.id}/disconnect`, {}).then(setMachines)}
+          onClose={() => setLeaving(undefined)}
+        />
+      )}
+    </>
   );
 }

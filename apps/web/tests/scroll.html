@@ -13,12 +13,12 @@
     import { Timeline } from '../src/timeline';
     import '../src/index.css';
 
-    // Opening shows 11 steps above the message. Loading the rest of the page expands that card to 41.
+    // Opening shows the messages just above mine. Loading the rest of the page puts many more over them.
     const items = Array.from({ length: 48 }, (_, i) => {
       const item = { id: String(i), at: i + 1 };
       return i === 41
         ? { ...item, kind: 'message', by: 'user', text: 'Keep my place' }
-        : { ...item, kind: 'tool', name: 'shell', state: 'done', detail: 'Step ' + i };
+        : { ...item, kind: 'message', by: 'bot', text: 'Reply ' + i };
     });
     const chat = { id: 'test', status: 'idle', contextUsed: null };
     const feed = createFeed();
@@ -47,13 +47,14 @@
       document.title = document.querySelector('output').textContent = 'FAIL ' + reason;
       throw Error(document.title);
     }
-    check(host.textContent.includes('Step 0') && Math.abs(moved - 64) <= 2, 'moved ' + moved + 'px');
+    check(host.textContent.includes('Reply 0') && Math.abs(moved - 64) <= 2, 'moved ' + moved + 'px');
 
     const rail = host.querySelector('nav[aria-label="Chat navigation"]').getBoundingClientRect();
     const box = view.getBoundingClientRect();
     if (matchMedia('(min-width: 48rem)').matches) {
-      // clientWidth excludes the native scrollbar, even when the OS gives it a permanent gutter.
-      check(Math.abs(rail.right - (box.left + view.clientWidth)) < 1, 'scrollbar should be right of the ticks');
+      // Both sides keep the room of a scrollbar, so the messages line up with the message box below them.
+      const gutter = (view.offsetWidth - view.clientWidth) / 2;
+      check(Math.abs(rail.right - (box.right - gutter)) < 1, 'scrollbar should be right of the ticks');
       check(Math.abs(rail.top - box.top) < 1, 'ticks scrolled away with the messages');
     } else {
       const tab = host.querySelector('button[aria-label="Your messages"]');

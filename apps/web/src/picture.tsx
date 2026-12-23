@@ -16,9 +16,9 @@ export function Picture({ src, alt = '', className }: { src: string; alt?: strin
         type="button"
         onClick={() => setOpen(true)}
         aria-label={alt ? `View ${alt}` : 'View image'}
-        className="block w-full max-w-3xl"
+        className="block max-w-full"
       >
-        <img src={src} alt={alt} className={`cursor-zoom-in ${className}`} />
+        <img src={src} alt={alt} className={`max-w-full cursor-zoom-in ${className}`} />
       </button>
       {open &&
         createPortal(
@@ -29,14 +29,14 @@ export function Picture({ src, alt = '', className }: { src: string; alt?: strin
             onClick={(e) => e.target === popup.current && popup.current?.close()}
             className="size-full max-h-none max-w-none items-center justify-center bg-black/80 p-4 open:flex"
           >
-            <img src={src} alt={alt || 'Image'} className="max-h-full max-w-full rounded-md object-contain" />
+            <img src={src} alt={alt || 'Image'} className="max-h-full max-w-full rounded-lg object-contain" />
             <button
               type="button"
               aria-label="Close"
               onClick={() => popup.current?.close()}
-              className="absolute top-3 right-3 grid size-9 place-items-center rounded-full bg-black/60 text-white hover:bg-black"
+              className="absolute top-3 right-3 grid size-ctl place-items-center rounded-md bg-black/60 text-white hover:bg-black"
             >
-              <X size={18} />
+              <X className="size-ico" />
             </button>
           </dialog>,
           document.body,
