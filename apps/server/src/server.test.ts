@@ -1559,6 +1559,19 @@ test('a new chat gets a title written by its own model from its first message', 
   expect(fake.calls.generate[0].prompt).toContain('User: say hi');
 });
 
+test('a title still gets written when OpenCode has unloaded its models', async () => {
+  const fake = fakeOpencode('chat');
+  const { base, post } = await boot(fake.oc);
+  const b = await browser(base);
+  // What OpenCode answers until the models are back, which this first call starts.
+  fake.titleReply(Object.assign(new Error(`Model not found: ${MODEL}`), { _tag: 'ModelNotFoundError' }));
+  const { body: chat } = await post('/api/chats', { text: 'say hi', files: [], access: 'ask', model: MODEL });
+  await until(() => fake.calls.generate?.length === 1);
+  fake.titleReply('# "Saying Hi"');
+  await until(() => b.chats.get(chat.id)?.title === 'Saying Hi');
+  expect(fake.calls.generate).toHaveLength(2);
+});
+
 test('renaming a chat updates other clients and wins over a late generated title', async () => {
   const fake = fakeOpencode('chat');
   const { base, post } = await boot(fake.oc);
@@ -1973,11 +1986,7 @@ test('daily memory restores the chosen Claude model and continues after a failed
 
 test('consolidation sorts the memory into files and saves them straight away, keeping the old folder', async () => {
   const fake = fakeOpencode('chat');
-  const list = vi.spyOn(fake.oc.client.model, 'list');
-  const { post, bots, db, home } = await boot(fake.oc);
-  // generate.text uses a different location than the picker. Start it before the first consolidation.
-  const directory = join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'opencode');
-  expect(list).toHaveBeenCalledWith({ location: { directory } });
+  const { post, bots, db } = await boot(fake.oc);
   setSetting(db, 'defaultModel', MODEL);
   const path = '/api/bots/acobot/memory';
   const consolidate = () => post(path, { engine: 'opencode' });
