@@ -319,7 +319,7 @@ test('automation runs with the saved bot, tier and model, including newly advert
   expect(s.chat(id)?.preview).toContain('small persistent null');
 });
 
-test('an approval reaches the phone as its command, and stopping or deleting a busy chat sends nothing', async () => {
+test('an approval reaches the phone as its command, and stopping or deleting a busy chat sends nothing more', async () => {
   const s = boot();
   const service = await pushService(s.home);
   onTestFinished(service.close);
@@ -337,4 +337,12 @@ test('an approval reaches the phone as its command, and stopping or deleting a b
   await vi.waitFor(() => expect(phone.notes).toHaveLength(2));
   await new Promise((resolve) => setTimeout(resolve, 150));
   expect(phone.notes.map((note) => note.path)).toEqual([`/?c=${asked}`, `/?c=${other}`]);
+  // Work a restart cuts off is said once.
+  const third = await s.start('ask');
+  await s.wait(third, 'needs');
+  await vi.waitFor(() => expect(phone.notes).toHaveLength(3));
+  s.restart();
+  await vi.waitFor(() => expect(phone.notes).toHaveLength(4));
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  expect(phone.notes.slice(3)).toMatchObject([{ body: expect.stringMatching(/^Failed: The server restarted/) }]);
 });

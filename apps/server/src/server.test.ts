@@ -3275,7 +3275,7 @@ async function withPhone(recording: string) {
 // Long enough for a note that should not come to have come.
 const settle = () => new Promise((r) => setTimeout(r, 150));
 
-test('a finished chat reaches the phone, and one that ends again makes no second sound until it is touched', async () => {
+test('a finished chat reaches the phone, and turns with work still running make one sound until it is touched', async () => {
   const { post, server, fake, phone } = await withPhone('chat');
   const { body: chat } = await post('/api/chats', { text: 'say hi', access: 'ask', model: MODEL });
   await until(() => phone.notes.length === 1);
@@ -3295,14 +3295,22 @@ test('a finished chat reaches the phone, and one that ends again makes no second
   const done = { type: 'session.execution.succeeded' };
   turn(done);
   await until(() => phone.notes.length === 2);
-  expect(phone.notes[1].alert).toBe(false);
-  server.runner.touched(chat.id, 90_000);
+  expect(phone.notes[1].alert).toBe(true);
+  // With a task still running, as in a loop, more turns stay quiet until someone was there.
+  const { info } = recording('background').find((e) => e.type === 'experimental.job.updated').data;
+  const job = { ...info, sessionID: fake.sessionId() };
+  fake.emit({ type: 'experimental.job.updated', data: { info: job } } as any);
+  await until(() => server.runner.chat(chat.id)?.status === 'background');
   turn(done);
   await until(() => phone.notes.length === 3);
-  expect(phone.notes[2].alert).toBe(true);
-  turn({ type: 'session.execution.failed', data: { error: { type: 'api', message: 'Out of credits' } } });
+  expect(phone.notes[2].alert).toBe(false);
+  server.runner.touched(chat.id, 90_000);
+  turn(done);
   await until(() => phone.notes.length === 4);
-  expect(phone.notes[3]).toMatchObject({ body: expect.stringMatching(/^Failed: .*Out of credits/), alert: true });
+  expect(phone.notes[3].alert).toBe(true);
+  turn({ type: 'session.execution.failed', data: { error: { type: 'api', message: 'Out of credits' } } });
+  await until(() => phone.notes.length === 5);
+  expect(phone.notes[4]).toMatchObject({ body: expect.stringMatching(/^Failed: .*Out of credits/), alert: true });
 });
 
 test('an approval and a question reach the phone with what is asked', async () => {
@@ -3380,14 +3388,21 @@ test('a turn that only started a background task does not say it is done', async
   expect(phone.notes).toEqual([]);
 });
 
-test('an OpenCode chat that a restart cut off says so instead of Done', async () => {
-  const { post, db, server, phone } = await withPhone('interrupt');
-  const { body: chat } = await post('/api/chats', { text: 'sleep', access: 'full', model: MODEL });
-  await until(() => loadItems(db, chat.id).some((i) => i.kind === 'tool'));
+test.each([
+  ['interrupt', 'working'],
+  ['ask-allow', 'needs'],
+  ['background', 'background'],
+])('an OpenCode restart that cuts off a chat says so once, and not Done: %s while %s', async (name, status) => {
+  const { post, server, phone } = await withPhone(name);
+  const { body: chat } = await post('/api/chats', { text: 'go', access: 'ask', model: MODEL });
+  await until(() => server.runner.chat(chat.id)?.status === status);
+  await settle();
+  phone.notes.length = 0;
   server.runner.detach();
   server.runner.attach(fakeOpencode('chat').oc);
-  await until(() => phone.notes.length === 1);
-  expect(phone.notes[0].body).toMatch(/^Failed: OpenCode restarted/);
+  await until(() => phone.notes.length > 0);
+  await settle();
+  expect(phone.notes.map((note) => note.body)).toEqual([expect.stringMatching(/^Failed: OpenCode restarted/)]);
 });
 
 test('a chat the user stopped does not notify', async () => {

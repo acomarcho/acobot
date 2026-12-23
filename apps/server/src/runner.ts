@@ -257,7 +257,8 @@ export function createRunner(
     const reply = last?.kind === 'message' && last.by === 'bot' ? last.text : '';
     // It only started a task, and speaks up when that is done.
     if (!reply && chat.status === 'background') return;
-    note(reply || 'Done', !rang.has(id));
+    // The end always makes a sound. Turns in between, with work still running, make one until the chat is touched.
+    note(reply || 'Done', chat.status === 'idle' || !rang.has(id));
   }
 
   // A chat that stops working or needs someone is unread, unless someone is looking at it.
@@ -301,9 +302,10 @@ export function createRunner(
     apply(id, [
       { type: 'item', save: true, item: { id: randomUUID(), at: nextAt(), kind: stopped ? 'notice' : 'error', text } },
     ]);
+    const jobs = row(id)?.status === 'background';
     setStatus(id, 'idle', []);
-    // Also when only jobs were running, which are now cut off.
-    if (!stopped) plan(id);
+    // Jobs that ended by themselves would be no news. These were cut off.
+    if (jobs && !stopped) plan(id);
   }
   const automations = openAutomations(db, hub, create, opts.notify);
   const remove = (id: string): Promise<boolean> => runner.remove(id);
@@ -482,7 +484,7 @@ export function createRunner(
   }
 
   // Subscribe before taking the snapshot so a job ending during the requests cannot be lost.
-  // `restarted`: the first look at a new server, where a turn that is not going on was cut off.
+  // `restarted`: the first look at a new server, where work that is not going on was cut off.
   async function reconcile(server: Oc, signal: AbortSignal, restarted: boolean) {
     const rows = db.select().from(chats).where(eq(chats.engine, 'opencode')).all();
     const [active, jobs] = await Promise.all([
@@ -508,11 +510,13 @@ export function createRunner(
         : [];
       if (!row(chat.id)) continue;
       const translator = translatorOf(chat.id);
-      if (restarted && chat.status === 'working' && !(chat.sessionId in active)) {
+      const cut = restarted && chat.status !== 'idle' && !(chat.sessionId in active);
+      if (cut) {
         const text = 'OpenCode restarted while it was busy. Send a message to continue.';
         apply(chat.id, [{ type: 'item', save: true, item: { id: randomUUID(), at: nextAt(), kind: 'error', text } }]);
       }
       apply(chat.id, translator.restore(chat.sessionId in active, running ?? [], missed));
+      if (cut && chat.status === 'background') plan(chat.id);
       // Read missed reports independently so an unavailable history endpoint cannot hold up live events.
       for (const sessionID of new Set(missed.map((t) => t.job.sessionID))) {
         const cards = missed.filter((t) => t.job.sessionID === sessionID);

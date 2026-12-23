@@ -520,6 +520,6 @@ test('a reply with work left running notifies, and so does the result, but not t
   expect(runner.chat(id)?.status).toBe('idle');
   expect(phone.notes.map(({ body, alert }) => ({ body, alert }))).toEqual([
     { body: 'Started', alert: true },
-    { body: 'All done', alert: false },
+    { body: 'All done', alert: true },
   ]);
 });
