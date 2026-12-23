@@ -743,8 +743,8 @@ function voiceWith(dir: string) {
 }
 
 const until = async (check: () => unknown) => {
-  for (let i = 0; i < 200 && !check(); i++) await new Promise((r) => setTimeout(r, 10));
-  expect(check()).toBeTruthy();
+  for (let i = 0; i < 200 && !(await check()); i++) await new Promise((r) => setTimeout(r, 10));
+  expect(await check()).toBeTruthy();
 };
 const kinds = (items: Map<string, Item>) => [...items.values()].sort((a, b) => a.at - b.at).map((i) => i.kind);
 
