@@ -775,7 +775,11 @@ export function createApp(deps: Deps) {
       // changes the subscription nor clears the unread badge.
       onMessage(message, ws) {
         const event = JSON.parse(String(message.data)) as ClientEvent;
-        if (event.type === 'away') return hub.away(ws, event.away);
+        if (event.type === 'touch') {
+          const open = hub.opened(ws);
+          if (open) runner.touched(open, event.ago);
+          return;
+        }
         const { chatId, preview, known, from } = event;
         if (!preview) hub.open(ws, chatId);
         if (!chatId) return;

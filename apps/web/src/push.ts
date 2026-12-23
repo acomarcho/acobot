@@ -13,7 +13,7 @@ export function obstacle() {
   if (!isSecureContext) return 'Needs acobot open over HTTPS';
   if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window))
     return apple() ? 'Add acobot to your Home Screen and open it there' : 'This browser cannot do this';
-  if (Notification.permission === 'denied') return 'Blocked in this device’s settings for acobot';
+  if (Notification.permission === 'denied') return 'Blocked. Allow it in this device’s settings';
 }
 
 // Asks the server to notify this browser. For one it already knows this only checks that it does.

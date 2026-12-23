@@ -9,8 +9,6 @@ export function createHub() {
   // Older tabs and paired browsers only understand the original chat events.
   const groupUpdates = new WeakSet<Socket>();
   const artifactUpdates = new WeakSet<Socket>();
-  // Pages that are open with nobody at them.
-  const away = new WeakSet<Socket>();
   const send = (socket: Socket, event: ServerEvent) => {
     if (event.type === 'artifacts' && !artifactUpdates.has(socket)) return;
     socket.send(JSON.stringify(event));
@@ -26,11 +24,9 @@ export function createHub() {
     },
     remove: (socket: Socket) => sockets.delete(socket),
     open: (socket: Socket, chatId: string | null) => sockets.set(socket, chatId),
-    // A page has this chat open.
+    opened: (socket: Socket) => sockets.get(socket),
+    // A page has this chat open, whether or not anyone is at it.
     watching: (chatId: string) => [...sockets.values()].includes(chatId),
-    away: (socket: Socket, gone: boolean) => void (gone ? away.add(socket) : away.delete(socket)),
-    // A page has this chat open and someone is at it.
-    attended: (chatId: string) => [...sockets].some(([socket, open]) => open === chatId && !away.has(socket)),
     toAll(event: ServerEvent) {
       for (const socket of sockets.keys()) {
         if ((event.type === 'automation' || event.type === 'automation-gone') && chatOnly.has(socket)) continue;

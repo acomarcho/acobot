@@ -273,9 +273,9 @@ export type ServerEvent =
 // Previewing leaves the current subscription and read state alone. A reconnect keeps its loaded range.
 export type ClientEvent =
   | { type: 'open'; chatId: string | null; preview?: boolean; known?: number; from?: number }
-  // Whether nobody is at the page, so a chat it has open still notifies. An older paired machine takes every event for
-  // an `open`: as a preview of no chat it does nothing there.
-  | { type: 'away'; away: boolean; chatId: null; preview: true };
+  // How many milliseconds ago someone touched the page, or null when they left it. It is about the chat the page has
+  // open. An older paired machine takes every event for an `open`: as a preview of no chat it does nothing there.
+  | { type: 'touch'; ago: number | null; chatId: null; preview: true };
 
 export const FILE_MAX_BYTES = 50 * 1024 * 1024;
 

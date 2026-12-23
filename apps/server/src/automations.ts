@@ -137,7 +137,8 @@ export function openAutomations(
           return run(automation).catch((err) => {
             console.error(`Automation ${automation.id} did not run:`, err.message);
             const body = `Did not run: ${err.message}`.slice(0, 200);
-            notify({ title: automation.name, body, path: '/?t=automations', alert: true });
+            // The id keeps two that fail together apart.
+            notify({ title: automation.name, body, path: `/?t=automations&run=${automation.id}`, alert: true });
           });
         }),
       );

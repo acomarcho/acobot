@@ -3275,8 +3275,8 @@ async function withPhone(recording: string) {
 // Long enough for a note that should not come to have come.
 const settle = () => new Promise((r) => setTimeout(r, 150));
 
-test('a finished chat reaches the phone, and one that ends again makes no second sound until it is opened', async () => {
-  const { base, post, server, fake, phone } = await withPhone('chat');
+test('a finished chat reaches the phone, and one that ends again makes no second sound until it is touched', async () => {
+  const { post, server, fake, phone } = await withPhone('chat');
   const { body: chat } = await post('/api/chats', { text: 'say hi', access: 'ask', model: MODEL });
   await until(() => phone.notes.length === 1);
   const { preview } = server.runner.chat(chat.id)!;
@@ -3296,11 +3296,7 @@ test('a finished chat reaches the phone, and one that ends again makes no second
   turn(done);
   await until(() => phone.notes.length === 2);
   expect(phone.notes[1].alert).toBe(false);
-  const b = await browser(base);
-  await b.open(chat.id);
-  await until(() => b.chats.get(chat.id)?.unread === false);
-  b.close();
-  await settle();
+  server.runner.touched(chat.id, 90_000);
   turn(done);
   await until(() => phone.notes.length === 3);
   expect(phone.notes[2].alert).toBe(true);
@@ -3329,25 +3325,69 @@ test('an approval and a question reach the phone with what is asked', async () =
   expect(question.phone.notes[0].body).toBe(form.fields[0].description || form.fields[0].title);
 });
 
-test('the chat in front of someone does not notify, and one left open on an empty desk does', async () => {
-  for (const away of [false, true]) {
-    const { base, post, db, server, phone } = await withPhone('ask-allow');
-    const { body: chat } = await post('/api/chats', { text: 'make a note', access: 'ask', model: MODEL });
-    await until(() => phone.notes.length === 1);
+test('a chat someone is at waits until they leave it untouched, and a touch means they saw it', async () => {
+  const { base, post, server, fake, phone } = await withPhone('chat');
+  const { body: chat } = await post('/api/chats', { text: 'say hi', access: 'ask', model: MODEL });
+  await until(() => phone.notes.length === 1);
+  const page = async () => {
     const ws = new WebSocket(base.replace('http', 'ws') + '/ws');
     closers.push(() => ws.close());
-    let opened = false;
-    ws.on('message', (raw) => (opened ||= JSON.parse(String(raw)).type === 'items'));
     await new Promise((resolve) => ws.once('open', resolve));
-    if (away) ws.send(JSON.stringify({ type: 'away', away: true, chatId: null, preview: true }));
     ws.send(JSON.stringify({ type: 'open', chatId: chat.id }));
-    await until(() => opened);
-    const card = loadItems(db, chat.id).find((i) => i.kind === 'tool') as Extract<Item, { kind: 'tool' }>;
-    await post(`/api/chats/${chat.id}/asks/${card.ask!.requestId}`, { decision: 'once' });
+    return (ago: number | null) => ws.send(JSON.stringify({ type: 'touch', ago, chatId: null, preview: true }));
+  };
+  const touch = await page();
+  const finish = async () => {
+    for (const type of ['started', 'succeeded'])
+      fake.emit({ type: `session.execution.${type}`, data: { sessionID: fake.sessionId() } } as any);
     await until(() => server.runner.chat(chat.id)?.status === 'idle');
-    await settle();
-    expect(phone.notes.length).toBe(away ? 2 : 1);
-  }
+  };
+  // Open, but nobody ever touched it, as on a computer that went to sleep.
+  await finish();
+  await until(() => phone.notes.length === 2);
+
+  touch(0);
+  await settle();
+  await finish();
+  await settle();
+  expect(phone.notes.length).toBe(2);
+  touch(0);
+  touch(null);
+  await settle();
+  expect(phone.notes.length).toBe(2);
+
+  // Touched before the end and then no more: the note comes once the minute is over, here almost at once.
+  touch(59_600);
+  await settle();
+  await finish();
+  await settle();
+  expect(phone.notes.length).toBe(2);
+  await until(() => phone.notes.length === 3);
+
+  // Hiding the page does not wait.
+  touch(0);
+  await settle();
+  await finish();
+  touch(null);
+  await until(() => phone.notes.length === 4);
+});
+
+test('a turn that only started a background task does not say it is done', async () => {
+  const { post, server, phone } = await withPhone('background');
+  const { body: chat } = await post('/api/chats', { text: 'review', access: 'full', model: MODEL });
+  await until(() => server.runner.chat(chat.id)?.status === 'background');
+  await settle();
+  expect(phone.notes).toEqual([]);
+});
+
+test('an OpenCode chat that a restart cut off says so instead of Done', async () => {
+  const { post, db, server, phone } = await withPhone('interrupt');
+  const { body: chat } = await post('/api/chats', { text: 'sleep', access: 'full', model: MODEL });
+  await until(() => loadItems(db, chat.id).some((i) => i.kind === 'tool'));
+  server.runner.detach();
+  server.runner.attach(fakeOpencode('chat').oc);
+  await until(() => phone.notes.length === 1);
+  expect(phone.notes[0].body).toMatch(/^Failed: OpenCode restarted/);
 });
 
 test('a chat the user stopped does not notify', async () => {
@@ -3393,7 +3433,7 @@ test('an automation that finishes notifies through its chat, and one that cannot
   expect(phone.notes[1]).toEqual({
     title: 'Digest',
     body: 'Did not run: OpenCode is not running right now.',
-    path: '/?t=automations',
+    path: `/?t=automations&run=${server.automations.list()[0].id}`,
     alert: true,
   });
 });

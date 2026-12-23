@@ -71,7 +71,7 @@ A phone or computer can get a notification when a chat finishes, fails, or needs
 2. On an iPhone or iPad (16.4 or later), first open that address in Safari, choose **Share → Add to Home Screen**, and open acobot from there. Safari itself cannot do this. On Android, installing the app is optional.
 3. Turn on **Settings → General → Notifications** and allow it. A first notification shows that it works.
 
-Each device has its own switch. The chat you are looking at does not notify, nor does one you stopped, nor the end of a chat that only other chats write to. Chats on a paired machine notify through that machine's own address.
+Each device has its own switch. A chat you are at waits: touch it after it finished and nothing is sent, leave it untouched for a minute and your devices hear about it. A chat you stopped does not notify, nor does the end of one that only other chats write to. Chats on a paired machine notify through that machine's own address.
 
 Notifications go through the push service of the browser's maker (Google, Apple or Mozilla), so the acobot machine needs internet access. They are encrypted for your device, and the service cannot read them. The phone does not have to be on the tailnet to get one, only to open the chat. The key and the list of devices are in `~/.acobot/push-PORT.json`, which only your account can read. Deleting that file turns every device off. After changing the port or address, turn it on again on each device.
 

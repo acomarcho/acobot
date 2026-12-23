@@ -1,27 +1,29 @@
-// Whether someone is at this page. A chat left open on a computer nobody sits at still has to reach the phone.
-export const IDLE_MS = 60_000;
+// Tells the server when someone is at this page, so a chat they are looking at does not notify their phone.
+const EVERY_MS = 5000;
 const SIGNS = ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchmove'];
 
-// Calls `change` when the page is left (hidden, or a minute without a touch, key or mouse) and when someone is back.
-export function watchAway(change: (away: boolean) => void) {
-  let seen = Date.now();
-  let away = false;
-  const check = () => {
-    const next = document.hidden || Date.now() - seen >= IDLE_MS;
-    if (next !== away) change((away = next));
+// Calls `report` with how long ago the page was last touched, a few seconds after a touch at most, and with null when
+// it is hidden. `flush` does so right away when there is a touch to report, or `always`.
+export function watchTouch(report: (ago: number | null) => void) {
+  // Opening the page counts.
+  let touched = Date.now();
+  let reported = 0;
+  const flush = (always = false) => {
+    if (document.hidden || (!always && touched <= reported)) return;
+    reported = touched;
+    report(Date.now() - touched);
   };
-  const back = () => {
-    seen = Date.now();
-    if (away) check();
-  };
-  const shown = () => (document.hidden ? check() : back());
-  const timer = setInterval(check, 5000);
+  const touch = () => void (touched = Date.now());
+  const shown = () => (document.hidden ? report(null) : (touch(), flush()));
+  const timer = setInterval(flush, EVERY_MS);
   document.addEventListener('visibilitychange', shown);
-  for (const sign of SIGNS) document.addEventListener(sign, back, { passive: true, capture: true });
-  check();
-  return () => {
-    clearInterval(timer);
-    document.removeEventListener('visibilitychange', shown);
-    for (const sign of SIGNS) document.removeEventListener(sign, back, { capture: true });
+  for (const sign of SIGNS) document.addEventListener(sign, touch, { passive: true, capture: true });
+  return {
+    flush,
+    stop() {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', shown);
+      for (const sign of SIGNS) document.removeEventListener(sign, touch, { capture: true });
+    },
   };
 }

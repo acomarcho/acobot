@@ -130,6 +130,8 @@ export function skillsIn(text: string, ids: Set<string>) {
     .map((m) => ({ id: m[1], mention: { start: m.index, end: m.index + m[0].length, text: m[0] } }));
 }
 
+// Someone who touched a chat this recently is taken to be looking at it.
+const AT_CHAT_MS = 60_000;
 // How a message from another chat starts.
 const FROM = 'From acobot chat ';
 
@@ -201,28 +203,61 @@ export function createRunner(
     }
   }
 
-  // Tells the user's devices that a chat finished, failed or needs them. Left out is what is no news to them: the chat
-  // in front of them, one they stopped, and the end of one that only other chats write to. It answers those, unless it
-  // failed.
-  function tell({ id, title, status }: Chat, wasUnread: boolean) {
-    if (hub.attended(id)) return;
-    const note = (body: string, alert: boolean) =>
-      opts.notify({ title, body: body.slice(0, 200), path: `/?c=${id}`, alert });
-    if (status === 'needs') {
+  // Notes to the user's devices. One goes out when a chat's turn ends or it needs them, unless they are at that chat:
+  // then it waits until they have not touched it for a while. A touch in the meantime means they saw it.
+  const touches = new Map<string, number>();
+  const due = new Map<string, { since: number; timer?: NodeJS.Timeout }>();
+  // Chats that made a sound and have not been touched since.
+  const rang = new Set<string>();
+  function drop(id: string) {
+    clearTimeout(due.get(id)?.timer);
+    due.delete(id);
+  }
+  function plan(id: string, since = Date.now()) {
+    drop(id);
+    const wait = (touches.get(id) ?? 0) + AT_CHAT_MS - Date.now();
+    if (wait <= 0) return tell(id);
+    due.set(id, { since, timer: setTimeout(() => plan(id, since), wait).unref() });
+  }
+  function touched(id: string, ago: number | null) {
+    const waiting = due.get(id);
+    if (ago === null) {
+      touches.delete(id);
+      if (waiting) plan(id, waiting.since);
+      return;
+    }
+    const at = Date.now() - ago;
+    touches.set(id, Math.max(at, touches.get(id) ?? 0));
+    rang.delete(id);
+    if (waiting && at > waiting.since) drop(id);
+  }
+
+  // Leaves out what is no news: the end of a chat they stopped, and of one that only other chats write to. It answers
+  // those, unless it failed.
+  function tell(id: string) {
+    const chat = row(id);
+    if (!chat) return;
+    const note = (body: string, alert = true) => {
+      opts.notify({ title: chat.title, body: body.slice(0, 200), path: `/?c=${id}`, alert });
+      rang.add(id);
+    };
+    if (chat.status === 'needs') {
       const asked = pendingItems(db, id).find(
         (i) => i.kind === 'form' || (i.kind === 'tool' && i.ask?.state === 'pending'),
       );
-      if (asked?.kind === 'tool') return note(`Needs approval: ${subject(asked.detail) || asked.name}`, true);
+      if (asked?.kind === 'tool') return note(`Needs approval: ${subject(asked.detail) || asked.name}`);
       const [field] = asked?.kind === 'form' ? asked.fields : [];
-      return note(field?.description || field?.title || 'Needs your answer', true);
+      return note(field?.description || field?.title || 'Needs your answer');
     }
     const stopped = (i: Item) => i.kind === 'notice' && /^Stopped\.?$/.test(i.text);
     const last = page(db, id).items.findLast((i) => i.kind === 'message' || i.kind === 'error' || stopped(i));
     if (last && stopped(last)) return;
-    if (last?.kind === 'error') return note(`Failed: ${last.text}`, true);
+    if (last?.kind === 'error') return note(`Failed: ${last.text}`);
     if (userMarkers(db, id).every((m) => m.text.startsWith(FROM))) return;
-    // Several ends in a row make one sound, until the chat is opened.
-    note((last?.kind === 'message' && last.by === 'bot' && last.text) || 'Done', !wasUnread);
+    const reply = last?.kind === 'message' && last.by === 'bot' ? last.text : '';
+    // It only started a task, and speaks up when that is done.
+    if (!reply && chat.status === 'background') return;
+    note(reply || 'Done', !rang.has(id));
   }
 
   // A chat that stops working or needs someone is unread, unless someone is looking at it.
@@ -234,13 +269,16 @@ export function createRunner(
     // Before anyone hears the bot is done, so the page and its comments are up to date by then.
     if (changed && (status === 'idle' || status === 'background')) artifacts.refresh(chatId);
     const unread = before.unread || ((status === 'idle' || status === 'needs') && !hub.watching(chatId));
-    const chat = setChat(chatId, {
+    setChat(chatId, {
       status,
       statusAt: changed ? Date.now() : before.statusAt,
       unread,
       ...(pending && { pending: pending.length ? pending : null }),
     });
-    if (chat && changed && (status === 'idle' || status === 'needs')) tell(chat, before.unread);
+    if (!changed) return;
+    // Jobs that end after the turn did are no news. The bot starts a new turn when it has something to say about them.
+    if (status === 'needs' || (isBusy(before.status) && !isBusy(status))) plan(chatId);
+    else if (status === 'working') drop(chatId);
   }
 
   function interrupted(id: string, text: string, stopped = false) {
@@ -264,6 +302,8 @@ export function createRunner(
       { type: 'item', save: true, item: { id: randomUUID(), at: nextAt(), kind: stopped ? 'notice' : 'error', text } },
     ]);
     setStatus(id, 'idle', []);
+    // Also when only jobs were running, which are now cut off.
+    if (!stopped) plan(id);
   }
   const automations = openAutomations(db, hub, create, opts.notify);
   const remove = (id: string): Promise<boolean> => runner.remove(id);
@@ -442,7 +482,8 @@ export function createRunner(
   }
 
   // Subscribe before taking the snapshot so a job ending during the requests cannot be lost.
-  async function reconcile(server: Oc, signal: AbortSignal) {
+  // `restarted`: the first look at a new server, where a turn that is not going on was cut off.
+  async function reconcile(server: Oc, signal: AbortSignal, restarted: boolean) {
     const rows = db.select().from(chats).where(eq(chats.engine, 'opencode')).all();
     const [active, jobs] = await Promise.all([
       server.client.session.active(),
@@ -467,6 +508,10 @@ export function createRunner(
         : [];
       if (!row(chat.id)) continue;
       const translator = translatorOf(chat.id);
+      if (restarted && chat.status === 'working' && !(chat.sessionId in active)) {
+        const text = 'OpenCode restarted while it was busy. Send a message to continue.';
+        apply(chat.id, [{ type: 'item', save: true, item: { id: randomUUID(), at: nextAt(), kind: 'error', text } }]);
+      }
       apply(chat.id, translator.restore(chat.sessionId in active, running ?? [], missed));
       // Read missed reports independently so an unavailable history endpoint cannot hold up live events.
       for (const sessionID of new Set(missed.map((t) => t.job.sessionID))) {
@@ -490,6 +535,7 @@ export function createRunner(
 
   // Listens to `server` until it is replaced, opening the stream again when it drops.
   async function follow(server: Oc) {
+    let restarted = true;
     while (oc === server) {
       const stop = new AbortController();
       try {
@@ -498,7 +544,10 @@ export function createRunner(
             if (server === oc) onEvent(event);
           },
           stop.signal,
-          () => reconcile(server, stop.signal),
+          async () => {
+            await reconcile(server, stop.signal, restarted);
+            restarted = false;
+          },
         );
       } catch (err) {
         if (oc === server) console.error('OpenCode event stream dropped:', (err as Error).message);
@@ -842,6 +891,7 @@ ${showMemory(memory)}${notes.length ? `\n\nNotes not yet in any file. Sort each 
       return sameMemory(revised, memory) ? memory : revised;
     },
     refreshWakes,
+    touched,
     // Starts following a (new) OpenCode server. The old one, if any, is let go.
     attach(server: Oc) {
       void offered?.close();

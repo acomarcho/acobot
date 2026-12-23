@@ -2,6 +2,7 @@ import { expect, test, vi, onTestFinished } from 'vite-plus/test';
 import { createApp } from './server.ts';
 import { openDb, loadItems } from './db.ts';
 import { recording } from './fixtures/recording.ts';
+import { pushService } from './fixtures/push-service.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { opening, pendingItems } from './pages.ts';
@@ -74,7 +75,7 @@ function serve(
       },
     } as unknown as ReturnType<typeof query>;
   });
-  return { post, start, runner, db, deps, automations, interrupts };
+  return { home, post, start, runner, db, deps, automations, interrupts };
 }
 
 test.each(['wakeup', 'background'])('Claude continues the same chat after %s', async (name) => {
@@ -495,4 +496,30 @@ test.each([
   expect(loadItems(db, id).filter((i) => i.kind === 'notice' || i.kind === 'error')).toEqual([]);
   expect(runner.chat(id)?.unread).toBe(true);
   await runner.stop(id);
+});
+
+test('a reply with work left running notifies, and so does the result, but not the moment in between', async () => {
+  const { home, post, start, runner } = serve(async function* (options) {
+    for (const msg of recording('claude-background')) {
+      if (msg._stop) {
+        const { signal } = new AbortController();
+        await options!.hooks!.Stop![0].hooks[0]({ hook_event_name: 'Stop', ...msg._stop }, undefined, { signal });
+      } else yield msg;
+      // Long enough for each step to count, as in life.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  });
+  const service = await pushService(home);
+  onTestFinished(service.close);
+  const phone = service.phone();
+  expect((await post('push', phone.subscription)).status).toBe(200);
+  phone.notes.length = 0;
+  const id = await start();
+  await vi.waitFor(() => expect(phone.notes).toHaveLength(2));
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  expect(runner.chat(id)?.status).toBe('idle');
+  expect(phone.notes.map(({ body, alert }) => ({ body, alert }))).toEqual([
+    { body: 'Started', alert: true },
+    { body: 'All done', alert: false },
+  ]);
 });

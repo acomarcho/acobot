@@ -1,8 +1,8 @@
-// Notifications in the browser: what the service worker does with a note, when the control is offered, and when a page
-// counts as left.
+// Notifications in the browser: what the service worker does with a note, when the control is offered, and when a
+// page says someone is at it.
 import { readFileSync } from 'node:fs';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
-import { IDLE_MS, watchAway } from './presence';
+import { watchTouch } from './presence';
 import { obstacle } from './push';
 
 afterEach(() => {
@@ -73,28 +73,35 @@ test('the control gives way to a hint where notifications cannot work', () => {
   expect(browser(true, undefined, { platform: 'MacIntel', maxTouchPoints: 5 })).toContain('Home Screen');
 });
 
-test('a page is left when hidden or untouched for a minute, and someone is back at the first sign', () => {
+test('a touch is reported within seconds and once, and hiding the page at once', () => {
   vi.useFakeTimers();
   const page = Object.assign(new EventTarget(), { hidden: false });
   vi.stubGlobal('document', page);
-  const said: boolean[] = [];
-  const stop = watchAway((away) => said.push(away));
+  const said: (number | null)[] = [];
+  const watch = watchTouch((ago) => said.push(ago));
   const hide = (hidden: boolean) => {
     page.hidden = hidden;
     page.dispatchEvent(new Event('visibilitychange'));
   };
-  hide(true);
-  hide(false);
-  expect(said).toEqual([true, false]);
-  vi.advanceTimersByTime(IDLE_MS - 5000);
-  page.dispatchEvent(new Event('pointermove'));
-  vi.advanceTimersByTime(IDLE_MS - 5000);
-  expect(said).toHaveLength(2);
-  vi.advanceTimersByTime(5000);
-  expect(said).toEqual([true, false, true]);
+  // Opening the page is a touch, and leaving it alone says nothing more.
+  vi.advanceTimersByTime(20_000);
+  expect(said).toEqual([5000]);
+  vi.advanceTimersByTime(2000);
   page.dispatchEvent(new Event('keydown'));
-  expect(said).toEqual([true, false, true, false]);
-  stop();
-  vi.advanceTimersByTime(IDLE_MS * 2);
-  expect(said).toHaveLength(4);
+  vi.advanceTimersByTime(3000);
+  expect(said.splice(0)).toEqual([5000, 3000]);
+  hide(true);
+  vi.advanceTimersByTime(20_000);
+  watch.flush(true);
+  expect(said.splice(0)).toEqual([null]);
+  hide(false);
+  expect(said.splice(0)).toEqual([0]);
+  // A chat opened from here is one they are at, also without another touch.
+  vi.advanceTimersByTime(1000);
+  watch.flush(true);
+  expect(said.splice(0)).toEqual([1000]);
+  watch.stop();
+  page.dispatchEvent(new Event('keydown'));
+  vi.advanceTimersByTime(20_000);
+  expect(said).toEqual([]);
 });
