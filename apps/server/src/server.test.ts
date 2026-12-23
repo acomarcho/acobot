@@ -1,5 +1,6 @@
 import {
   AUTOMATIONS_PATH,
+  type Artifact,
   type Automation,
   type Bot,
   type Chat,
@@ -210,9 +211,10 @@ async function boot(
   const home = mkdtempSync(join(WORK + '-'));
   closers.push(() => rmSync(home, { recursive: true, force: true }));
   const uploads = join(home, '.acobot', 'uploads');
+  const artifacts = join(home, '.acobot', 'artifacts');
   const bots = join(home, '.acobot', 'bots');
   const models = join(home, '.acobot', 'models');
-  const server = await startServer(0, { db, home, uploads, bots, models, voice, machines, mcp });
+  const server = await startServer(0, { db, home, uploads, artifacts, bots, models, voice, machines, mcp });
   closers.push(server.close);
   if (attach) server.runner.attach(oc);
   const base = `http://127.0.0.1:${server.port}`;
@@ -220,7 +222,7 @@ async function boot(
     const res = await fetch(base + path, { method: 'POST', body: JSON.stringify(body) });
     return { status: res.status, body: (await res.json()) as any };
   };
-  return { base, post, db, server, home, uploads, bots };
+  return { base, post, db, server, home, uploads, artifacts, bots };
 }
 
 // Two restored pairs. Replace SSH with a symlink between the private Unix sockets; the
@@ -553,6 +555,47 @@ test('paired browser streams, searches and uploads on the owner only and preserv
   expect(vm.server.runner.chat(made.id)).toBeUndefined();
 });
 
+test('an artifact on a paired machine opens, takes comments and updates through the link', async () => {
+  const { vm, work } = await linked();
+  const b = await browser(vm.base + vm.remote);
+  const { body: chat } = await vm.post(vm.remote + '/api/chats', { text: 'Make a page', model: MODEL });
+  await until(() => b.chats.get(chat.id)?.status === 'idle');
+  await b.open(chat.id);
+
+  // The OpenCode turn that makes the page, then the one that changes it.
+  const file = join(work.home, 'report.html');
+  const sessionID = work.engine.sessionId();
+  const turn = (page: string, text: string) => {
+    const at = { sessionID, assistantMessageID: 'msg_' + randomUUID(), ordinal: 0 };
+    work.engine.emit({ type: 'session.execution.started', data: { sessionID } });
+    writeFileSync(file, page);
+    work.engine.emit({ type: 'session.text.started', data: at });
+    work.engine.emit({ type: 'session.text.ended', data: { ...at, text } });
+    work.engine.emit({ type: 'session.execution.succeeded', data: { sessionID } });
+  };
+  turn('<!doctype html><p>Up 4%</p>', `![Report](${file})`);
+  await until(() => b.artifacts.size === 1);
+  const [{ id }] = b.artifacts.values();
+  const at = `${vm.remote}/api/artifacts/${id}`;
+  expect(await (await fetch(`${vm.base}${at}?pick`)).text()).toContain('Up 4%');
+  expect((await fetch(`${vm.base}/api/artifacts/${id}`)).status).toBe(404);
+
+  const comment = { text: 'Say 5%', tag: 'p', selector: 'p', html: '<p>Up 4%</p>', near: '' };
+  for (const text of ['Say 5%', 'Oops'])
+    expect((await vm.post(at + '/comments', { ...comment, text })).status).toBe(200);
+  await until(() => b.artifacts.get(id)?.comments.length === 2);
+  await vm.post(`${at}/comments/${b.artifacts.get(id)!.comments[1].id}/delete`, {});
+  expect((await vm.post(at + '/send', {})).status).toBe(200);
+  await until(() => work.engine.calls.prompt.length === 2);
+  expect(JSON.stringify(work.engine.calls.prompt[1])).toContain('1. Say 5%');
+  expect(vm.engine.calls.prompt).toBeUndefined();
+
+  turn('<!doctype html><p>Up 5%</p>', 'Done.');
+  await until(() => b.artifacts.get(id)?.version === 2);
+  expect(b.artifacts.get(id)!.comments).toEqual([]);
+  expect(await (await fetch(vm.base + at)).text()).toContain('Up 5%');
+});
+
 test('paired browser approvals resume only the owner and opening a finished chat clears its unread flag', async () => {
   const { vm, work } = await linked('ask-allow');
   const b = await browser(vm.base + vm.remote);
@@ -610,9 +653,10 @@ test('machine links reject administration, indirect access, browser sender forge
 
 // A browser: keeps the chat list and the items of the chat it has open, like the web app does.
 async function browser(base: string) {
-  const ws = new WebSocket(base.replace('http', 'ws') + '/ws?groups=1');
+  const ws = new WebSocket(base.replace('http', 'ws') + '/ws?groups=1&artifacts=1');
   closers.push(() => ws.close());
   const state = {
+    artifacts: new Map<string, Artifact>(),
     chats: new Map<string, Chat>(),
     groups: new Map<string, string>(),
     wakes: new Map<string, number>(),
@@ -639,6 +683,7 @@ async function browser(base: string) {
     if (e.type === 'deleted') state.chats.delete(e.id);
     if (e.type === 'items') e.items.forEach((i) => state.items.set(i.id, i));
     if (e.type === 'item') state.items.set(e.item.id, e.item);
+    if (e.type === 'artifacts') e.artifacts.forEach((a) => state.artifacts.set(a.id, a));
     if (e.type === 'delta') {
       const item = state.items.get(e.itemId);
       if (item?.kind === 'message') item.text += e.text;
@@ -1727,7 +1772,15 @@ test('the built app is checked with the server on each open, except build-named 
   writeFileSync(join(web, 'index.html'), '<!doctype html>');
   writeFileSync(join(web, 'manifest.webmanifest'), '{}');
   writeFileSync(join(web, 'assets', 'index-abc123.js'), '');
-  const server = await startServer(0, { db: openDb(':memory:'), home: web, uploads: web, bots: web, models: web, web });
+  const server = await startServer(0, {
+    db: openDb(':memory:'),
+    home: web,
+    uploads: web,
+    artifacts: web,
+    bots: web,
+    models: web,
+    web,
+  });
   closers.push(server.close);
   const cache = async (path: string) => {
     const res = await fetch(`http://127.0.0.1:${server.port}${path}`);
@@ -1994,7 +2047,14 @@ test('an old MEMORY.md stays out of every chat until it is sorted, through no mo
   const db = openDb(':memory:');
   setSetting(db, 'defaultModel', MODEL);
   const start = async () => {
-    const server = await startServer(0, { db, home, uploads: join(home, 'up'), bots, models: join(home, 'm') });
+    const server = await startServer(0, {
+      db,
+      home,
+      uploads: join(home, 'up'),
+      artifacts: join(home, 'art'),
+      bots,
+      models: join(home, 'm'),
+    });
     closers.push(server.close);
     // Claude Code and Codex are not on this machine, so OpenCode is the only way to a model.
     const models = server.runner.models;

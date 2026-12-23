@@ -2,6 +2,7 @@ import {
   ACCESS,
   ENGINES,
   isEngine,
+  ARTIFACTS_PATH,
   AUTOMATIONS_PATH,
   CHAT_TITLE_MAX,
   DECISIONS,
@@ -27,6 +28,7 @@ import { timingSafeEqual } from 'hono/utils/buffer';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { WebSocketServer } from 'ws';
+import { newComment, openArtifacts } from './artifacts.ts';
 import { CHECK_MS, readAutomationFields, TIME } from './automations.ts';
 import { openMemorySchedule } from './memory.ts';
 import { openBots, type Bots } from './bots.ts';
@@ -40,17 +42,19 @@ import { chatList, readChat, readChatTitle, searchChats } from './history.ts';
 import { mcpServer } from './mcp.ts';
 import { z } from 'zod';
 import { createRunner, levelOf, speedOf } from './runner.ts';
-import { findShown, SHOWN_MAX_BYTES } from './shown.ts';
+import { findShown, PAGE, SHOWN_MAX_BYTES } from './shown.ts';
 import { openVoice, type Voice } from './voice.ts';
 import { allowed, type Bindings, type Machines } from './machines.ts';
 
-// `home`: the folder OpenCode sessions start in. `uploads`: where uploaded files are kept. `bots`: where each bot
+// `home`: the folder OpenCode sessions start in. `uploads`: where uploaded files are kept.
+// `artifacts`: where copies of the pages bots make are kept. `bots`: where each bot
 // keeps its memory. `models`: where speech models are downloaded. `web`: the built web app, if there is one.
 export type Deps = {
   machines?: Machines;
   db: Db;
   home: string;
   uploads: string;
+  artifacts: string;
   bots: string;
   models: string;
   web?: string;
@@ -120,11 +124,13 @@ async function readAutomation(
 const NOT_AN_AUTOMATION =
   'Needs a message, a time, at least one day, a bot, a model you can pick, a reasoning level it has, an access and on or off.';
 
-export function createApp({ db, home, uploads, bots: botsDir, models, web, voice: own, machines, mcp = {} }: Deps) {
+export function createApp(deps: Deps) {
+  const { db, home, uploads, bots: botsDir, models, web, voice: own, machines, mcp = {} } = deps;
   const hub = createHub();
   const files = openFiles(uploads);
   const bots = openBots(db, botsDir);
-  const runner = createRunner(db, hub, files, bots, { home, machines });
+  const artifacts = openArtifacts(db, hub, { dir: deps.artifacts, home, uploads });
+  const runner = createRunner(db, hub, files, bots, artifacts, { home, machines });
   const { automations } = runner;
   const voice =
     own ??
@@ -691,11 +697,50 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
     }
   });
 
+  // An artifact, from the copy acobot keeps. `?pick` is for the panel, where its elements can be commented on.
+  app.get(`${ARTIFACTS_PATH}/:id`, (c) => {
+    const page = artifacts.page(c.req.param('id'), c.req.query('pick') !== undefined);
+    if (page === null) return c.json({ error: 'Artifact not found.' }, 404);
+    return c.body(page, 200, {
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': PAGE,
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'private, no-cache',
+    });
+  });
+  app.use(`${ARTIFACTS_PATH}/:id/*`, async (c, next) => {
+    if (!artifacts.get(c.req.param('id'))) return c.json({ error: 'Artifact not found.' }, 404);
+    await next();
+  });
+  app.post(`${ARTIFACTS_PATH}/:id/comments`, async (c) => {
+    const comment = newComment.safeParse(await c.req.json().catch(() => null));
+    if (!comment.success) return c.json({ error: 'Needs a comment and the element it is about.' }, 400);
+    artifacts.comment(c.req.param('id'), comment.data);
+    return c.json({ ok: true });
+  });
+  app.post(`${ARTIFACTS_PATH}/:id/comments/:comment/delete`, (c) => {
+    artifacts.uncomment(c.req.param('id'), c.req.param('comment'));
+    return c.json({ ok: true });
+  });
+  // Every waiting comment goes to the chat that made the artifact, as one message.
+  app.post(`${ARTIFACTS_PATH}/:id/send`, (c) => {
+    const id = c.req.param('id');
+    const { status } = runner.chat(artifacts.get(id)!.chatId)!;
+    const { chatId, comments, message } = artifacts.batch(id, status);
+    if (!comments.length) return c.json({ error: 'No comments to send.' }, 409);
+    void runner.send(chatId, message);
+    artifacts.sent(id, comments);
+    return c.json({ ok: true });
+  });
+
   app.get(
     WS_PATH,
     upgradeWebSocket((c) => ({
       onOpen(_, ws) {
-        hub.add(ws, !!c.env?.peer, c.req.query('groups') === '1');
+        hub.add(ws, !!c.env?.peer, {
+          groups: c.req.query('groups') === '1',
+          artifacts: c.req.query('artifacts') === '1',
+        });
         hub.send(ws, {
           type: 'hello',
           chats: listChats(db),
@@ -718,6 +763,11 @@ export function createApp({ db, home, uploads, bots: botsDir, models, web, voice
         if (!chat) return;
         const idle = chat.status === 'idle' && !live.length;
         if (preview && !idle) return;
+        // Ahead of the messages, so the cards in them can be drawn at once.
+        if (!preview) {
+          if (idle) artifacts.refresh(chatId);
+          hub.send(ws, { type: 'artifacts', chatId, artifacts: artifacts.list(chatId) });
+        }
         const version = idle && from === undefined ? chat.version : undefined;
         if (version === undefined || known !== version) {
           const range = Number.isSafeInteger(from) ? from : undefined;

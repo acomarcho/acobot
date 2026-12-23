@@ -33,7 +33,7 @@ function serve(
   const home = mkdtempSync(join(process.env.HOME!, 'acobot-'));
   onTestFinished(() => rmSync(home, { recursive: true, force: true }));
   const db = openDb(':memory:');
-  const deps = { db, home, uploads: home, models: home, bots: home };
+  const deps = { db, home, uploads: home, artifacts: home, models: home, bots: home };
   const { app, runner, automations } = createApp(deps);
   const post = (path: string, body: unknown) =>
     app.request('http://localhost/api/' + path, {

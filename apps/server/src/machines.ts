@@ -54,11 +54,11 @@ export function allowed(path: string, method: string) {
   if (/%2f|%5c|%2e|\\|\.\./i.test(path)) return false;
   return (
     (method === 'GET' &&
-      /^\/(?:ws|api\/(?:models|bots|commands|health|search|history|chats|threads\/[^/]+|shown|files\/[^/]+|chats\/[^/]+\/(?:items|activity|markers|tools\/[^/]+|jobs\/[^/]+\/output)))$/.test(
+      /^\/(?:ws|api\/(?:models|bots|commands|health|search|history|chats|threads\/[^/]+|shown|(?:files|artifacts)\/[^/]+|chats\/[^/]+\/(?:items|activity|markers|tools\/[^/]+|jobs\/[^/]+\/output)))$/.test(
         path,
       )) ||
     (method === 'POST' &&
-      /^\/api\/(?:files|groups\/[^/]+|threads(?:\/[^/]+\/(?:messages|stop|rename|delete|wake))?|chats(?:\/[^/]+\/(?:messages|access|model|reasoning|stop|pin|rename|title|delete|asks\/[^/]+|forms\/[^/]+|jobs\/[^/]+\/cancel))?)$/.test(
+      /^\/api\/(?:files|groups\/[^/]+|artifacts\/[^/]+\/(?:send|comments(?:\/[^/]+\/delete)?)|threads(?:\/[^/]+\/(?:messages|stop|rename|delete|wake))?|chats(?:\/[^/]+\/(?:messages|access|model|reasoning|stop|pin|rename|title|delete|asks\/[^/]+|forms\/[^/]+|jobs\/[^/]+\/cancel))?)$/.test(
         path,
       ))
   );
@@ -293,8 +293,9 @@ export function openMachines(dir: string, port: number, forwardSocket = tunnel) 
         let remote: WebSocket;
         return {
           onOpen(_, ws) {
-            const query = c.req.query('groups') === '1' ? '?groups=1' : '';
-            remote = new WebSocket(`ws+unix://${target}:/ws${query}`, {
+            const query = new URLSearchParams();
+            for (const key of ['groups', 'artifacts']) if (c.req.query(key) === '1') query.set(key, '1');
+            remote = new WebSocket(`ws+unix://${target}:/ws?${query}`, {
               headers: { host: 'localhost' },
               handshakeTimeout: 10000,
             });

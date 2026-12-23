@@ -55,6 +55,10 @@ Read shows live progress and the latest 48 entries. Pass the returned `before` t
 
 New chats use the target's selected engine and model. Override with `--engine`, `--model`, `--reasoning`, `--speed` and `--bot-id`. Use the IDs returned by models and bots. CLI and MCP default to Ask first even when the UI default is Full access. Add `--access full` only for a trusted caller. Ask first cannot modify Full access chats or schedules. Remote changes require matching access.
 
+## Artifacts
+
+Ask a bot for an HTML page and it appears in the chat as a card. Click it to open the page next to the chat, or over the whole screen on a phone. Point at any element, or hold a finger on it, and write what should change. Comments wait in a queue until you send them all to the chat as one message. The page then updates in place. See [Artifacts](https://github.com/acomarcho/acobot/blob/main/ARTIFACTS.md) for what counts as one and what the agent receives.
+
 ## Machines, groups and automations
 
 [Pairing](https://github.com/acomarcho/acobot/blob/main/MACHINES.md) requires trusted, non-interactive SSH and curl in both directions. Update both machines to use the new commands. The CLI and MCP use the same saved direct pairs as the UI.

@@ -12,7 +12,7 @@ function boot() {
   chmodSync(join(home, 'codex'), 0o700);
   vi.stubEnv('PATH', home + ':' + process.env.PATH);
   const db = openDb(':memory:');
-  const deps = { db, home, uploads: home, models: home, bots: home };
+  const deps = { db, home, uploads: home, artifacts: home, models: home, bots: home };
   let server = createApp(deps);
   onTestFinished(() => {
     server.runner.close();

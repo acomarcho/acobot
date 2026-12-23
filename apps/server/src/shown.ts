@@ -4,7 +4,7 @@ import { extname, resolve, sep } from 'node:path';
 
 // The kinds a reply can show, and the CSP each one is served with. `sandbox` gives a page its own origin, with no
 // access to the app, even when someone opens the address in a tab of its own.
-const PAGE =
+export const PAGE =
   "sandbox allow-scripts allow-popups; default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'";
 const STILL = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
 const KINDS: Record<string, { type: string; csp: string }> = {

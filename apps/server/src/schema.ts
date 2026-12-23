@@ -1,5 +1,5 @@
 // Database tables. After changing this file, run `pnpm db:generate` to create a migration.
-import type { Access, Engine, Item, Status } from '@acobot/shared';
+import type { Access, Comment, Engine, Item, Status } from '@acobot/shared';
 import { sql } from 'drizzle-orm';
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
@@ -88,6 +88,25 @@ export const events = sqliteTable(
     item: text('item', { mode: 'json' }).$type<Item>().notNull(),
   },
   (t) => [index('events_chat').on(t.chatId, t.seq)],
+);
+
+// HTML pages bots made and showed. A copy of each is kept next to the database. See artifacts.ts.
+export const artifacts = sqliteTable(
+  'artifacts',
+  {
+    id: text('id').primaryKey(),
+    chatId: text('chat_id')
+      .notNull()
+      .references(() => chats.id, { onDelete: 'cascade' }),
+    // The file the bot wrote, which is also the one it edits.
+    path: text('path').notNull(),
+    title: text('title').notNull(),
+    version: integer('version').notNull().default(1),
+    // Of the kept copy, to notice changes.
+    hash: text('hash').notNull(),
+    comments: text('comments', { mode: 'json' }).$type<Comment[]>().notNull().default([]),
+  },
+  (t) => [uniqueIndex('artifacts_path').on(t.chatId, t.path)],
 );
 
 // One row per setting, like `defaultModel`.

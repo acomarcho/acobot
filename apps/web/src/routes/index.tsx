@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { ArrowDownToLine, ArrowLeft, PanelRight, Plus, Search, Settings } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { ArtifactPanel, Artifacts } from '../artifacts';
 import { ChatSearch } from '../search';
 import { Timeline } from '../timeline';
 import { chatSections, type SidebarGroup, useApp } from '../store';
@@ -22,14 +23,16 @@ import {
 } from '../ui';
 
 // `?c=` is the chat on screen, or `new` for a chat not started yet. `?d=` says which of those (`new` when the
-// address has none). `?t=automations` shows the Automations tab in the sidebar instead of the chats.
-type Search = { c?: string; t?: 'automations'; d?: string; m?: string };
+// address has none). `?t=automations` shows the Automations tab in the sidebar instead of the chats. `?a=` is the
+// artifact open next to the chat.
+type Search = { c?: string; t?: 'automations'; d?: string; m?: string; a?: string };
 export const Route = createFileRoute('/')({
   validateSearch: (s: Record<string, unknown>): Search => ({
     c: typeof s.c === 'string' ? s.c : undefined,
     m: typeof s.m === 'string' && /^\d+:.+/.test(s.m) ? s.m : undefined,
     d: typeof s.d === 'string' ? s.d : undefined,
     t: s.t === 'automations' ? s.t : undefined,
+    a: typeof s.a === 'string' ? s.a : undefined,
   }),
   component: Home,
 });
@@ -38,10 +41,10 @@ export const Route = createFileRoute('/')({
 // On phones the list is its own screen and a chat opens full screen.
 function Home() {
   const { chats, groups, wakes, automations, feed, machines, connected } = useApp();
-  const { c: open, d, t: tab, m: target } = Route.useSearch();
+  const { c: open, d, t: tab, m: target, a: shown } = Route.useSearch();
   const nav = Route.useNavigate();
   const go = useCallback((id?: string) => void nav({ search: { c: id, t: tab } }), [nav, tab]);
-  const latest = () => void nav({ search: { c: open, t: tab }, replace: true });
+  const latest = () => void nav({ search: { c: open, t: tab, a: shown }, replace: true });
   // Each new chat gets an id, so several can be left unsent. `?c=new` without one uses the draft called `new`.
   const draftId = d ?? 'new';
   const activeId = open === 'new' ? draftId : (open ?? '');
@@ -93,6 +96,20 @@ function Home() {
   const [details, setDetails] = useState(false);
   const [deleting, setDeleting] = useState<Chat | null>(null);
   const chat = chats.find((x) => x.id === open);
+  const list = useSyncExternalStore(feed.subscribe, () => feed.artifacts(chat?.id));
+  const artifact = list.find((x) => x.id === shown);
+  // Opening adds a step to the history, so Back closes it on a phone.
+  const artifacts = useMemo(
+    () => ({
+      list,
+      open: (id: string) => {
+        setDetails(false);
+        void nav({ search: (now) => ({ ...now, a: id }) });
+      },
+    }),
+    [list, nav, setDetails],
+  );
+  const closeArtifact = () => void nav({ search: (now) => ({ ...now, a: undefined }), replace: true });
   const allDrafts = useDrafts();
   const offlineDraft = allDrafts[activeId];
   const drafts = draftRows(allDrafts);
@@ -165,7 +182,7 @@ function Home() {
   return (
     <div className="flex h-full">
       <aside
-        className={`${open ? 'hidden md:flex' : 'flex'} w-full shrink-0 flex-col bg-sidebar pt-[env(safe-area-inset-top)] md:w-72 md:border-r md:border-border`}
+        className={`${open ? 'hidden md:flex' : 'flex'} ${artifact ? 'lg:max-xl:hidden' : ''} w-full shrink-0 flex-col bg-sidebar pt-[env(safe-area-inset-top)] md:w-72 md:border-r md:border-border`}
       >
         <div className="flex h-14 shrink-0 items-center gap-1 px-3 md:h-12">
           <span className="mr-auto flex items-center gap-2 px-1 font-semibold">
@@ -189,7 +206,7 @@ function Home() {
               role="tab"
               aria-selected={tab === x.id}
               onClick={() =>
-                void nav({ search: { c: open, d: open === 'new' ? draftId : undefined, t: x.id, m: target } })
+                void nav({ search: { c: open, d: open === 'new' ? draftId : undefined, t: x.id, m: target, a: shown } })
               }
               className={`rounded-md py-1.5 ${tab === x.id ? 'bg-background font-medium shadow-sm' : 'text-muted-foreground'}`}
             >
@@ -325,7 +342,10 @@ function Home() {
               </button>
               {chat && (
                 <button
-                  onClick={() => setDetails(!details)}
+                  onClick={() => {
+                    setDetails(!details);
+                    if (artifact) closeArtifact();
+                  }}
                   aria-label="Details"
                   className={`grid size-10 place-items-center rounded-full hover:bg-muted ${details ? 'bg-muted' : ''}`}
                 >
@@ -364,12 +384,14 @@ function Home() {
                 </button>
               </div>
             ) : chat ? (
-              <Timeline
-                key={chat.id}
-                chat={chat}
-                target={target}
-                jump={(m) => void nav({ search: { c: open, t: tab, m }, replace: true })}
-              />
+              <Artifacts.Provider value={artifacts}>
+                <Timeline
+                  key={chat.id}
+                  chat={chat}
+                  target={target}
+                  jump={(m) => void nav({ search: { c: open, t: tab, m, a: shown }, replace: true })}
+                />
+              </Artifacts.Provider>
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center gap-3">
                 <Blob size={64} />
@@ -409,6 +431,11 @@ function Home() {
       )}
       {deleting && <DeleteDialog chat={deleting} onClose={() => setDeleting(null)} />}
 
+      {chat && artifact && (
+        <Owner.Provider value={owner}>
+          <ArtifactPanel key={artifact.id} artifact={artifact} chat={chat} onClose={closeArtifact} />
+        </Owner.Provider>
+      )}
       {chat && details && (
         <aside className="fixed inset-0 z-20 bg-background pt-[env(safe-area-inset-top)] lg:static lg:w-80 lg:shrink-0 lg:border-l lg:border-border lg:bg-sidebar">
           <Owner.Provider value={owner}>

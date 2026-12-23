@@ -1,9 +1,10 @@
-import type { Chat, ChatPage, ClientEvent, Item, ServerEvent } from '@acobot/shared';
+import type { Artifact, Chat, ChatPage, ClientEvent, Item, ServerEvent } from '@acobot/shared';
 
 export function mergeItems(earlier: Item[], later: Item[]) {
   return [...new Map([...earlier, ...later].map((item) => [item.id, item])).values()].sort((a, b) => a.at - b.at);
 }
 
+const NONE: Artifact[] = [];
 type Snapshot = Extract<ServerEvent, { type: 'items' }>;
 
 // Only the timeline and the activity panel subscribe. A partial word never redraws the inbox or composer.
@@ -14,6 +15,7 @@ export function createFeed() {
   let current: string | null = null;
   let page: ChatPage | null = null;
   let tools: Item[] = [];
+  let artifacts = NONE;
   const publish = (next: ChatPage | null, toolsChanged = true) => {
     if (toolsChanged) tools = next?.items.filter((i) => i.kind === 'tool') ?? [];
     page = next;
@@ -58,6 +60,7 @@ export function createFeed() {
     read: (id: string) => (current === id ? page : null),
     // Keep the activity snapshot stable through streamed text.
     tools: (id: string) => (current === id ? tools : null),
+    artifacts: (id?: string) => (current === id ? artifacts : NONE),
     reset() {
       send = undefined;
       cache.clear();
@@ -73,6 +76,7 @@ export function createFeed() {
     },
     open(chatId: string | null) {
       clearWords();
+      if (chatId !== current) artifacts = NONE;
       current = chatId;
       const saved = chatId ? cache.get(chatId) : undefined;
       publish(saved ?? null);
@@ -85,6 +89,12 @@ export function createFeed() {
       if (event.type === 'chat') cache.delete(event.chat.id);
       if (!('chatId' in event)) return;
       const { chatId } = event;
+      if (event.type === 'artifacts') {
+        if (current !== chatId) return;
+        artifacts = event.artifacts;
+        for (const fn of listeners) fn();
+        return;
+      }
       cache.delete(chatId);
       if (event.type === 'items') {
         if (event.version !== undefined && size <= 512000) {
