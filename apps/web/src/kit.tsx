@@ -144,10 +144,12 @@ export function Popup({
   useLayoutEffect(() => {
     if (!open) return;
     const el = ref.current!;
+    const button = document.querySelector(`[popovertarget="${id}"]`)!;
+    let at = button.getBoundingClientRect();
     const place = () => {
       el.removeAttribute('style');
       if (phone()) return;
-      const at = document.querySelector(`[popovertarget="${id}"]`)!.getBoundingClientRect();
+      at = button.getBoundingClientRect();
       const above = at.top - 14;
       const below = innerHeight - at.bottom - 14;
       const up = el.offsetHeight > below && above > below;
@@ -158,16 +160,18 @@ export function Popup({
       if (up) el.style.bottom = innerHeight - at.top + 6 + 'px';
       else el.style.top = at.bottom + 6 + 'px';
     };
-    const moved = (event: Event) => event.target instanceof Node && !el.contains(event.target) && place();
+    // Placing it again takes its list back to the top, so only when its button moved, not each time a reply grows.
+    const moved = () => {
+      const now = button.getBoundingClientRect();
+      if (now.top !== at.top || now.left !== at.left) place();
+    };
     // The browser shows it right after this runs, still before anything is painted.
     const frame = requestAnimationFrame(() => {
       place();
       el.querySelector('[data-current=true]')?.scrollIntoView({ block: 'nearest' });
-      // On a phone the keyboard would cover the list.
-      (matchMedia('(pointer: coarse)').matches
-        ? el
-        : (el.querySelector<HTMLElement>('input, [data-focus]') ?? el)
-      ).focus();
+      // Not the search box on a touch screen: its keyboard would cover the list.
+      const first = matchMedia('(pointer: coarse)').matches ? '[data-focus]' : 'input, [data-focus]';
+      (el.querySelector<HTMLElement>(first) ?? el).focus();
     });
     addEventListener('resize', place);
     addEventListener('scroll', moved, true);

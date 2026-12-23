@@ -27,7 +27,7 @@ import {
   Trash2,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Alert,
   Button,
@@ -62,6 +62,7 @@ export const Route = createFileRoute('/settings')({
 
 function Settings() {
   const { s = 'general' } = Route.useSearch();
+  const engine = useDefaultEngine();
   const page = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     page.current!.scrollTop = 0;
@@ -102,7 +103,9 @@ function Settings() {
             hidden={id !== s}
             className="mx-auto max-w-2xl space-y-8 px-4 pt-6 pb-[max(3rem,env(safe-area-inset-bottom))] md:px-8 md:pt-14"
           >
-            <View />
+            <DefaultEngine value={engine}>
+              <View />
+            </DefaultEngine>
           </div>
         ))}
       </main>
@@ -143,7 +146,7 @@ function Row({
     <div className={rowClass}>
       {icon && <span className="shrink-0 text-muted-foreground">{icon}</span>}
       <span className="min-w-0 flex-1">
-        <span className="block md:truncate">{label}</span>
+        <span className="block wrap-anywhere md:truncate">{label}</span>
         {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
       </span>
       {children}
@@ -156,7 +159,7 @@ const Rest = () => (
   </div>
 );
 const Notice = ({ children }: { children: ReactNode }) => <div className="px-4 py-3">{children}</div>;
-const control = 'w-48 max-md:w-44';
+const control = 'w-48 max-md:w-[clamp(8rem,45vw,11rem)]';
 const iconPicker = `flex items-center gap-1.5 ${input}`;
 const picker = `flex items-center gap-2 text-left ${input} ${control}`;
 
@@ -177,7 +180,8 @@ const Switch = ({ on, label, onClick }: { on: boolean; label: string; onClick: (
 
 const harnessPath = '/api/settings/harness';
 
-// The engine new chats start on. Undefined while it loads.
+// The engine new chats start on. Undefined while it loads. General changes it and Bots shows it.
+const DefaultEngine = createContext<ReturnType<typeof useDefaultEngine>>(null!);
 function useDefaultEngine() {
   const [engine, setEngine] = useState<Engine>();
   const [error, setError] = useState('');
@@ -197,7 +201,7 @@ function useDefaultEngine() {
 
 function General() {
   const { dark, setDark } = useTheme();
-  const harness = useDefaultEngine();
+  const harness = useContext(DefaultEngine);
   const { models, setDefault } = useModels(harness.engine);
   const access = models?.defaultAccess;
   const mode = ACCESS.find((a) => a.id === access);
@@ -681,7 +685,7 @@ function BotForm({
 
 function Bots() {
   const { bots, save } = useBots();
-  const { engine } = useDefaultEngine();
+  const { engine } = useContext(DefaultEngine);
   // The bot open for changes, `new` for one being added, or none.
   const [open, setOpen] = useState<string>();
   const close = () => setOpen(undefined);

@@ -3,6 +3,7 @@ import type { ContextType } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test } from 'vite-plus/test';
 import { Ctx } from './store';
+import { cutBefore } from './timeline';
 import { Dock, FileChips, Messages, PendingUploads } from './ui';
 
 const ref = (name: string) => ({ id: '6f3e1c1e-2a0a-4a5e-9a1e-9b1f4a0e2c3d', name, size: 3 });
@@ -148,4 +149,25 @@ test('a sent image uses the same preview, and any other file still opens from it
   expect(html).toContain('href="/api/files/doc"');
   expect(html).toContain('notes.txt');
   expect(html).not.toContain('View notes.txt');
+});
+
+test('a long run of steps counts as one block when old rows are dropped', () => {
+  const say = (at: number): Item => ({ id: `m${at}`, at, kind: 'message', by: 'user', text: 'hi' });
+  const step = (at: number): Item => ({
+    id: `s${at}`,
+    at,
+    kind: 'tool',
+    name: 'read',
+    detail: 'a.ts',
+    output: '',
+    state: 'done',
+  });
+  const run = Array.from({ length: 90 }, (_, i) => step(10 + i));
+  const items = [say(1), say(2), say(3), ...run, say(200)];
+  // Five blocks: three messages, the run and the answer.
+  expect(cutBefore(items, 48)).toBe(0);
+  // It never cuts through the run.
+  expect(cutBefore(items, 2)).toBe(10);
+  expect(cutBefore(items, 3)).toBe(3);
+  expect(cutBefore(items, 1, 10)).toBe(3);
 });

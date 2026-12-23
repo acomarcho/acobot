@@ -70,6 +70,7 @@ import {
   useState,
   useSyncExternalStore,
   type ReactNode,
+  type MouseEvent,
   type WheelEvent,
 } from 'react';
 import { Streamdown } from 'streamdown';
@@ -881,7 +882,7 @@ function Day({ at, children }: { at: number; children: ReactNode }) {
 type Block = Item | Tool[];
 
 // Back-to-back steps share one card; a step that waits for approval gets its own.
-function blocksOf(items: Item[]) {
+export function blocksOf(items: Item[]) {
   const blocks: Block[] = [];
   for (const item of items) {
     // A subagent's steps show inside its card, not in the chat's own flow.
@@ -930,7 +931,8 @@ function BackgroundTask({ chatId, task, steps }: { chatId: string; task: Tool; s
     <div className={`${dockRow} pr-1`}>
       <Ring />
       <span className="flex min-w-0 flex-1 items-baseline gap-x-2.5 max-md:flex-col max-md:py-1.5">
-        <span className="max-w-full truncate md:max-w-[60%] md:shrink-0">{task.detail}</span>
+        {/* Touch has no tooltip for a name that is cut, so it wraps there. */}
+        <span className="max-w-full wrap-anywhere md:max-w-[60%] md:shrink-0 pointer-fine:truncate">{task.detail}</span>
         <span className="max-w-full min-w-0 truncate font-mono text-2xs text-muted-foreground">{progress}</span>
       </span>
       <span className="num shrink-0 text-2xs text-muted-foreground">{elapsed(now - job.started)}</span>
@@ -1007,7 +1009,7 @@ export function Dock({ chat, items }: { chat: Chat; items: Item[] }) {
               ) : (
                 <Ring className="size-3.5" />
               )}
-              <span className="min-w-0 md:truncate">{text}</span>
+              <span className="min-w-0 wrap-anywhere pointer-fine:truncate">{text}</span>
             </div>
           ))}
           {jobs.map((task) => (
@@ -1963,11 +1965,21 @@ export function useStickToBottom(dep: unknown, key?: string | null, follow = tru
   const onWheel = (e: WheelEvent<HTMLDivElement>) => {
     if (e.deltaY < 0 && e.currentTarget.scrollTop > 0) near.current = false;
   };
+  // Opening something is reading it, so its row stays put. If nothing went out of view, keep following.
+  const onClick = (e: MouseEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    if (!(e.target as Element).closest('[aria-expanded]')) return;
+    near.current = false;
+    requestAnimationFrame(() => {
+      near.current = follow && el.scrollHeight - el.scrollTop - el.clientHeight <= 2;
+    });
+  };
   return {
     ref,
     setTop,
     onScroll,
     onWheel,
+    onClick,
     pause: () => {
       near.current = false;
     },

@@ -1,4 +1,4 @@
-import { shownText, type Chat, type ChatPage, type UserMarker } from '@acobot/shared';
+import { shownText, type Chat, type ChatPage, type Item, type UserMarker } from '@acobot/shared';
 import { ArrowDown, X } from 'lucide-react';
 import {
   memo,
@@ -14,7 +14,7 @@ import { clock, dayOf, shortDate } from './days';
 import { markerPreview, markerWindow } from './scroll';
 import { request, useApp } from './store';
 import { Alert, IconButton, Ring } from './kit';
-import { Dock, Messages, useStickToBottom } from './ui';
+import { blocksOf, Dock, Messages, useStickToBottom } from './ui';
 import { mergeItems } from './feed';
 
 type TimelineProps = { chat: Chat; target?: string; jump: (target?: string) => void };
@@ -42,10 +42,12 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
   return <Window key={target} {...props} latest={page} markers={markers} />;
 });
 
-// Start with a screenful of recent rows. Keep the rest ready for scrolling up.
-function cutBefore(page: ChatPage, count: number, end = Infinity) {
-  const roots = page.items.filter((i) => !i.parent && i.at < end);
-  return roots.length > count ? roots[roots.length - count].at : 0;
+// Start with a screenful of recent blocks. Keep the rest ready for scrolling up. Steps in a row count once, the way
+// they fold into a few lines: counted one by one, a long run would leave a page too short to fill the view.
+export function cutBefore(items: Item[], count: number, end = Infinity) {
+  const blocks = blocksOf(items.filter((i) => i.at < end));
+  if (blocks.length <= count) return 0;
+  return [blocks[blocks.length - count]].flat()[0].at;
 }
 
 // Search opens a window around a single message. Keep receiving the latest page independently,
@@ -58,8 +60,8 @@ function Window({ chat, latest, target, jump, markers }: TimelineProps & { lates
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [cut, setCut] = useState(() => (target ? 0 : cutBefore(latest, 18)));
-  const { ref, onScroll, onWheel, pause, setTop } = useStickToBottom(latest, chat.id, !target);
+  const [cut, setCut] = useState(() => (target ? 0 : cutBefore(latest.items, 18)));
+  const { ref, onScroll, onWheel, onClick, pause, setTop } = useStickToBottom(latest, chat.id, !target);
   // A long live session can add hundreds of cards. Trim in batches only while at the
   // bottom, leaving an expanded history or a reader who scrolled up alone.
   function scrolled() {
@@ -67,7 +69,7 @@ function Window({ chat, latest, target, jump, markers }: TimelineProps & { lates
     const el = ref.current;
     if (target || history || !el || latest.items.length < 72 || el.scrollHeight - el.scrollTop - el.clientHeight > 2)
       return;
-    if (items.filter((i) => !i.parent).length > 72) setCut(cutBefore(latest, 48));
+    if (blocksOf(items).length > 72) setCut(cutBefore(latest.items, 48));
   }
   const gap = history?.after != null && latest.before !== null && history.after < latest.before;
   const before = history ? history.before : latest.before;
@@ -109,7 +111,7 @@ function Window({ chat, latest, target, jump, markers }: TimelineProps & { lates
     const earlier = direction === 'before';
     if (earlier && cut) {
       remember();
-      setCut(cutBefore(latest, 48, cut));
+      setCut(cutBefore(latest.items, 48, cut));
       return;
     }
     const time = earlier ? before : after;
@@ -163,6 +165,7 @@ function Window({ chat, latest, target, jump, markers }: TimelineProps & { lates
           ref={ref}
           onScroll={scrolled}
           onWheel={onWheel}
+          onClick={onClick}
           // The scrollbar's room is kept on both sides, so the messages line up with the box below.
           className="min-h-0 flex-1 items-start overflow-y-auto scroll-thin [scrollbar-gutter:stable_both-edges] md:flex"
         >
