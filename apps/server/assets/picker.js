@@ -108,7 +108,8 @@
     event.stopImmediatePropagation();
   };
 
-  // With a mouse: point and click while comments are on. The click never reaches the page.
+  // With a mouse: point and click while comments are on. The click never reaches the page. A disabled control gets no
+  // click, so the pick is on pointerup.
   for (const type of ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'click', 'dblclick'])
     addEventListener(
       type,
@@ -116,7 +117,7 @@
         if (!picking || !event.isTrusted || event.pointerType === 'touch') return;
         swallow(event);
         const el = target(event);
-        if (type === 'click' && el) pick(el);
+        if (type === 'pointerup' && event.button === 0 && el) pick(el);
       },
       true,
     );

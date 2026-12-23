@@ -49,7 +49,7 @@ In the chat you see only what you wrote. If the agent's own file is gone, the pa
 
 ### Why these parts
 
-We compared seven ways to point at an element. An agent got six comments in one message and edited the page. We then opened the page in a browser and checked that each change landed on the right element and nothing else changed. "Changed page" means the page got a new section and a new first row in every list and table after the comments were written.
+We compared seven ways to point at an element. An agent got six comments in one message and edited the page. We then opened the page in a browser and counted the changes that landed on the right element. "Changed page" means the page got a new section and a new first row in every list and table after the comments were written.
 
 The test used 4 generated pages (one drawn by JavaScript), 48 commented elements, and 3 runs of each. Half of the elements were picked after the first round, mostly ones that look the same as their neighbours. The two ways marked * were dropped after the first round and ran on 24 elements.
 
@@ -64,8 +64,8 @@ The test used 4 generated pages (one drawn by JavaScript), 48 commented elements
 | IDs the agent adds to the page  |                     36 |           144/144 |              144/144 |          143/144 |             144/144 |
 
 - **Selectors hurt once the page changed.** `tr:nth-of-type(3)` then points at the row above, and agents trust it over the words.
-- **IDs were not measurably more accurate.** They made a batch about 35% shorter to answer (824 output tokens against 1,307 on a changed page with Sonnet, $0.060 against $0.064), but creating a page with an ID on every element took 26% to 68% more output tokens, on every page, commented on or not.
+- **IDs were not measurably more accurate**, and creating a page with IDs took 26% to 68% more output tokens (about 2,100 per page). They did make answering a batch about a third shorter (824 output tokens against 1,307 on a changed page with Sonnet), so they would only pay off after 4 or 5 batches on the same page.
 
 ## Safety
 
-The page is untrusted. It runs in a sandboxed frame with an origin of its own and no network access, so it cannot read acobot or your chats. The panel's copy also gets a small script (`apps/server/assets/picker.js`) that reports which element is under the pointer. The outlines, the comment box and the queue are drawn by acobot outside that frame. What the page says about an element is cut to short single lines before it reaches the agent.
+The page is untrusted. It runs in a sandboxed frame with an origin of its own and its network requests blocked, so it cannot read acobot or your chats. The panel's copy also gets a small script (`apps/server/assets/picker.js`) that reports which element is under the pointer. The outlines, the comment box and the queue are drawn by acobot outside that frame. What the page says about an element is cut to short single lines before it reaches the agent.

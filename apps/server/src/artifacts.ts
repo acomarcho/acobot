@@ -161,7 +161,7 @@ export type Artifacts = ReturnType<typeof openArtifacts>;
 
 // What the bot reads. The selector stays out: once the page has changed it points at a neighbour, and bots trust it
 // over the words (measured in ARTIFACTS.md).
-export const batchText = (path: string, comments: Comment[]) =>
+const batchText = (path: string, comments: Comment[]) =>
   `Comments on the artifact ${path}. Edit that file to do what each one asks, all in this turn. Change nothing else. ` +
   'The quoted words show where the element is, with its own words in [brackets].\n\n' +
   comments
