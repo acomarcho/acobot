@@ -1,6 +1,7 @@
 import {
   ACCESS,
   ENGINES,
+  isBusy,
   isEngine,
   ARTIFACTS_PATH,
   AUTOMATIONS_PATH,
@@ -722,14 +723,15 @@ export function createApp(deps: Deps) {
     artifacts.uncomment(c.req.param('id'), c.req.param('comment'));
     return c.json({ ok: true });
   });
-  // Every waiting comment goes to the chat that made the artifact, as one message.
+  // All comments go to the chat that made the artifact, as one message. Not while the bot works: when that work is done
+  // the page has changed, which would clear comments the bot has yet to read.
   app.post(`${ARTIFACTS_PATH}/:id/send`, (c) => {
     const id = c.req.param('id');
-    const { status } = runner.chat(artifacts.get(id)!.chatId)!;
-    const { chatId, comments, message } = artifacts.batch(id, status);
+    const { chatId, comments } = artifacts.get(id)!;
     if (!comments.length) return c.json({ error: 'No comments to send.' }, 409);
-    void runner.send(chatId, message);
-    artifacts.sent(id, comments);
+    if (isBusy(runner.chat(chatId)!.status)) return c.json({ error: 'Send these once the bot is done.' }, 409);
+    void runner.send(chatId, artifacts.batch(id));
+    artifacts.sent(id);
     return c.json({ ok: true });
   });
 

@@ -195,10 +195,12 @@ test('queued comments go to the chat as one message, and leave once the bot has 
     by: 'user',
     batch: { artifact: id, title: 'Sales', comments: ['Say 5%', 'Make it blue'] },
   });
-  // A second click sends nothing twice.
-  expect((await app.post(at + '/send')).status).toBe(409);
-  // One left while the bot works waits for the next batch.
+  // The list of what was asked shows only that.
+  const markers = await (await app.get(`/api/chats/${chatId}/markers`)).json();
+  expect(markers).toMatchObject([{ text: 'Make a sales page' }, { text: 'Say 5%\nMake it blue' }]);
+  // One added while the bot works can only go once it is done. The change it is making would clear it unread.
   await app.post(at + '/comments', { ...COMMENT, text: 'Later' });
+  expect((await app.post(at + '/send')).status).toBe(409);
 
   finish();
   await app.idle(chatId);
@@ -210,6 +212,9 @@ test('queued comments go to the chat as one message, and leave once the bot has 
   // By the time the chat is idle the page is already the new one.
   const types = seen.events.map((e) => (e.type === 'chat' ? e.chat.status : e.type));
   expect(types.lastIndexOf('artifacts')).toBeLessThan(types.lastIndexOf('idle'));
+  expect((await app.post(at + '/send')).status).toBe(200);
+  await vi.waitFor(() => expect(app.received).toHaveLength(3));
+  expect(app.received[2]).toContain('\n\n1. Later\n');
 });
 
 test('comments the bot did nothing with stay and can go again, also when its file is gone', async () => {
@@ -238,6 +243,18 @@ test('comments the bot did nothing with stay and can go again, also when its fil
   await vi.waitFor(() => expect(seen.artifacts[0]).toMatchObject({ version: 2, comments: [] }));
   expect(existsSync(join(app.home, 'sales.html'))).toBe(false);
   expect(readFileSync(join(app.dirs.artifacts, `${seen.artifacts[0].id}.html`), 'utf8')).toContain('Up 5%');
+});
+
+test('a page that starts with many comments and no doctype opens at once', async () => {
+  const page = '<!-- a -->'.repeat(60) + '<p>Hi</p>';
+  const app = await boot((_, home) => {
+    writeFileSync(join(home, 'odd.html'), page);
+    return '![Odd](odd.html)';
+  });
+  const seen = await app.watch(await app.start());
+  const shown = await (await app.get(`/api/artifacts/${seen.artifacts[0].id}?pick`)).text();
+  expect(shown).toMatch(/^<script>/);
+  expect(shown.endsWith(page)).toBe(true);
 });
 
 test('what the page says about an element is kept to short single lines', async () => {

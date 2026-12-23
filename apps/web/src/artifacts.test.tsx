@@ -61,7 +61,7 @@ test('a sent batch shows what was asked without the parts only the bot needs', (
   expect(html).not.toContain('Edit that file');
 });
 
-test('the panel sandboxes the page and sends only what waits', () => {
+test('the panel sandboxes the page and sends every comment once the bot is done', () => {
   const panel = (comments: Comment[], status: Chat['status'] = 'idle') =>
     renderToStaticMarkup(
       <ArtifactPanel artifact={{ ...sales, comments }} chat={{ ...chat, status }} onClose={() => {}} />,
@@ -72,9 +72,8 @@ test('the panel sandboxes the page and sends only what waits', () => {
   expect(html).not.toContain('allow-same-origin');
   expect(html).toContain('Send 2');
   const working = panel([comment('a', true), comment('b')], 'working');
-  expect(working).toContain('Send 1');
+  expect(working).not.toContain('Send ');
   expect(working).toContain('aria-label="Editing"');
-  expect(panel([comment('a', true)], 'working')).not.toContain('Send ');
   expect(panel([comment('a', true)], 'needs')).toContain('Answer in chat');
   // It stopped without doing them, so they can go again.
   expect(panel([comment('a', true), comment('b')])).toContain('Send 2');

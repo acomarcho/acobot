@@ -2,6 +2,7 @@
 
 // working: OpenCode is in a turn. background: only jobs are running. needs: it waits for an approval or an answer. idle: nothing going on.
 export type Status = 'working' | 'background' | 'needs' | 'idle';
+export const isBusy = (status: Status) => status === 'working' || status === 'needs';
 
 // ask: OpenCode asks before running commands or changing files. full: it does everything without asking.
 export type Access = 'ask' | 'full';
@@ -64,10 +65,8 @@ export type Anchor = { tag: string; selector: string; html: string; near: string
 export type Comment = Anchor & { id: string; text: string; sent: boolean };
 // An HTML page a bot made and showed in its chat. `version` goes up each time the page changes.
 export type Artifact = { id: string; title: string; version: number; comments: Comment[] };
-// The comments a send takes along. Those the bot is working on are left out; ones it was sent before and did nothing
-// with go again.
-export const waitingComments = (comments: Comment[], status: Chat['status']) =>
-  comments.filter((c) => !c.sent || (status !== 'working' && status !== 'needs'));
+// A message as a person reads it. In a batch of comments the rest is only for the bot.
+export const shownText = ({ text, batch }: Extract<Item, { kind: 'message' }>) => batch?.comments.join('\n') ?? text;
 
 // One question in a form OpenCode shows. `options` empty means a free text answer.
 export type Field = {

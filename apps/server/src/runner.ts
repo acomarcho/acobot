@@ -1,8 +1,10 @@
 import {
   CHAT_TITLE_MAX,
+  isBusy,
   isEngine,
   ENGINES,
   reasoningName,
+  shownText,
   type Access,
   type Engine,
   type Bot,
@@ -171,7 +173,7 @@ export function createRunner(
           out.item = out.save ? artifacts.note(chatId, out.item) : { ...out.item, live: true };
         if (out.save) saveItem(db, chatId, out.item);
         if (out.save && out.item.kind === 'message' && out.item.text)
-          setChat(chatId, { preview: out.item.text.slice(0, 200) });
+          setChat(chatId, { preview: shownText(out.item).slice(0, 200) });
         // Keep short live results inline. A large log is already stored and can wait until the card opens.
         const item =
           out.save && out.item.kind === 'tool' && out.item.output.length > 1024
@@ -528,7 +530,7 @@ export function createRunner(
     };
     apply(chatId, [{ type: 'item', item, save: true }]);
     // A queued message does not answer a pending approval or form.
-    if (chat.status === 'idle') setStatus(chatId, 'working');
+    if (!isBusy(chat.status)) setStatus(chatId, 'working');
     try {
       if (chat.engine === 'codex') return await codex.send({ chat, text, files: attached });
       if (chat.engine === 'claude') {

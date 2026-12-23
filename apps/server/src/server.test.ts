@@ -594,6 +594,12 @@ test('an artifact on a paired machine opens, takes comments and updates through 
   await until(() => b.artifacts.get(id)?.version === 2);
   expect(b.artifacts.get(id)!.comments).toEqual([]);
   expect(await (await fetch(vm.base + at)).text()).toContain('Up 5%');
+
+  // With only a job running a send starts a turn, and a second click does not send it again.
+  work.db.update(chats).set({ status: 'background' }).where(eq(chats.id, chat.id)).run();
+  await vm.post(at + '/comments', comment);
+  const clicks = [await vm.post(at + '/send', {}), await vm.post(at + '/send', {})];
+  expect(clicks.map((c) => c.status)).toEqual([200, 409]);
 });
 
 test('paired browser approvals resume only the owner and opening a finished chat clears its unread flag', async () => {

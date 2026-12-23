@@ -5,6 +5,7 @@ import {
   ENGINES,
   type Engine,
   reasoningName,
+  shownText,
   type Access,
   type Bot,
   type Chat,
@@ -1052,7 +1053,7 @@ const Bubble = memo(function Bubble({
     >
       {mine && item.files && <FileChips files={item.files} mine />}
       {item.text ? (
-        <Copyable text={item.text} at={item.at} mine={mine}>
+        <Copyable text={shownText(item)} at={item.at} mine={mine}>
           {mine ? (
             <div className={`${bubble} max-w-full bg-mine whitespace-pre-wrap break-words text-mine-foreground`}>
               {item.batch ? <Batch batch={item.batch} /> : item.text}

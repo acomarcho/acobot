@@ -1,4 +1,4 @@
-import type { Chat, ChatPage, UserMarker } from '@acobot/shared';
+import { shownText, type Chat, type ChatPage, type UserMarker } from '@acobot/shared';
 import { ArrowDown, X } from 'lucide-react';
 import {
   memo,
@@ -36,7 +36,7 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
   if (!page) return <div className="flex-1" />;
   const markers = before == null ? [] : older.slice();
   for (const item of page.items) {
-    if (!item.parent && item.kind === 'message' && item.by === 'user') markers.push(item);
+    if (!item.parent && item.kind === 'message' && item.by === 'user') markers.push({ ...item, text: shownText(item) });
   }
   return <Window key={target} {...props} latest={page} markers={markers} />;
 });

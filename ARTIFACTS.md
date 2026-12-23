@@ -2,7 +2,7 @@
 
 An artifact is an HTML page an agent made and showed in its chat. It appears as a card with a preview and a title. Click the card to open the page next to the chat. On a phone it slides over the whole screen, and Back closes it.
 
-![Card and panel](docs/artifacts/desktop.png)
+![The card in a chat](docs/artifacts/card.png)
 
 ## What counts
 
@@ -17,9 +17,11 @@ When the agent stops working, acobot compares its file with the copy. If the fil
 1. **With a mouse**, press the comment button in the panel and click an element. **On a touchscreen**, hold a finger on it for about half a second. Tapping and scrolling keep working as the page intends.
 2. Write what should change and press Queue. The arrow in the box selects the element's parent instead.
 3. Repeat. Open the count at the bottom to review, find or remove comments. They are saved on the server, so the same queue is on your phone and your computer.
-4. Press Send. Every waiting comment goes to the chat that made the artifact as one message, so the agent handles them in one turn.
+4. Press Send. Every comment goes to the chat that made the artifact as one message, so the agent handles them in one turn. While the agent works you can keep adding comments, and send them once it is done.
 
-The comments that were sent go away once the page has changed. If the agent stops without changing it, for example to ask something, they stay and can be sent again. Comments you add while it works wait for the next Send.
+![Commenting in the panel](docs/artifacts/desktop.png)
+
+The comments that were sent go away once the page has changed. If the agent stops without changing it, for example to ask something, they stay and can be sent again.
 
 <img src="docs/artifacts/phone.png" alt="Commenting on a phone" width="720">
 

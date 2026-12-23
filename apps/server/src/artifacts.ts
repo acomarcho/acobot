@@ -1,7 +1,7 @@
 // HTML pages a bot makes and shows in its chat with `![Title](page.html)`. Each is kept as a copy next to the database,
 // so it opens long after the bot's own file is gone. People leave comments on its elements, and send them to the chat
 // in one message. Once the bot has changed its file, the copy is replaced and those comments go.
-import { COMMENT_MAX, type Artifact, type Chat, type Comment, type Item, waitingComments } from '@acobot/shared';
+import { COMMENT_MAX, type Artifact, type Comment, type Item } from '@acobot/shared';
 import { and, eq } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -16,7 +16,7 @@ import { findShown } from './shown.ts';
 type Message = Extract<Item, { kind: 'message' }>;
 
 const PICKER = `<script>${readFileSync(fileURLToPath(new URL('../assets/picker.js', import.meta.url)), 'utf8')}</script>`;
-const DOCTYPE = /^\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>/i;
+const DOCTYPE = /^\s*(?:<!--(?:(?!-->)[\s\S])*-->\s*)*<!doctype[^>]*>/i;
 const SHOWN = /!\[([^\]]*)\]\(\s*(?:<([^>\n]+)>|([^\s)]+))/g;
 const MAX_COMMENTS = 50;
 
@@ -136,10 +136,9 @@ export function openArtifacts(
       update(id, { comments: row(id)!.comments.filter((c) => c.id !== comment) });
     },
 
-    // The comments to send now, as one message.
-    batch(id: string, status: Chat['status']) {
-      const { chatId, title, ...artifact } = row(id)!;
-      const comments = waitingComments(artifact.comments, status);
+    // Every comment as one message. That includes any it was sent before and did nothing with.
+    batch(id: string) {
+      const { title, comments, ...artifact } = row(id)!;
       // The bot's own file may be gone. The copy then takes its place.
       let { path } = artifact;
       if (!pageAt(path))
@@ -148,15 +147,10 @@ export function openArtifacts(
           .where(eq(artifacts.id, id))
           .run();
       const text = batchText(path, comments);
-      return {
-        chatId,
-        comments,
-        message: { text, files: [], batch: { artifact: id, title, comments: comments.map((c) => c.text) } },
-      };
+      return { text, files: [], batch: { artifact: id, title, comments: comments.map((c) => c.text) } };
     },
-    sent(id: string, sent: Comment[]) {
-      const ids = new Set(sent.map((c) => c.id));
-      update(id, { comments: row(id)!.comments.map((c) => (ids.has(c.id) ? { ...c, sent: true } : c)) });
+    sent(id: string) {
+      update(id, { comments: row(id)!.comments.map((c) => ({ ...c, sent: true })) });
     },
 
     // Call before the chat's rows go.

@@ -7,8 +7,9 @@ import {
   type Anchor,
   type Artifact,
   type Chat,
+  type Comment,
   type Item,
-  waitingComments,
+  isBusy,
 } from '@acobot/shared';
 import {
   ArrowUp,
@@ -163,9 +164,9 @@ export function ArtifactPanel({ artifact, chat, onClose }: { artifact: Artifact;
   const [listed, setListed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const waiting = waitingComments(comments, chat.status);
-  // The bot is working on the rest.
-  const editing = waiting.length < comments.length;
+  // They wait until the bot is done, and it keeps those it is working on.
+  const working = isBusy(chat.status);
+  const taken = (comment: Comment) => working && comment.sent;
   // On a phone the comment box takes room under the page. Floating, it would hide what it is about.
   const docked = matchMedia('(max-width: 639px)').matches;
 
@@ -355,7 +356,7 @@ export function ArtifactPanel({ artifact, chat, onClose }: { artifact: Artifact;
                 <span
                   key={comment.id}
                   style={{ left: Math.max(0, at.x - 10), top: Math.max(0, at.y - 10) }}
-                  className={`absolute grid size-5 place-items-center rounded-full bg-warn text-[11px] font-semibold text-black shadow ${waiting.includes(comment) ? '' : 'opacity-50'}`}
+                  className={`absolute grid size-5 place-items-center rounded-full bg-warn text-[11px] font-semibold text-black shadow ${taken(comment) ? 'opacity-50' : ''}`}
                 >
                   {i + 1}
                 </span>
@@ -392,7 +393,7 @@ export function ArtifactPanel({ artifact, chat, onClose }: { artifact: Artifact;
                     </span>
                     <span className="min-w-0 wrap-anywhere whitespace-pre-wrap">{comment.text}</span>
                   </button>
-                  {waiting.includes(comment) && (
+                  {!taken(comment) && (
                     <button
                       aria-label={`Remove comment ${i + 1}`}
                       onClick={() => void run(`comments/${comment.id}/delete`, {})}
@@ -418,7 +419,7 @@ export function ArtifactPanel({ artifact, chat, onClose }: { artifact: Artifact;
                 <ChevronDown className={`size-4 text-muted-foreground ${listed ? '' : 'rotate-180'}`} />
               </button>
               <span className="flex-1" />
-              {editing &&
+              {working &&
                 (chat.status === 'needs' ? (
                   <button onClick={onClose} className="h-9 rounded-lg px-3 text-sm text-warn hover:bg-muted lg:hidden">
                     Answer in chat
@@ -426,13 +427,13 @@ export function ArtifactPanel({ artifact, chat, onClose }: { artifact: Artifact;
                 ) : (
                   <Loader2 aria-label="Editing" className="mx-2 size-4 animate-spin text-muted-foreground" />
                 ))}
-              {waiting.length > 0 && (
+              {!working && (
                 <button
                   disabled={busy}
                   onClick={send}
                   className="flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground disabled:opacity-40"
                 >
-                  <ArrowUp className="size-4" /> Send {waiting.length}
+                  <ArrowUp className="size-4" /> Send {comments.length}
                 </button>
               )}
             </div>
