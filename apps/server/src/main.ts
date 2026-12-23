@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db.ts';
 import { startOpencode } from './opencode.ts';
-import { startServer } from './server.ts';
+import { isAccess, startServer } from './server.ts';
 import { openMachines } from './machines.ts';
 
 const home = realpathSync(homedir());
@@ -20,6 +20,8 @@ const built = fileURLToPath(new URL('../../web/dist', import.meta.url));
 const web = existsSync(join(built, 'index.html')) ? built : undefined;
 
 const requested = Number(process.env.ACOBOT_PORT) || SERVER_PORT;
+const access = process.env.ACOBOT_MCP_ACCESS || 'ask';
+if (!isAccess(access)) throw new Error('Set ACOBOT_MCP_ACCESS to ask or full.');
 const { port, runner, close } = await startServer(requested, {
   machines: openMachines(join(home, '.acobot', `links-${requested}`), requested),
   db: openDb(dbFile),
@@ -28,6 +30,7 @@ const { port, runner, close } = await startServer(requested, {
   bots,
   models,
   web,
+  mcp: { access, key: process.env.ACOBOT_MCP_KEY },
 });
 console.log(`acobot listening on http://127.0.0.1:${port}${web ? ' (with the built web app)' : ''}`);
 
