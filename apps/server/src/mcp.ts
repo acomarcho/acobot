@@ -9,7 +9,7 @@ export const inputSchema = (command: Command) => z.toJSONSchema(command.schema, 
 export async function mcpServer(tools: Command[]) {
   const { Server } = await import('@modelcontextprotocol/sdk/server/index.js');
   const { ListToolsRequestSchema, CallToolRequestSchema } = await import('@modelcontextprotocol/sdk/types.js');
-  const server = new Server({ name: 'acobot', version: '0.1.0' }, { capabilities: { tools: {} } });
+  const server = new Server({ name: 'acobot', version: '0.2.0' }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: tools.map((t) => ({ name: t.name, description: t.description, inputSchema: inputSchema(t) })),
   }));
