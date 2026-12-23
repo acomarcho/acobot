@@ -332,28 +332,25 @@ export const Row = memo(function Row({
             <span className={`min-w-0 flex-1 truncate text-sm ${chat.unread ? 'font-semibold' : 'font-medium'}`}>
               {chat.title}
             </span>
-            {unsent && (
-              <Pencil
-                role="img"
-                aria-label="Unsent reply"
-                data-tip="Unsent reply"
-                className="size-3 shrink-0 text-muted-foreground"
-              />
-            )}
-            {chat.automationId && (
-              <Clock
-                role="img"
-                aria-label="Started by an automation"
-                data-tip="Started by an automation"
-                className="size-3 shrink-0 text-muted-foreground"
-              />
-            )}
-            {/* In a group nothing else says it is pinned. */}
-            {chat.pinnedAt !== null && chat.groupId && (
-              <Pin role="img" aria-label="Pinned" data-tip="Pinned" className="size-3 shrink-0 text-muted-foreground" />
-            )}
             {/* As wide as the actions that take its place. */}
-            <span className="min-w-12 shrink-0 text-right text-2xs text-muted-foreground">{when(chat.updatedAt)}</span>
+            <span className="flex min-w-12 shrink-0 items-center justify-end gap-1.5 text-2xs text-muted-foreground">
+              {unsent && (
+                <Pencil role="img" aria-label="Unsent reply" data-tip="Unsent reply" className="size-3 shrink-0" />
+              )}
+              {chat.automationId && (
+                <Clock
+                  role="img"
+                  aria-label="Started by an automation"
+                  data-tip="Started by an automation"
+                  className="size-3 shrink-0"
+                />
+              )}
+              {/* In a group nothing else says it is pinned. */}
+              {chat.pinnedAt !== null && chat.groupId && (
+                <Pin role="img" aria-label="Pinned" data-tip="Pinned" className="size-3 shrink-0" />
+              )}
+              {when(chat.updatedAt)}
+            </span>
           </span>
           <span className="flex items-center gap-2">
             <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
@@ -927,7 +924,8 @@ function BackgroundTask({ chatId, task, steps }: { chatId: string; task: Tool; s
     };
   }, [path, job.shellID]);
   const latest = steps?.at(-1);
-  const progress = output || latest?.progress || latest?.detail || task.progress;
+  const count = steps && `${steps.length} ${steps.length === 1 ? 'step' : 'steps'}`;
+  const progress = [count, output || latest?.progress || latest?.detail || task.progress].filter(Boolean).join(' · ');
   return (
     <div className={`${dockRow} pr-1`}>
       <Ring />
@@ -935,10 +933,7 @@ function BackgroundTask({ chatId, task, steps }: { chatId: string; task: Tool; s
         <span className="max-w-full truncate md:max-w-[60%] md:shrink-0">{task.detail}</span>
         <span className="max-w-full min-w-0 truncate font-mono text-2xs text-muted-foreground">{progress}</span>
       </span>
-      <span className="num shrink-0 text-2xs text-muted-foreground">
-        {steps && `${steps.length} ${steps.length === 1 ? 'step' : 'steps'} · `}
-        {elapsed(now - job.started)}
-      </span>
+      <span className="num shrink-0 text-2xs text-muted-foreground">{elapsed(now - job.started)}</span>
       <button
         type="button"
         disabled={stopping}
