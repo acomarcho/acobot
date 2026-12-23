@@ -24,7 +24,8 @@ export function createHub() {
     },
     remove: (socket: Socket) => sockets.delete(socket),
     open: (socket: Socket, chatId: string | null) => sockets.set(socket, chatId),
-    // Someone has this chat on screen right now.
+    opened: (socket: Socket) => sockets.get(socket),
+    // A page has this chat open, whether or not anyone is at it.
     watching: (chatId: string) => [...sockets.values()].includes(chatId),
     toAll(event: ServerEvent) {
       for (const socket of sockets.keys()) {

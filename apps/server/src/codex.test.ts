@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { createApp } from './server.ts';
 import { openDb, loadItems } from './db.ts';
 import { pendingItems } from './pages.ts';
+import { pushService } from './fixtures/push-service.ts';
 
 // Use the HTTP routes and real child transport. Only replace `codex app-server`.
 function boot() {
@@ -12,7 +13,7 @@ function boot() {
   chmodSync(join(home, 'codex'), 0o700);
   vi.stubEnv('PATH', home + ':' + process.env.PATH);
   const db = openDb(':memory:');
-  const deps = { db, home, uploads: home, artifacts: home, models: home, bots: home };
+  const deps = { db, home, uploads: home, artifacts: home, models: home, bots: home, push: join(home, 'push.json') };
   let server = createApp(deps);
   onTestFinished(() => {
     server.runner.close();
@@ -34,6 +35,7 @@ function boot() {
   const wait = (id: string, status = 'idle') =>
     vi.waitFor(() => expect(server.runner.chat(id)?.status).toBe(status), { timeout: 3000 });
   return {
+    home,
     call,
     start,
     wait,
@@ -315,4 +317,32 @@ test('automation runs with the saved bot, tier and model, including newly advert
   await s.call(`chats/${id}/messages`, { text: 'long run' });
   await s.wait(id);
   expect(s.chat(id)?.preview).toContain('small persistent null');
+});
+
+test('an approval reaches the phone as its command, and stopping or deleting a busy chat sends nothing more', async () => {
+  const s = boot();
+  const service = await pushService(s.home);
+  onTestFinished(service.close);
+  const phone = service.phone();
+  await s.call('push', phone.subscription);
+  phone.notes.length = 0;
+  const asked = await s.start('ask');
+  await s.wait(asked, 'needs');
+  await vi.waitFor(() => expect(phone.notes).toHaveLength(1));
+  expect(phone.notes[0].body).toBe('Needs approval: echo ok');
+  await s.call(`chats/${asked}/stop`, {});
+  const other = await s.start('ask');
+  await s.wait(other, 'needs');
+  await s.call(`chats/${other}/delete`, {});
+  await vi.waitFor(() => expect(phone.notes).toHaveLength(2));
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  expect(phone.notes.map((note) => note.path)).toEqual([`/?c=${asked}`, `/?c=${other}`]);
+  // Work a restart cuts off is said once.
+  const third = await s.start('ask');
+  await s.wait(third, 'needs');
+  await vi.waitFor(() => expect(phone.notes).toHaveLength(3));
+  s.restart();
+  await vi.waitFor(() => expect(phone.notes).toHaveLength(4));
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  expect(phone.notes.slice(3)).toMatchObject([{ body: expect.stringMatching(/^Failed: The server restarted/) }]);
 });

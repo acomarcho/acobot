@@ -63,6 +63,18 @@ Click a link in a reply to see where it goes, copy it or open it. `Ctrl` + click
 
 The message box shows the engine, model, reasoning and access of the chat. Codex adds speed. On a phone these are behind the model name. The goal and background tasks sit on top of the box. A running command or subagent can be stopped there. Settings has a page each for General, Models, Bots, Dictation and Machines.
 
+## Notifications
+
+A phone or computer can get a notification when a chat finishes, fails, or needs an answer or approval, and when an automation could not start. They arrive with acobot closed. Pressing one opens its chat.
+
+1. Open acobot over HTTPS. On a tailnet run `tailscale serve --bg --https=5375 5375` once on the acobot machine and use `https://MACHINE.TAILNET.ts.net:5375`.
+2. On an iPhone or iPad (16.4 or later), first open that address in Safari, choose **Share → Add to Home Screen**, and open acobot from there. Safari itself cannot do this. On Android, installing the app is optional.
+3. Turn on **Settings → General → Notifications** and allow it. A first notification shows that it works.
+
+Each device has its own switch. A chat you are at waits: touch it after it finished and nothing is sent, leave it untouched for a minute and your devices hear about it. A chat you stopped does not notify, nor does the end of one that only other chats write to. Chats on a paired machine notify through that machine's own address.
+
+Notifications go through the push service of the browser's maker (Google, Apple or Mozilla), so the acobot machine needs internet access. They are encrypted for your device, and the service cannot read them. The phone does not have to be on the tailnet to get one, only to open the chat. The key and the list of devices are in `~/.acobot/push-PORT.json`, which only your account can read. Deleting that file turns every device off. After changing the port or address, turn it on again on each device.
+
 ## Artifacts
 
 Ask a bot for an HTML page and it appears in the chat as a card. Click it to open the page next to the chat, or over the whole screen on a phone. Point at any element, or hold a finger on it, and write what should change. Comments wait in a queue until you send them all to the chat as one message. The page then updates in place. See [Artifacts](https://github.com/acomarcho/acobot/blob/main/ARTIFACTS.md) for what counts as one and what the agent receives.

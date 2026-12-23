@@ -42,6 +42,7 @@ import {
   Segmented,
   Toggle,
 } from '../kit';
+import { usePush } from '../push';
 import { request, useApp, useBots, useModels, useProviders } from '../store';
 import { EngineLogo, engineOptions, ModelPicker, useTheme } from '../ui';
 
@@ -205,6 +206,7 @@ function General() {
   const { models, setDefault } = useModels(harness.engine);
   const access = models?.defaultAccess;
   const mode = ACCESS.find((a) => a.id === access);
+  const push = usePush();
   return (
     <>
       <Group title="Appearance">
@@ -218,6 +220,16 @@ function General() {
               { id: 'light', name: 'Light', icon: Sun },
             ]}
           />
+        </Row>
+      </Group>
+      <Group title="Notifications">
+        <Row label="On this device" hint={push.why ?? 'When a chat finishes, fails or needs you'}>
+          {!push.why &&
+            (push.on === undefined ? (
+              <Ring label="Loading" className="late size-4 text-muted-foreground" />
+            ) : (
+              <Switch on={push.on} label="Notifications on this device" onClick={push.toggle} />
+            ))}
         </Row>
       </Group>
       <Group title="New chats">

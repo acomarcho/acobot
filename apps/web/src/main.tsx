@@ -13,6 +13,9 @@ declare module '@tanstack/react-router' {
   }
 }
 
+// A pressed notification opens its chat in the window that is already there. See public/sw.js.
+navigator.serviceWorker?.addEventListener('message', (event) => router.history.push(event.data));
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <RouterProvider router={router} />

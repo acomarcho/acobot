@@ -44,12 +44,14 @@ import { mcpServer } from './mcp.ts';
 import { z } from 'zod';
 import { createRunner, levelOf, speedOf } from './runner.ts';
 import { findShown, PAGE, SHOWN_MAX_BYTES } from './shown.ts';
+import { openPush, subscription } from './push.ts';
 import { openVoice, type Voice } from './voice.ts';
 import { allowed, type Bindings, type Machines } from './machines.ts';
 
 // `home`: the folder OpenCode sessions start in. `uploads`: where uploaded files are kept.
 // `artifacts`: where copies of the pages bots make are kept. `bots`: where each bot
-// keeps its memory. `models`: where speech models are downloaded. `web`: the built web app, if there is one.
+// keeps its memory. `models`: where speech models are downloaded. `push`: the file that remembers which devices get
+// notifications. `web`: the built web app, if there is one.
 export type Deps = {
   machines?: Machines;
   db: Db;
@@ -58,6 +60,7 @@ export type Deps = {
   artifacts: string;
   bots: string;
   models: string;
+  push: string;
   web?: string;
   // Tests pass their own voice with a fake engine, so no model is downloaded.
   voice?: Voice;
@@ -131,7 +134,8 @@ export function createApp(deps: Deps) {
   const files = openFiles(uploads);
   const bots = openBots(db, botsDir);
   const artifacts = openArtifacts(db, hub, { dir: deps.artifacts, home, uploads });
-  const runner = createRunner(db, hub, files, bots, artifacts, { home, machines });
+  const push = openPush(deps.push);
+  const runner = createRunner(db, hub, files, bots, artifacts, { home, machines, notify: push.send });
   const { automations } = runner;
   const voice =
     own ??
@@ -500,6 +504,20 @@ export function createApp(deps: Deps) {
     return c.json(await runner.models(engine));
   });
 
+  // Notifications: the key a browser subscribes with, and the browsers that did. A browser sends its subscription again
+  // when settings open, to check it is still on the list.
+  app.get('/api/push', (c) => c.json({ key: push.key }));
+  app.post('/api/push', async (c) => {
+    const device = subscription.safeParse(await c.req.json().catch(() => null));
+    if (!device.success) return c.json({ error: 'Not a push subscription.' }, 400);
+    await push.add(device.data);
+    return c.json({ ok: true });
+  });
+  app.post('/api/push/delete', async (c) => {
+    push.remove((await c.req.json().catch(() => null))?.endpoint);
+    return c.json({ ok: true });
+  });
+
   // The speech models, which are on disk, downloading, or offered. The words of a take go through the same voice.
   app.get(`${VOICE_PATH}/models`, (c) => c.json(voice.models()));
 
@@ -756,7 +774,13 @@ export function createApp(deps: Deps) {
       // A real open subscribes and checks the last event in the same turn. A preview neither
       // changes the subscription nor clears the unread badge.
       onMessage(message, ws) {
-        const { chatId, preview, known, from } = JSON.parse(String(message.data)) as ClientEvent;
+        const event = JSON.parse(String(message.data)) as ClientEvent;
+        if (event.type === 'touch') {
+          const open = hub.opened(ws);
+          if (open) runner.touched(open, event.ago);
+          return;
+        }
+        const { chatId, preview, known, from } = event;
         if (!preview) hub.open(ws, chatId);
         if (!chatId) return;
         const live = runner.live(chatId);

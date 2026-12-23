@@ -36,9 +36,10 @@ import { isSessionNotFoundError } from '@opencode/client';
 import type { ClientMcpConnection } from '@opencode/client/mcp';
 import { sessionOf, type Opencode } from './opencode.ts';
 import { chats, events } from './schema.ts';
-import { pendingItems, settledTool, titleItems } from './pages.ts';
+import { page, pendingItems, settledTool, titleItems, userMarkers } from './pages.ts';
 import { chatTools, chatInstructions } from './history.ts';
 import type { Machines } from './machines.ts';
+import type { Note } from './push.ts';
 import { openAutomations } from './automations.ts';
 import { openGroups } from './groups.ts';
 import { createTranslator, nextAt, type Out } from './translate.ts';
@@ -129,14 +130,28 @@ export function skillsIn(text: string, ids: Set<string>) {
     .map((m) => ({ id: m[1], mention: { start: m.index, end: m.index + m[0].length, text: m[0] } }));
 }
 
-// `home` is the folder sessions start in.
+// Someone who touched a chat this recently is taken to be looking at it.
+const AT_CHAT_MS = 60_000;
+// How a message from another chat starts.
+const FROM = 'From acobot chat ';
+
+// What an approval is about, in one line: the command or the file. Claude Code gives it as JSON, with that first.
+function subject(detail: string) {
+  try {
+    return Object.values(JSON.parse(detail)).find((value) => typeof value === 'string');
+  } catch {
+    return detail.split('\n')[0];
+  }
+}
+
+// `home` is the folder sessions start in. `notify` sends a note to the user's devices.
 export function createRunner(
   db: Db,
   hub: Hub,
   files: Files,
   bots: Bots,
   artifacts: Artifacts,
-  opts: { home: string; machines?: Machines },
+  opts: { home: string; machines?: Machines; notify: (note: Note) => void },
 ) {
   let oc: Oc | null = null;
   // acobot's own tools, given to `oc`.
@@ -188,6 +203,64 @@ export function createRunner(
     }
   }
 
+  // Notes to the user's devices. One goes out when a chat's turn ends or it needs them, unless they are at that chat:
+  // then it waits until they have not touched it for a while. A touch in the meantime means they saw it.
+  const touches = new Map<string, number>();
+  const due = new Map<string, { since: number; timer?: NodeJS.Timeout }>();
+  // Chats that made a sound and have not been touched since.
+  const rang = new Set<string>();
+  function drop(id: string) {
+    clearTimeout(due.get(id)?.timer);
+    due.delete(id);
+  }
+  function plan(id: string, since = Date.now()) {
+    drop(id);
+    const wait = (touches.get(id) ?? 0) + AT_CHAT_MS - Date.now();
+    if (wait <= 0) return tell(id);
+    due.set(id, { since, timer: setTimeout(() => plan(id, since), wait).unref() });
+  }
+  function touched(id: string, ago: number | null) {
+    const waiting = due.get(id);
+    if (ago === null) {
+      touches.delete(id);
+      if (waiting) plan(id, waiting.since);
+      return;
+    }
+    const at = Date.now() - ago;
+    touches.set(id, Math.max(at, touches.get(id) ?? 0));
+    rang.delete(id);
+    if (waiting && at > waiting.since) drop(id);
+  }
+
+  // Leaves out what is no news: the end of a chat they stopped, and of one that only other chats write to. It answers
+  // those, unless it failed.
+  function tell(id: string) {
+    const chat = row(id);
+    if (!chat) return;
+    const note = (body: string, alert = true) => {
+      opts.notify({ title: chat.title, body: body.slice(0, 200), path: `/?c=${id}`, alert });
+      rang.add(id);
+    };
+    if (chat.status === 'needs') {
+      const asked = pendingItems(db, id).find(
+        (i) => i.kind === 'form' || (i.kind === 'tool' && i.ask?.state === 'pending'),
+      );
+      if (asked?.kind === 'tool') return note(`Needs approval: ${subject(asked.detail) || asked.name}`);
+      const [field] = asked?.kind === 'form' ? asked.fields : [];
+      return note(field?.description || field?.title || 'Needs your answer');
+    }
+    const stopped = (i: Item) => i.kind === 'notice' && /^Stopped\.?$/.test(i.text);
+    const last = page(db, id).items.findLast((i) => i.kind === 'message' || i.kind === 'error' || stopped(i));
+    if (last && stopped(last)) return;
+    if (last?.kind === 'error') return note(`Failed: ${last.text}`);
+    if (userMarkers(db, id).every((m) => m.text.startsWith(FROM))) return;
+    const reply = last?.kind === 'message' && last.by === 'bot' ? last.text : '';
+    // It only started a task, and speaks up when that is done.
+    if (!reply && chat.status === 'background') return;
+    // The end always makes a sound. Turns in between, with work still running, make one until the chat is touched.
+    note(reply || 'Done', chat.status === 'idle' || !rang.has(id));
+  }
+
   // A chat that stops working or needs someone is unread, unless someone is looking at it.
   function setStatus(chatId: string, status: Status, pending?: string[]) {
     const before = row(chatId);
@@ -203,6 +276,12 @@ export function createRunner(
       unread,
       ...(pending && { pending: pending.length ? pending : null }),
     });
+    if (!changed) return;
+    // Jobs that end after the turn did are no news. The bot starts a new turn when it has something to say about them.
+    // Nor is a job that goes on once they answered it.
+    const answered = before.status === 'needs' && status === 'background';
+    if (status === 'working' || answered) drop(chatId);
+    else if (status === 'needs' || isBusy(before.status)) plan(chatId);
   }
 
   function interrupted(id: string, text: string, stopped = false) {
@@ -225,9 +304,12 @@ export function createRunner(
     apply(id, [
       { type: 'item', save: true, item: { id: randomUUID(), at: nextAt(), kind: stopped ? 'notice' : 'error', text } },
     ]);
+    const jobs = row(id)?.status === 'background';
     setStatus(id, 'idle', []);
+    // Jobs that ended by themselves would be no news. These were cut off.
+    if (jobs && !stopped) plan(id);
   }
-  const automations = openAutomations(db, hub, create);
+  const automations = openAutomations(db, hub, create, opts.notify);
   const remove = (id: string): Promise<boolean> => runner.remove(id);
   const groups = openGroups(db, hub, (id): Promise<boolean> => runner.remove(id, true));
   async function chatModels(engine: unknown) {
@@ -404,7 +486,8 @@ export function createRunner(
   }
 
   // Subscribe before taking the snapshot so a job ending during the requests cannot be lost.
-  async function reconcile(server: Oc, signal: AbortSignal) {
+  // `restarted`: the first look at a new server, where work that is not going on was cut off.
+  async function reconcile(server: Oc, signal: AbortSignal, restarted: boolean) {
     const rows = db.select().from(chats).where(eq(chats.engine, 'opencode')).all();
     const [active, jobs] = await Promise.all([
       server.client.session.active(),
@@ -429,7 +512,13 @@ export function createRunner(
         : [];
       if (!row(chat.id)) continue;
       const translator = translatorOf(chat.id);
+      const cut = restarted && chat.status !== 'idle' && !(chat.sessionId in active);
+      if (cut) {
+        const text = 'OpenCode restarted while it was busy. Send a message to continue.';
+        apply(chat.id, [{ type: 'item', save: true, item: { id: randomUUID(), at: nextAt(), kind: 'error', text } }]);
+      }
       apply(chat.id, translator.restore(chat.sessionId in active, running ?? [], missed));
+      if (cut && chat.status === 'background') plan(chat.id);
       // Read missed reports independently so an unavailable history endpoint cannot hold up live events.
       for (const sessionID of new Set(missed.map((t) => t.job.sessionID))) {
         const cards = missed.filter((t) => t.job.sessionID === sessionID);
@@ -452,6 +541,7 @@ export function createRunner(
 
   // Listens to `server` until it is replaced, opening the stream again when it drops.
   async function follow(server: Oc) {
+    let restarted = true;
     while (oc === server) {
       const stop = new AbortController();
       try {
@@ -460,7 +550,10 @@ export function createRunner(
             if (server === oc) onEvent(event);
           },
           stop.signal,
-          () => reconcile(server, stop.signal),
+          async () => {
+            await reconcile(server, stop.signal, restarted);
+            restarted = false;
+          },
         );
       } catch (err) {
         if (oc === server) console.error('OpenCode event stream dropped:', (err as Error).message);
@@ -517,7 +610,7 @@ export function createRunner(
   }
   async function deliver(chat: typeof chats.$inferSelect, message: Outgoing, from?: string) {
     const chatId = chat.id;
-    const text = from ? `From acobot chat ${from}:\n${message.text}` : message.text;
+    const text = from ? `${FROM}${from}:\n${message.text}` : message.text;
     const attached = filesOf(message.files);
     const item: Item = {
       id: randomUUID(),
@@ -804,6 +897,7 @@ ${showMemory(memory)}${notes.length ? `\n\nNotes not yet in any file. Sort each 
       return sameMemory(revised, memory) ? memory : revised;
     },
     refreshWakes,
+    touched,
     // Starts following a (new) OpenCode server. The old one, if any, is let go.
     attach(server: Oc) {
       void offered?.close();

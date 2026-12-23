@@ -12,6 +12,7 @@ import { desc, eq, getTableColumns, lte } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { chatCols, type Db } from './db.ts';
 import type { Hub } from './hub.ts';
+import type { Note } from './push.ts';
 import { automations, chats } from './schema.ts';
 
 // How often the server looks for automations that are due.
@@ -62,6 +63,7 @@ export function openAutomations(
   db: Db,
   hub: Hub,
   create: (body: Required<NewChat>, automationId: string) => Promise<Chat>,
+  notify: (note: Note) => void,
 ) {
   const find = (id: string) => db.select(cols).from(automations).where(eq(automations.id, id)).get();
   const tell = (automation: Automation) => (hub.toAll({ type: 'automation', automation }), automation);
@@ -131,8 +133,13 @@ export function openAutomations(
               .returning(cols)
               .get()!,
           );
-          // Nobody is there to be told when it fails, so the reason goes to the server's output.
-          return run(automation).catch((err) => console.error(`Automation ${automation.id} did not run:`, err.message));
+          // There is no chat to show the reason in, so it goes to the server's output and the user's devices.
+          return run(automation).catch((err) => {
+            console.error(`Automation ${automation.id} did not run:`, err.message);
+            const body = `Did not run: ${err.message}`.slice(0, 200);
+            // The id keeps two that fail together apart.
+            notify({ title: automation.name, body, path: `/?t=automations&run=${automation.id}`, alert: true });
+          });
         }),
       );
     },

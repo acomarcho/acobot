@@ -7,6 +7,7 @@ import {
   type Bot,
   type Chat,
   type ChatGroup,
+  type ClientEvent,
   type Decision,
   type Models,
   type Machine,
@@ -20,6 +21,7 @@ import {
 } from '@acobot/shared';
 import { createFeed } from './feed';
 import { chatPath, endpoint, forOwner, ownedChat, ownerOf, qualify, scoped, useOwner } from './machines';
+import { watchTouch } from './presence';
 import { useSyncExternalStore, createContext, useContext, useEffect, useReducer, useMemo, useState } from 'react';
 
 export type SidebarGroup = ChatGroup & { members: Chat[]; updatedAt: number; pinnedAt: number | null };
@@ -161,11 +163,18 @@ export function useAppState() {
   }, []);
   useEffect(() => {
     const sockets = new Map<string, WebSocket>();
-    const send = (event: import('@acobot/shared').ClientEvent) => {
+    const touch = watchTouch((ago) => {
+      const event: ClientEvent = { type: 'touch', ago, chatId: null, preview: true };
+      for (const ws of sockets.values()) if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(event));
+    });
+    const send = (event: ClientEvent) => {
+      // A touch is about the chat that is open, so it goes to the one being left and then to the one being opened.
+      if (!event.preview) touch.flush();
       for (const [owner, ws] of sockets) {
         const outgoing = forOwner(owner, event);
         if (outgoing && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(outgoing));
       }
+      if (!event.preview) touch.flush(true);
     };
     const watch = (owner: string) => {
       let socket: WebSocket;
@@ -207,6 +216,7 @@ export function useAppState() {
     };
     const stops = ['', ...machineIds.split(',').filter(Boolean)].map(watch);
     return () => {
+      touch.stop();
       feed.reset();
       for (const stop of stops) stop();
     };
