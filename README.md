@@ -91,4 +91,8 @@ Only trusted clients should have access to your conversations. Add `"--access","
 
 ## Release
 
-From the checkout, run `pnpm install --frozen-lockfile` and `pnpm package`. The private workspace builds into `dist/acobot` with compiled server and CLI, web assets, migrations and runtime dependencies listed in the manifest. Run `npm pack ./dist/acobot` to inspect the release. Publish that directory to npm to make the install command available. The workspace root is marked private so npm only publishes the built package.
+Bump `version` in the root `package.json`, merge it, then run `pnpm release` from an up-to-date, clean `main` after `npm login`. It runs typecheck and tests, builds the package into `dist/acobot` with `pnpm package`, publishes it to npm and tags the commit as `v<version>`. npm never takes the same version twice. Run `pnpm release --dry-run` on any branch to build and list the files without publishing. The workspace root is marked private so npm only publishes the built package.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

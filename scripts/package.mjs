@@ -2,12 +2,13 @@
 import { build } from 'esbuild';
 import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import root from '../package.json' with { type: 'json' };
 import server from '../apps/server/package.json' with { type: 'json' };
 
 const out = 'dist/acobot';
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
-cpSync('README.md', out + '/README.md');
+for (const file of ['README.md', 'LICENSE']) cpSync(file, out + '/' + file);
 const dependencies = {};
 for (const name of Object.keys(server.dependencies)) {
   if (name === '@acobot/shared') continue;
@@ -31,7 +32,11 @@ writeFileSync(
   JSON.stringify(
     {
       name: 'acobot',
-      version: '0.1.0',
+      // Bump the version in the root package.json before each publish; npm never takes the same version twice.
+      version: root.version,
+      description: 'Chats with coding agents from the web, a terminal or an MCP client.',
+      license: 'MIT',
+      repository: { type: 'git', url: 'git+https://github.com/acomarcho/acobot.git' },
       type: 'module',
       engines: { node: '>=24' },
       os: ['linux'],

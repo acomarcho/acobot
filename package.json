@@ -1,6 +1,8 @@
 {
   "name": "acobot",
+  "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vp run -r --parallel dev",
@@ -11,7 +13,8 @@
     "hooks": "scripts/install-hooks.sh",
     "prepare": "scripts/install-hooks.sh",
     "stable": "scripts/stable.sh",
-    "package": "pnpm --filter @acobot/web build && node scripts/package.mjs"
+    "package": "pnpm --filter @acobot/web build && node scripts/package.mjs",
+    "release": "scripts/publish.sh"
   },
   "devDependencies": {
     "@types/node": "^24.19.1",
