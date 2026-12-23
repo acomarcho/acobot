@@ -98,6 +98,7 @@ import {
 } from './kit';
 import { Picture } from './picture';
 import { mergeItems } from './feed';
+import { Link } from './link';
 import { request, type SidebarGroup, useApp, useBots, useChatModels, useModels } from './store';
 import { follows } from './scroll';
 import { components as shownComponents, shownPlugins } from './shown';
@@ -107,6 +108,7 @@ import { useVoice } from './voice';
 import { tokens } from './usage';
 
 const plugins = { code };
+const components = { ...shownComponents, a: Link };
 
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
@@ -114,7 +116,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
       className="prose break-words"
       plugins={plugins}
       rehypePlugins={shownPlugins()}
-      components={shownComponents}
+      components={components}
       controls={{ table: false }}
     >
       {text}
