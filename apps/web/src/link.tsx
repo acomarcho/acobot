@@ -16,7 +16,7 @@ export function Link({ href, children }: ComponentProps<'a'>) {
         target="_blank"
         rel="noreferrer"
         data-streamdown="link"
-        className="wrap-anywhere text-primary underline"
+        className="wrap-anywhere text-accent underline"
         onClick={(event) => {
           if (!url || event.ctrlKey || event.metaKey) return;
           event.preventDefault();
