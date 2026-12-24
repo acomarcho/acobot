@@ -10,15 +10,18 @@ function app() {
   const pathOf = (key: string) => new URL(key, 'https://a.b.ts.net').pathname;
   const cache = {
     match: async (key: string) => kept.get(pathOf(key))?.clone(),
-    put: async (key: string, response: Response) => void kept.set(pathOf(key), response),
+    async put(key: string, response: Response) {
+      if (state.full) throw new DOMException('Full', 'QuotaExceededError');
+      kept.set(pathOf(key), response);
+    },
     keys: async () => [...kept.keys()].map((path) => ({ url: 'https://a.b.ts.net' + path })),
     delete: async (key: string) => kept.delete(pathOf(key)),
   };
-  const state = { html: build(1), network: 'up' as 'up' | 'off' | 'silent' };
+  const state = { html: build(1), network: 'up' as 'up' | 'off' | 'silent', stuck: '', full: false };
   const fetch = vi.fn(async (request: string | { url: string }) => {
     if (state.network === 'off') throw new TypeError('Failed to fetch');
-    if (state.network === 'silent') return new Promise<Response>(() => {});
     const path = pathOf(typeof request === 'string' ? request : request.url);
+    if (state.network === 'silent' || path === state.stuck) return new Promise<Response>(() => {});
     const file = path.startsWith('/assets/') && (state.html.includes(path) || path.includes('lazy'));
     // Like the real one: any path without a file gets the page.
     return new Response(file ? path : state.html, { headers: { 'content-type': file ? 'text/css' : 'text/html' } });
@@ -73,6 +76,36 @@ test('an update shows on the next open and replaces the older files', async () =
   state.html = build(2);
   expect(await get('/')).toBe(build(2));
   expect([...kept.keys()].sort()).toEqual(['/', '/assets/index-2.css', '/assets/index-2.js']);
+});
+
+test('an update cut off halfway shows the older app, which stays whole', async () => {
+  const { state, kept, get, install } = app();
+  await install();
+  await get('/assets/lazy-1.js', 'no-cors');
+  state.html = build(2);
+  state.stuck = '/assets/index-2.js';
+  vi.useFakeTimers();
+  const opened = get('/');
+  await vi.advanceTimersByTimeAsync(2000);
+  vi.useRealTimers();
+  state.network = 'off';
+  void opened;
+  expect(await get('/')).toBe(build(1));
+  expect(await get('/assets/index-1.js', 'cors')).toBe('/assets/index-1.js');
+  expect(kept.has('/assets/lazy-1.js')).toBe(true);
+  // Next time all of it arrives.
+  state.network = 'up';
+  state.stuck = '';
+  expect(await get('/')).toBe(build(2));
+});
+
+test('a full disk or a server that is down does not stop the app', async () => {
+  const { state, kept, get, install } = app();
+  state.full = true;
+  await install();
+  expect(await get('/')).toBe(build(1));
+  expect(await get('/assets/index-1.js', 'cors')).toBe('/assets/index-1.js');
+  expect(kept.size).toBe(0);
 });
 
 test('the page is never kept as a file, and what bots made and the API are left alone', async () => {

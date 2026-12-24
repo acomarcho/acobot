@@ -35,13 +35,13 @@ test('the chat that was open is on screen again before the server answers, and i
   const send = vi.fn();
   feed.receive(hello, 0);
   feed.connect(send);
-  expect(send).toHaveBeenCalledWith({ type: 'open', chatId: 'a', from: 0 });
+  expect(send).toHaveBeenCalledWith({ type: 'open', chatId: 'a' });
 });
 
-test('a very long chat is left out, and a broken save or one from another build is ignored', () => {
+test('a very long chat is left out, and a broken save or one of another version is ignored', () => {
   save({ hello, page: page('x'.repeat(2_000_000)) });
   expect(loadSaved()).toEqual({ hello });
-  rows.set('acobot:last', rows.get('acobot:last')!.replace('saved', 'other'));
+  rows.set('acobot:last', rows.get('acobot:last')!.replace('"version":1', '"version":0'));
   expect(loadSaved()).toBeUndefined();
   rows.set('acobot:last', '{"hello":');
   expect(loadSaved()).toBeUndefined();

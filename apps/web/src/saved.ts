@@ -6,15 +6,16 @@ import type { Snapshot } from './feed';
 export type Saved = { hello: Extract<ServerEvent, { type: 'hello' }>; page?: Snapshot };
 
 const KEY = 'acobot:last';
-// This file's name in assets/ changes with every build. What another build saved may miss parts this one needs.
-const BUILD = import.meta.url;
+// Raise this when the app can no longer show what an older version saved. Missing new parts are fine: chats from an
+// older paired machine miss them too.
+const VERSION = 1;
 // A browser keeps about 5 million characters for a site, and drafts need some of those.
 const MAX = 2_000_000;
 
 export function loadSaved(): Saved | undefined {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? 'null');
-    return saved?.build === BUILD ? { hello: saved.hello, page: saved.page } : undefined;
+    return saved?.version === VERSION ? { hello: saved.hello, page: saved.page } : undefined;
   } catch {
     // Without it the app waits for the server, as on a first visit.
   }
@@ -22,8 +23,8 @@ export function loadSaved(): Saved | undefined {
 
 export function save({ hello, page }: Saved) {
   try {
-    const whole = JSON.stringify({ build: BUILD, hello, page });
-    localStorage.setItem(KEY, whole.length > MAX ? JSON.stringify({ build: BUILD, hello }) : whole);
+    const whole = JSON.stringify({ version: VERSION, hello, page });
+    localStorage.setItem(KEY, whole.length > MAX ? JSON.stringify({ version: VERSION, hello }) : whole);
   } catch {
     // The browser will not save (private mode, a full disk). An older save would be about older chats.
     localStorage.removeItem(KEY);

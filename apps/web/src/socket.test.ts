@@ -82,7 +82,8 @@ test('coming back to the page asks right away, or tries again without waiting', 
   expect(sockets).toHaveLength(tries);
   wake();
   expect(sockets).toHaveLength(tries + 1);
-  // More events about the same change leave the new try alone.
+  // Phones report a change of signal every few seconds. That leaves a slow try alone.
+  vi.advanceTimersByTime(2500);
   wake();
   expect(sockets).toHaveLength(tries + 1);
 });

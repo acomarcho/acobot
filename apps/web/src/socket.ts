@@ -56,8 +56,8 @@ export function keepSocket(url: string, receive: (data: string, ws: WebSocket) =
   const wake = () => {
     if (document.hidden) return;
     if (state === 'quiet') ask(WAKE_ANSWER_MS);
-    // One phone event rarely comes alone. A try that only just began gets its chance.
-    else if (state === 'retry' || (state === 'opening' && Date.now() - started > 1500)) {
+    // A try that is under way gets its chance: phones report a change of signal every few seconds.
+    else if (state === 'retry') {
       drop();
       delay = RETRY_MS;
       connect();

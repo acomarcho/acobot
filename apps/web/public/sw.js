@@ -4,39 +4,48 @@ const PAGE = '/';
 // How long the network may take to bring the page before the kept one is shown.
 const PATIENCE_MS = 2000;
 
-const store = () => caches.open('acobot');
 // For a path it does not have, the server answers with the page. That is no file of ours.
 const isPage = (response) => (response.headers.get('content-type') ?? '').includes('text/html');
 
+// A browser that cannot keep anything (a full disk) still gets everything from the network.
+const store = () => caches.open('acobot');
+async function kept(path) {
+  try {
+    return await (await store()).match(path, { ignoreVary: true });
+  } catch {}
+}
+async function keep(path, response) {
+  try {
+    await (await store()).put(path, response);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Names in assets/ change with every build, so a kept one is always right.
 async function asset(path) {
-  const cache = await store();
-  const kept = await cache.match(path, { ignoreVary: true });
-  if (kept) return kept;
+  const found = await kept(path);
+  if (found) return found;
   const response = await fetch(path);
-  if (response.ok && !isPage(response)) await cache.put(path, response.clone());
+  if (!response.ok || isPage(response)) return response;
+  // Fails when the connection is lost halfway.
+  await response.clone().blob();
+  await keep(path, response.clone());
   return response;
 }
 
-async function keepPage(response) {
-  if (!response.ok || !isPage(response)) return;
+// Fails unless every file this page starts with is here. `inUse` says whether an older page may still need its files.
+async function keepPage(response, inUse = () => false) {
   const html = await response.clone().text();
-  const cache = await store();
-  if ((await (await cache.match(PAGE))?.text()) === html) return;
+  if ((await (await kept(PAGE))?.text()) === html) return;
   const files = [...html.matchAll(/"(\/assets\/[^"]+)"/g)].map((m) => m[1]);
-  // The page last, so a kept page always has the files it starts with.
-  for (const file of await Promise.all(files.map(asset))) if (!file.ok || isPage(file)) return;
-  await cache.put(PAGE, response);
-  // What is left is from an older build.
+  for (const file of await Promise.all(files.map(asset))) if (!file.ok || isPage(file)) throw Error('Missing a file');
+  for (const file of files) if (!(await kept(file))) return;
+  if (!(await keep(PAGE, response)) || inUse()) return;
+  const cache = await store();
   for (const { url } of await cache.keys())
     if (![PAGE, ...files].includes(new URL(url).pathname)) await cache.delete(url);
-}
-
-// The page from the server when that works, so an update shows on the next open.
-async function openPage(fresh) {
-  const response = await Promise.race([fresh.catch(() => {}), new Promise((r) => setTimeout(r, PATIENCE_MS))]);
-  if (response?.ok) return response;
-  return (await (await store()).match(PAGE)) ?? fresh;
 }
 
 self.addEventListener('install', (event) => {
@@ -56,10 +65,21 @@ self.addEventListener('fetch', (event) => {
   if (pathname.startsWith('/assets/')) return event.respondWith(asset(pathname));
   // Pages that bots made are under /api/.
   if (request.mode !== 'navigate' || pathname.startsWith('/api/')) return;
-  const fresh = fetch(request);
-  const copy = fresh.then((response) => response.clone());
-  event.waitUntil(copy.then(keepPage).catch(() => {}));
-  event.respondWith(openPage(fresh));
+  const older = kept(PAGE);
+  let late = false;
+  const fresh = fetch(request).then(async (response) => {
+    // Without an older page to fall back on there is nothing to wait for.
+    const done = response.ok && isPage(response) && keepPage(response.clone(), () => late);
+    if (await older) {
+      if (response.status >= 500) throw Error('The server is down');
+      await done;
+    } else if (done) event.waitUntil(done.catch(() => {}));
+    return response;
+  });
+  const patience = new Promise((resolve) => setTimeout(resolve, PATIENCE_MS)).then(() => void (late = true));
+  // The page from the server when all of it arrives in time, so an update shows on the next open.
+  event.respondWith(Promise.race([fresh.catch(() => {}), patience]).then(async (now) => now ?? (await older) ?? fresh));
+  event.waitUntil(fresh.catch(() => {}));
 });
 
 // Every push shows something. iOS takes the permission away from an app that stays silent.

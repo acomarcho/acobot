@@ -72,7 +72,9 @@ export function createFeed(saved?: Snapshot) {
     },
     connect(write: (event: ClientEvent) => void) {
       send = write;
-      if (current) send({ type: 'open', chatId: current, from: page ? (page.before ?? 0) : undefined });
+      // The saved chat may have grown by a lot since, so that one starts again from its latest messages.
+      const from = page && page !== saved ? (page.before ?? 0) : undefined;
+      if (current) send({ type: 'open', chatId: current, from });
     },
     preview(chat: Chat) {
       if (chat.status === 'idle' && chat.id !== current && !cache.has(chat.id))

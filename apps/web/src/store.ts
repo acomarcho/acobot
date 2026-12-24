@@ -215,7 +215,7 @@ export function useAppState() {
           if (event.type === 'hello') {
             sockets.set(owner, ws);
             feed.connect(send);
-            if (!owner) refreshShown();
+            retryLists();
           }
           feed.receive(event, data.length);
           if (!('chatId' in event)) dispatch({ ...event, owner });
@@ -314,13 +314,14 @@ export const useApp = () => useContext(Ctx);
 
 // The context bar, message box and settings all use the same catalog. Share in-flight requests,
 // update immediately on edits and recheck on the next mount after a short lifetime.
-// What is on screen asks again after a reconnect: its last request may have been lost with the connection.
-const shown = new Set<() => void>();
-const refreshShown = () => shown.forEach((refresh) => refresh());
+// Lists on screen that never came, because their request was lost with the connection.
+const missing = new Set<() => void>();
+const retryLists = () => missing.forEach((retry) => retry());
 export function catalog<T>(initial: T, load: () => Promise<T>) {
   let value = initial,
     expires = 0;
   let loading: Promise<void> | undefined;
+  let asked = 0;
   const listeners = new Set<() => void>();
   function set(next: T) {
     loading = undefined;
@@ -330,6 +331,7 @@ export function catalog<T>(initial: T, load: () => Promise<T>) {
   }
   function refresh(force = false) {
     if (!force && (loading || expires > Date.now())) return loading;
+    asked = Date.now();
     const pending = load().then(
       (next) => {
         if (loading === pending) set(next);
@@ -340,17 +342,19 @@ export function catalog<T>(initial: T, load: () => Promise<T>) {
     );
     return (loading = pending);
   }
-  const again = () => void refresh(true);
+  const retry = () => {
+    if (!expires && !(loading && Date.now() - asked < 3000)) void refresh(true);
+  };
   return {
     set,
     refresh,
     get: () => value,
     subscribe(fn: () => void) {
       listeners.add(fn);
-      shown.add(again);
+      missing.add(retry);
       return () => {
         listeners.delete(fn);
-        if (!listeners.size) shown.delete(again);
+        if (!listeners.size) missing.delete(retry);
       };
     },
   };

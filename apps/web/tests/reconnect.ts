@@ -20,7 +20,8 @@ const home = mkdtempSync(join(homedir(), 'acobot-work', 'reconnect-'));
 // The way between the phone and the server.
 // `silent`: nothing arrives and nobody is told, like a VPN that lost its route. Connections from then stay dead for
 // good, also once the link is back. `refused`: every connection fails at once, like a VPN that is switched off.
-type Mode = 'up' | 'silent' | 'refused';
+// `no socket`: pages and files arrive, but the socket for live changes never opens.
+type Mode = 'up' | 'silent' | 'refused' | 'no socket';
 async function openLink(to: number) {
   let mode: Mode = 'up';
   const pairs = new Set<{ phone: Socket; server?: Socket }>();
@@ -35,14 +36,19 @@ async function openLink(to: number) {
     const server = (pair.server = connect(to, '127.0.0.1'));
     server.on('error', () => phone.destroy());
     server.on('close', () => pair.server && phone.destroy());
-    phone.pipe(server).pipe(phone);
+    server.pipe(phone);
+    phone.once('data', (first) => {
+      if (mode === 'no socket' && /^upgrade: websocket/im.test(String(first))) return void phone.resume();
+      server.write(first);
+      phone.pipe(server);
+    });
   });
   await new Promise<void>((r) => listener.listen(0, '127.0.0.1', r));
   return {
     url: `http://127.0.0.1:${(listener.address() as AddressInfo).port}`,
     set(next: Mode) {
       mode = next;
-      for (const pair of next === 'up' ? [] : pairs) {
+      for (const pair of next === 'up' || next === 'no socket' ? [] : pairs) {
         const { phone, server } = pair;
         if (next === 'refused') phone.resetAndDestroy();
         else if (server) {
@@ -208,44 +214,46 @@ type World = {
   // Fails unless `words` can be read within `seconds`.
   sees: (what: string, words: string, seconds: number) => Promise<void>;
   // Something changes on the server.
-  rename: (title: string) => Promise<unknown>;
+  rename: () => Promise<unknown>;
   // The names of the first chats.
   first: string;
   second: string;
 };
 const LIST = 'Settings';
+// Stands for the case's own news, since all of them share the server.
+const NEWS = 'NEWS';
 
 const CASES: Record<string, (w: World) => Promise<void>> = {
   'the link dies silently while reading, and a new one works at once': async ({ link, sees, rename }) => {
     link.set('silent');
     link.set('up');
-    await rename('Changed meanwhile');
-    await sees('news arrives without a touch', 'Changed meanwhile', 25);
+    await rename();
+    await sees('news arrives without a touch', NEWS, 25);
   },
   'coming back to the app after the link changed': async ({ phone, link, sees, rename }) => {
     await phone.leave();
     link.set('silent');
     link.set('up');
-    await rename('Changed meanwhile');
+    await rename();
     await sleep(2000);
     await phone.comeBack();
-    await sees('news arrives', 'Changed meanwhile', 6);
+    await sees('news arrives', NEWS, 6);
   },
   'the link is silent for 20 seconds, then back': async ({ link, sees, rename }) => {
     link.set('silent');
-    await rename('Changed meanwhile');
+    await rename();
     await sleep(20000);
     link.set('up');
-    await sees('news arrives', 'Changed meanwhile', 10);
+    await sees('news arrives', NEWS, 10);
   },
   'the link is off for 20 seconds, then back': async ({ phone, link, sees, rename }) => {
     link.set('refused');
-    await rename('Changed meanwhile');
+    await rename();
     await sleep(20000);
     link.set('up');
     // What Android tells the page when a network appears.
     await phone.evaluate(`dispatchEvent(new Event('online'))`);
-    await sees('news arrives', 'Changed meanwhile', 3);
+    await sees('news arrives', NEWS, 3);
   },
   'going back to the list while the link is silent': async ({ phone, link, sees, second }) => {
     link.set('silent');
@@ -260,8 +268,8 @@ const CASES: Record<string, (w: World) => Promise<void>> = {
     await phone.evaluate(`document.querySelector('[aria-label=Back]').click()`);
     await sees('the list', second, 3);
     link.set('up');
-    await rename('Changed meanwhile');
-    await sees('news once the link is back', 'Changed meanwhile', 12);
+    await rename();
+    await sees('news once the link is back', NEWS, 12);
   },
   'Android dropped the page, and the link is off': async ({ phone, link, sees, rename, second }) => {
     link.set('refused');
@@ -269,16 +277,17 @@ const CASES: Record<string, (w: World) => Promise<void>> = {
     await phone.open('/');
     await sees('the list', second, 6);
     link.set('up');
-    await rename('Changed meanwhile');
-    await sees('news once the link is back', 'Changed meanwhile', 12);
+    await rename();
+    await sees('news once the link is back', NEWS, 12);
   },
-  'the page loads but its socket never opens': async ({ phone, link, sees, second }) => {
+  'the page loads but its socket never opens': async ({ phone, link, sees, rename, second }) => {
     await phone.discard();
+    link.set('no socket');
+    await rename();
     await phone.open('/');
-    while (!(await phone.evaluate(`!!document.querySelector('#root')`).catch(() => false))) await sleep(5);
-    link.set('silent');
     await sees('the list', second, 6);
     link.set('up');
+    await sees('news once the socket opens', NEWS, 12);
   },
 };
 
@@ -293,17 +302,18 @@ async function check([name, play]: [string, (w: World) => Promise<void>], n: num
   let ok = true;
   const sees: World['sees'] = async (what, words, seconds) => {
     const start = Date.now();
+    if (words === NEWS) words = `News for ${prefix}`;
     while (!(await phone.text()).includes(words)) {
       if (Date.now() - start > seconds * 1000) throw Error(`${what}: not within ${seconds}s`);
       await sleep(50);
     }
     steps.push(`${what}: ${((Date.now() - start) / 1000).toFixed(1)}s`);
   };
-  const rename = (title: string) =>
-    fetch(`http://127.0.0.1:${server.port}/api/chats/${prefix}-0/rename`, {
-      method: 'POST',
-      body: JSON.stringify({ title }),
-    });
+  const rename = async () => {
+    const url = `http://127.0.0.1:${server.port}/api/chats/${prefix}-0/rename`;
+    const response = await fetch(url, { method: 'POST', body: JSON.stringify({ title: `News for ${prefix}` }) });
+    if (!response.ok) throw Error(await response.text());
+  };
   try {
     // A normal visit first: the list, then a chat.
     await phone.open('/');
