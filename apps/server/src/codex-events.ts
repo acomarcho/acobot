@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Decision, Field, Item, Tool } from '@acobot/shared';
-import { nextAt, type Out } from './translate.ts';
+import { nextAt, target, type Out } from './translate.ts';
 import type { Wire } from './codex-client.ts';
 
 type Answers = Record<string, string | string[]>;
@@ -105,7 +105,7 @@ export function events(emit: (outs: Out[]) => void) {
       ...base,
       kind: 'tool',
       name,
-      detail: detail?.slice(0, 1000) ?? '',
+      ...target(detail ?? '', 1000),
       output: output?.slice(-64000) || previous?.output || '',
       state: finished ? (failed ? 'failed' : 'done') : 'running',
     };
@@ -183,9 +183,8 @@ export function events(emit: (outs: Out[]) => void) {
       return;
     }
     const current = live.get(`${sessionId}:${p.itemId}`);
-    // A reopened approval must include its scope even when tool output is lazy-loaded.
     const detail = [
-      p.command ?? p.message ?? (current?.kind === 'tool' ? current.detail : undefined),
+      p.command ?? p.message ?? (current?.kind === 'tool' ? (current.input ?? current.detail) : undefined),
       p.reason,
       p.cwd,
       p.url,
@@ -216,7 +215,7 @@ export function events(emit: (outs: Out[]) => void) {
       kind: 'tool',
       name: app ? p.serverName : patch ? 'Allow file changes' : permissions ? 'Allow permissions' : 'Allow command',
       detail,
-      output: detail,
+      output: '',
       state: 'running',
       ask: { canAlways: false, scope: permissions ? 'turn' : undefined, requestId: id, sessionId, state: 'pending' },
     };

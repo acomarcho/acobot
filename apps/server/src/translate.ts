@@ -23,16 +23,22 @@ export type Out =
 let last = 0;
 export const nextAt = () => (last = Math.max(Date.now(), last + 1));
 
-// The most text we keep of one tool's output.
-const MAX_TEXT = 20_000;
+// The most text we keep of one tool's input or output.
+export const MAX_TEXT = 20_000;
+
+// What a tool works on, as the short line of its row. The whole of it is kept next to that when it does not fit.
+export const target = (text: string, max = 300): Pick<Tool, 'detail' | 'input'> => ({
+  detail: text.slice(0, max),
+  ...(text.length > max && { input: text.slice(0, MAX_TEXT) }),
+});
 
 // Shown next to the tool name and on approval cards: what the tool works on. The model writes the input's keys in any
 // order, so the keys that name the target come first (a write must show its path, not the file's contents).
 const TARGET_KEYS = ['command', 'path', 'filePath', 'url', 'pattern', 'query'];
-function detailOf(input: Record<string, unknown> = {}) {
+function targetOf(input: Record<string, unknown> = {}) {
   const key = TARGET_KEYS.find((k) => typeof input[k] === 'string');
   const value = key ? input[key] : Object.values(input).find((v) => typeof v === 'string');
-  return String(value ?? '').slice(0, 300);
+  return target(String(value ?? ''));
 }
 
 const textOf = (content: unknown) =>
@@ -144,7 +150,9 @@ export function createTranslator(known: Item[] = [], settledTool?: (id: string) 
             : 'Code execution');
     const changes = tool(id, {
       name: info.kind,
-      detail: detail.slice(0, 300),
+      ...target(detail),
+      // The title only names it.
+      ...(info.kind === 'shell' && info.title && { input: info.command.slice(0, MAX_TEXT) }),
       job: {
         id: info.id,
         sessionID: info.sessionID,
@@ -302,7 +310,7 @@ export function createTranslator(known: Item[] = [], settledTool?: (id: string) 
       case 'session.tool.input.started':
         return tool(d.id, { name: d.name }, from?.parent);
       case 'session.tool.called':
-        return tool(d.id, { detail: detailOf(d.input) }, from?.parent);
+        return tool(d.id, targetOf(d.input), from?.parent);
       // Only cards the chat already shows are finished. A subagent's other steps stay out of the chat.
       case 'session.tool.success': {
         const card = tools.get(d.id);

@@ -51,6 +51,23 @@ test('shell commands become step cards with their command and output', () => {
   expect(first.ask).toBeUndefined();
 });
 
+test('a command too long for its row is kept whole next to it', () => {
+  const t = createTranslator();
+  const command = 'pnpm test && '.repeat(40);
+  const [out] = t.translate({
+    type: 'session.tool.called',
+    data: { sessionID: 's', id: 'long', input: { command } },
+  } as OcEvent);
+  expect(out).toMatchObject({ item: { detail: command.slice(0, 300), input: command } });
+  // A background job can have a title. That names it, and does not replace what it runs.
+  const info = { id: 'j', kind: 'shell', status: 'running', sessionID: 's', time: { started: 1 }, shellID: 'sh' };
+  const [job] = t.translate({
+    type: 'experimental.job.updated',
+    data: { sessionID: 's', info: { ...info, title: 'Run the tests', command: 'pnpm test' } },
+  } as OcEvent);
+  expect(job).toMatchObject({ item: { detail: 'Run the tests', input: 'pnpm test' } });
+});
+
 test('an approval lands on the step card and the chat waits for you until it is answered', () => {
   const { items, statuses } = play('ask-allow');
   const card = items.find((i) => i.kind === 'tool') as Extract<Item, { kind: 'tool' }>;

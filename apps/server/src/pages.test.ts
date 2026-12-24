@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { expect, onTestFinished, test } from 'vite-plus/test';
 import { openDb, saveItem, loadItems } from './db.ts';
 import { chats, events } from './schema.ts';
+import { target } from './translate.ts';
 import {
   activity,
   opening,
@@ -98,6 +99,21 @@ test('closed cards cost only their summary, with output and nested children fetc
   expect(toolDetails(db, 'b', 'child')).toBeUndefined();
   expect(searchMessages(db, 'nested')).toEqual([]);
   expect(pendingItems(db, 'a')).toEqual([]);
+});
+
+test('a long command stays whole while it runs, and is fetched like its output once it is done', () => {
+  const { db, save } = fixture();
+  const input = 'cd ~/work && '.repeat(100);
+  const running: Tool = { ...card, ...target(input) };
+  save(running);
+  expect(opening(db, 'a', []).items).toEqual([running]);
+  save({ ...running, state: 'done' });
+  expect(opening(db, 'a', []).items).toEqual([{ ...card, detail: input.slice(0, 300), state: 'done', hasInput: true }]);
+  expect(toolDetails(db, 'a', card.id)).toEqual({ input, output: '', children: [] });
+  // One that fits has nothing more to fetch.
+  save({ ...card, id: 'short', at: 2, state: 'done' });
+  expect(opening(db, 'a', []).items[1]).toEqual({ ...card, id: 'short', at: 2, state: 'done' });
+  expect(toolDetails(db, 'a', 'short')).toEqual({ output: '', children: [] });
 });
 
 test('old approvals, questions, running steps and a partial reply survive opening a long active chat', () => {

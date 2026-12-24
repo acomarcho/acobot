@@ -177,7 +177,8 @@ test('nested approvals and questions survive reopening, including a long command
   expect(opening(db, id, runner.live(id)).items).toContainEqual(
     expect.objectContaining({
       parent: 'agent',
-      detail: expect.stringContaining(' end'),
+      detail: command.slice(0, 300),
+      input: expect.stringContaining(' end'),
       ask: expect.objectContaining({ state: 'pending', canAlways: false }),
     }),
   );
@@ -191,7 +192,9 @@ test('nested approvals and questions survive reopening, including a long command
     { behavior: 'allow', updatedInput: { answers: { 'Which?': 'Two' } } },
   ]);
   expect(pendingItems(db, id)).toEqual([]);
-  expect(loadItems(db, id)).toContainEqual(expect.objectContaining({ id: 'run', output: 'ok', state: 'done' }));
+  expect(loadItems(db, id)).toContainEqual(
+    expect.objectContaining({ id: 'run', detail: command.slice(0, 300), output: 'ok', state: 'done' }),
+  );
   await runner.stop(id);
 });
 
