@@ -3,6 +3,12 @@
 import type { ServerEvent } from '@acobot/shared';
 import type { Snapshot } from './feed';
 
+// public/sw.js keeps the app's own files. Asked at every connection, since the last time may have been cut off. In
+// development the files change all the time.
+export function keepFiles() {
+  if (import.meta.env.PROD) navigator.serviceWorker?.register('/sw.js').catch(() => {});
+}
+
 export type Saved = { hello: Extract<ServerEvent, { type: 'hello' }>; page?: Snapshot };
 
 const KEY = 'acobot:last';

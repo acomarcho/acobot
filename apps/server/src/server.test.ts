@@ -3423,14 +3423,15 @@ test('an approval and a question reach the phone with what is asked', async () =
 
 test('a page can ask for a sign of life, and one that gives none is let go', async () => {
   const { base } = await boot(fakeOpencode('chat').oc);
-  const page = new WebSocket(base.replace('http', 'ws') + '/ws');
+  const page = new WebSocket(base.replace('http', 'ws') + '/ws?ping=1');
   closers.push(() => page.close());
   const heard: string[] = [];
   page.on('message', (data) => heard.push(String(data)));
-  await until(() => heard.length === 1);
-  page.send(PING);
   await until(() => heard.length === 2);
-  expect(heard[1]).toBe(PONG);
+  expect(heard[0]).toBe(PONG);
+  page.send(PING);
+  await until(() => heard.length === 3);
+  expect(heard[2]).toBe(PONG);
 
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   await new Promise((resolve) => server.once('listening', resolve));

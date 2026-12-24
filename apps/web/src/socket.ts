@@ -19,6 +19,9 @@ export function keepSocket(url: string, receive: (data: string, ws: WebSocket) =
   let timer: ReturnType<typeof setTimeout>;
   let started = 0;
   let delay = RETRY_MS;
+  // An older server never answers. It gives itself away by not starting with an answer.
+  let first = true;
+  let answers = true;
   const wait = (next: typeof state, ms: number, then: () => void) => {
     clearTimeout(timer);
     state = next;
@@ -30,7 +33,7 @@ export function keepSocket(url: string, receive: (data: string, ws: WebSocket) =
   };
   const heard = () => wait('quiet', QUIET_MS, () => ask(ANSWER_MS));
   const ask = (ms: number) => {
-    if (document.hidden) return heard();
+    if (document.hidden || !answers) return heard();
     ws.send(PING);
     wait('asked', ms, fail);
   };
@@ -43,11 +46,14 @@ export function keepSocket(url: string, receive: (data: string, ws: WebSocket) =
   };
   const connect = () => {
     started = Date.now();
+    first = answers = true;
     ws = new WebSocket(url);
     wait('opening', OPEN_MS, fail);
     ws.onopen = heard;
     ws.onmessage = ({ data }) => {
       delay = RETRY_MS;
+      if (first) answers = data === PONG;
+      first = false;
       heard();
       if (data !== PONG) receive(data, ws);
     };

@@ -759,6 +759,7 @@ export function createApp(deps: Deps) {
     WS_PATH,
     upgradeWebSocket((c) => ({
       onOpen(_, ws) {
+        if (c.req.query('ping') === '1') ws.send(PONG);
         hub.add(ws, !!c.env?.peer, {
           groups: c.req.query('groups') === '1',
           artifacts: c.req.query('artifacts') === '1',

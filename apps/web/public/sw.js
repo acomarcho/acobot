@@ -37,6 +37,7 @@ async function asset(path) {
 
 // Fails unless every file this page starts with is here. `inUse` says whether an older page may still need its files.
 async function keepPage(response, inUse = () => false) {
+  if (!response.ok || !isPage(response)) throw Error('Not the page');
   const html = await response.clone().text();
   if ((await (await kept(PAGE))?.text()) === html) return;
   const files = [...html.matchAll(/"(\/assets\/[^"]+)"/g)].map((m) => m[1]);
@@ -48,13 +49,10 @@ async function keepPage(response, inUse = () => false) {
     if (![PAGE, ...files].includes(new URL(url).pathname)) await cache.delete(url);
 }
 
+// When this fails there is no new worker, and the page tries again at its next connection.
 self.addEventListener('install', (event) => {
   self.skipWaiting();
-  event.waitUntil(
-    fetch(PAGE)
-      .then(keepPage)
-      .catch(() => {}),
-  );
+  event.waitUntil(fetch(PAGE).then((response) => keepPage(response)));
 });
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
 

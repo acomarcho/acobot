@@ -81,7 +81,7 @@ Notifications go through the push service of the browser's maker (Google, Apple 
 
 After one visit the app opens without a connection, on the chat list and chat that were on screen when you left it. This needs HTTPS, as under Notifications. It reconnects by itself, and right away when you come back to it or the phone changes network. Sending still needs the connection.
 
-`pnpm --filter @acobot/web build && pnpm --filter @acobot/web test:reconnect` cuts the network under the real app in Chrome in eight ways and times how long it takes to recover. It runs for about 40 seconds. Add part of a case's name to run only that one.
+`pnpm --filter @acobot/web build && pnpm --filter @acobot/web test:reconnect` cuts the network under the real app in Chrome in eight ways and times how long it takes to recover. It takes about half a minute. Add part of a case's name to run only that one.
 
 ## Artifacts
 

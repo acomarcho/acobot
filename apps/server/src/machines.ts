@@ -293,6 +293,7 @@ export function openMachines(dir: string, port: number, forwardSocket = tunnel) 
         let remote: WebSocket;
         return {
           onOpen(_, ws) {
+            if (c.req.query('ping') === '1') ws.send(PONG);
             const query = new URLSearchParams();
             for (const key of ['groups', 'artifacts']) if (c.req.query(key) === '1') query.set(key, '1');
             remote = new WebSocket(`ws+unix://${target}:/ws?${query}`, {

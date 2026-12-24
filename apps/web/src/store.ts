@@ -22,7 +22,7 @@ import {
 import { createFeed } from './feed';
 import { chatPath, endpoint, forOwner, ownedChat, ownerOf, qualify, scoped, useOwner } from './machines';
 import { watchTouch } from './presence';
-import { loadSaved, save } from './saved';
+import { keepFiles, loadSaved, save } from './saved';
 import { keepSocket } from './socket';
 import {
   useSyncExternalStore,
@@ -208,7 +208,7 @@ export function useAppState() {
     };
     const watch = (owner: string) => {
       const stop = keepSocket(
-        location.origin.replace(/^http/, 'ws') + endpoint(owner, WS_PATH) + '?groups=1&artifacts=1',
+        location.origin.replace(/^http/, 'ws') + endpoint(owner, WS_PATH) + '?groups=1&artifacts=1&ping=1',
         (data, ws) => {
           const event = qualify(owner, JSON.parse(data));
           if (owner && (event.type === 'automation' || event.type === 'automation-gone')) return;
@@ -216,6 +216,7 @@ export function useAppState() {
             sockets.set(owner, ws);
             feed.connect(send);
             retryLists();
+            if (!owner) keepFiles();
           }
           feed.receive(event, data.length);
           if (!('chatId' in event)) dispatch({ ...event, owner });

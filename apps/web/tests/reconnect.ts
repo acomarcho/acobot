@@ -214,7 +214,7 @@ type World = {
   // Fails unless `words` can be read within `seconds`.
   sees: (what: string, words: string, seconds: number) => Promise<void>;
   // Something changes on the server.
-  rename: () => Promise<unknown>;
+  rename: (more?: string) => Promise<unknown>;
   // The names of the first chats.
   first: string;
   second: string;
@@ -271,14 +271,19 @@ const CASES: Record<string, (w: World) => Promise<void>> = {
     await rename();
     await sees('news once the link is back', NEWS, 12);
   },
-  'Android dropped the page, and the link is off': async ({ phone, link, sees, rename, second }) => {
+  'Android dropped the page, and the link is off': async ({ phone, link, sees, rename }) => {
+    // Left once before, so what it shows has to be from the last time.
+    await phone.leave();
+    await phone.comeBack();
+    await rename();
+    await sees('news before leaving', NEWS, 5);
     link.set('refused');
     await phone.discard();
     await phone.open('/');
-    await sees('the list', second, 6);
+    await sees('the list as it was left', NEWS, 6);
     link.set('up');
-    await rename();
-    await sees('news once the link is back', NEWS, 12);
+    await rename(' again');
+    await sees('news once the link is back', NEWS + ' again', 12);
   },
   'the page loads but its socket never opens': async ({ phone, link, sees, rename, second }) => {
     await phone.discard();
@@ -297,21 +302,22 @@ async function check([name, play]: [string, (w: World) => Promise<void>], n: num
   const link = await openLink(server.port);
   const phone = await openPhone(chrome, link.url);
   const prefix = `c${n}`;
-  addChats(prefix);
+  // In one go: saved one by one they take the disk half a minute.
+  db.transaction(() => addChats(prefix));
   const steps: string[] = [];
   let ok = true;
   const sees: World['sees'] = async (what, words, seconds) => {
     const start = Date.now();
-    if (words === NEWS) words = `News for ${prefix}`;
+    words = words.replace(NEWS, `News for ${prefix}`);
     while (!(await phone.text()).includes(words)) {
       if (Date.now() - start > seconds * 1000) throw Error(`${what}: not within ${seconds}s`);
       await sleep(50);
     }
     steps.push(`${what}: ${((Date.now() - start) / 1000).toFixed(1)}s`);
   };
-  const rename = async () => {
+  const rename = async (more = '') => {
     const url = `http://127.0.0.1:${server.port}/api/chats/${prefix}-0/rename`;
-    const response = await fetch(url, { method: 'POST', body: JSON.stringify({ title: `News for ${prefix}` }) });
+    const response = await fetch(url, { method: 'POST', body: JSON.stringify({ title: `News for ${prefix}${more}` }) });
     if (!response.ok) throw Error(await response.text());
   };
   try {

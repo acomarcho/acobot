@@ -17,11 +17,12 @@ function app() {
     keys: async () => [...kept.keys()].map((path) => ({ url: 'https://a.b.ts.net' + path })),
     delete: async (key: string) => kept.delete(pathOf(key)),
   };
-  const state = { html: build(1), network: 'up' as 'up' | 'off' | 'silent', stuck: '', full: false };
+  const state = { html: build(1), network: 'up' as 'up' | 'off' | 'silent', stuck: '', full: false, down: false };
   const fetch = vi.fn(async (request: string | { url: string }) => {
     if (state.network === 'off') throw new TypeError('Failed to fetch');
     const path = pathOf(typeof request === 'string' ? request : request.url);
     if (state.network === 'silent' || path === state.stuck) return new Promise<Response>(() => {});
+    if (state.down) return new Response('Bad Gateway', { status: 502, headers: { 'content-type': 'text/html' } });
     const file = path.startsWith('/assets/') && (state.html.includes(path) || path.includes('lazy'));
     // Like the real one: any path without a file gets the page.
     return new Response(file ? path : state.html, { headers: { 'content-type': file ? 'text/css' : 'text/html' } });
@@ -49,7 +50,8 @@ function app() {
     if (state.network === 'up') await Promise.all(work);
     return text;
   }
-  const install = () => new Promise((done) => on.install({ waitUntil: (p: Promise<unknown>) => p.then(done) }));
+  const install = () =>
+    new Promise((done, fail) => on.install({ waitUntil: (p: Promise<unknown>) => p.then(done, fail) }));
   return { state, kept, fetch, get, install };
 }
 
@@ -99,7 +101,19 @@ test('an update cut off halfway shows the older app, which stays whole', async (
   expect(await get('/')).toBe(build(2));
 });
 
-test('a full disk or a server that is down does not stop the app', async () => {
+test('a server that is down leaves what was kept alone, and an install cut off fails so it is tried again', async () => {
+  const { state, get, install } = app();
+  state.network = 'off';
+  await expect(install()).rejects.toThrow();
+  state.network = 'up';
+  await install();
+  state.down = true;
+  await expect(install()).rejects.toThrow();
+  expect(await get('/')).toBe(build(1));
+  expect(await get('/assets/index-1.js', 'cors')).toBe('/assets/index-1.js');
+});
+
+test('a full disk does not stop the app', async () => {
   const { state, kept, get, install } = app();
   state.full = true;
   await install();

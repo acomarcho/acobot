@@ -41,8 +41,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
-function open() {
+function open(answers = true) {
   sockets.at(-1)!.onopen!();
+  if (answers) sockets.at(-1)!.onmessage!({ data: PONG });
   sockets.at(-1)!.onmessage!({ data: 'hello' });
 }
 
@@ -86,6 +87,20 @@ test('coming back to the page asks right away, or tries again without waiting', 
   vi.advanceTimersByTime(2500);
   wake();
   expect(sockets).toHaveLength(tries + 1);
+});
+
+test('an older server that never answers is not taken for dead', () => {
+  open(false);
+  vi.advanceTimersByTime(60000);
+  wake();
+  vi.advanceTimersByTime(60000);
+  expect(sockets).toHaveLength(1);
+});
+
+test('one that opens and then brings nothing is replaced', () => {
+  sockets[0].onopen!();
+  vi.advanceTimersByTime(20001);
+  expect(sockets).toHaveLength(2);
 });
 
 test('one that never opens is given up', () => {
