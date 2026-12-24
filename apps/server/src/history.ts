@@ -5,6 +5,7 @@ import type { ClientMcpTool } from '@opencode/client/mcp';
 import { eq, sql } from 'drizzle-orm';
 import {
   CHAT_TITLE_MAX,
+  CRON_HELP,
   ENGINES,
   type Chat,
   type Engine,
@@ -102,19 +103,13 @@ const automationId = { type: 'string', description: 'The id from list_automation
 const fields = {
   name: { type: 'string', description: 'Blank uses the first line of the message.' },
   text: { type: 'string', description: 'The message to send in a fresh chat each run.' },
-  time: { type: 'string', description: 'HH:MM, 24-hour time on this computer.' },
-  days: {
-    type: 'array',
-    items: { type: 'integer', minimum: 0, maximum: 6 },
-    minItems: 1,
-    description: 'Monday = 0 through Sunday = 6.',
-  },
+  cron: { type: 'string', description: CRON_HELP },
   on: { type: 'boolean', description: 'False to pause, true to enable.' },
 };
 
 function automationFields(args: Record<string, unknown>) {
   const parsed = readAutomationFields(args);
-  if (!parsed) throw new Error('Provide a message, HH:MM time, at least one day (0-6) and a boolean for on.');
+  if (!parsed) throw new Error('Provide a message, a 5-field cron expression and a boolean for on.');
   return parsed;
 }
 
@@ -410,14 +405,14 @@ export function chatTools(
     {
       name: 'list_automations',
       description:
-        'List acobot automations with messages and schedules (Monday 0 to Sunday 6). nextAt is Unix milliseconds or null when paused.',
+        'List acobot automations with messages and cron schedules on this computer’s clock. nextAt is Unix milliseconds or null when paused.',
       inputSchema: { properties: {} },
       handler: () => answer(automations.list()),
     },
     {
       name: 'create_automation',
       description: 'Schedule a recurring acobot chat with this bot, model, reasoning and access. Enabled by default.',
-      inputSchema: { properties: fields, required: ['text', 'time', 'days'] },
+      inputSchema: { properties: fields, required: ['text', 'cron'] },
       handler: (args, ctx) => {
         const { engine, botId, model, reasoning, access, speed } = caller(ctx.sessionID);
         return answer(

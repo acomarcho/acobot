@@ -1,4 +1,4 @@
-import { ENGINES, type Access, type Chat, type Machine, type Models } from '@acobot/shared';
+import { CRON_HELP, ENGINES, parseCron, type Access, type Chat, type Machine, type Models } from '@acobot/shared';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import { groupTools } from './groups.ts';
@@ -17,11 +17,7 @@ const selection = {
 const schedule = {
   name: text,
   text,
-  time: z
-    .string()
-    .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
-    .describe('HH:MM in local time'),
-  days: z.array(z.int().min(0).max(6)).min(1).describe('Monday 0 through Sunday 6'),
+  cron: text.refine(parseCron, 'Not a 5-field cron expression.').describe(CRON_HELP),
   on: z.boolean(),
 };
 const id = z.uuid();
@@ -221,7 +217,7 @@ export function commands(base: string, access: Access, admin: boolean) {
       (await call<{ id: string; name: string }[]>('bots')).map(({ id, name }) => ({ id, name })),
     ),
     ...groups,
-    tool('list_automations', 'automations list', 'List local schedules.', {}, (_, { call }) => call('automations')),
+    tool('list_automations', 'automations list', 'List local automations.', {}, (_, { call }) => call('automations')),
     tool(
       'create_automation',
       'automations create text',

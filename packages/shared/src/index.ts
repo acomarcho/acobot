@@ -1,4 +1,5 @@
 // Types and constants used by both the web app and the server.
+export * from './cron.ts';
 
 // working: OpenCode is in a turn. background: only jobs are running. needs: it waits for an approval or an answer. idle: nothing going on.
 export type Status = 'working' | 'background' | 'needs' | 'idle';
@@ -203,9 +204,9 @@ export type Settings = {
 export type MemorySchedule = { on: boolean; time: string; engine: Engine; model: string };
 export type MemorySettings = MemorySchedule & { zone: string; nextAt: number };
 
-// When an automation runs: at `time` ('HH:MM', 24 hours) on `days` of the week (0 is Monday, 6 is Sunday), on the
-// server machine's own clock. The first WebSocket message says which clock that is (`utcOffset`).
-export type Schedule = { time: string; days: number[] };
+// When an automation runs: a cron expression (see cron.ts) on the server machine's own clock. The first WebSocket
+// message says which clock that is (`utcOffset`).
+export type Schedule = { cron: string };
 
 // A message sent to a bot in a fresh chat at set times, with the same settings a new chat has. `on` is false while
 // it is paused. Without a name it goes by the first line of its message.

@@ -25,9 +25,8 @@ export const automations = sqliteTable('automations', {
   // The model's reasoning level, or '' for its own default.
   reasoning: text('reasoning').notNull().default(''),
   access: text('access').$type<Access>().notNull(),
-  // 'HH:MM' on the server's clock, and the days of the week it runs on (0 is Monday).
-  time: text('time').notNull(),
-  days: text('days', { mode: 'json' }).$type<number[]>().notNull(),
+  // When it runs, as a cron expression on the server's clock.
+  cron: text('cron').notNull(),
   on: integer('on', { mode: 'boolean' }).notNull(),
   // The moment it runs next. Empty while it is paused.
   nextAt: integer('next_at'),

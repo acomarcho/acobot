@@ -3,11 +3,11 @@
 // Each automation keeps the moment it runs next (`next_at`). Once a minute, every one that is on and whose moment
 // has come is run, and its moment moves on to the next one after now. So:
 // - a look that comes late still runs it, once;
-// - saving it (made, changed or switched back on) counts from that moment, so a time that already passed today
-//   waits for its next day;
+// - saving it (made, changed or switched back on) counts from that moment, so a time that already passed
+//   waits for its next one;
 // - when the server starts, every moment is moved past now first: runs missed while it was off are skipped, not
 //   made up for. Ten missed digests are worth nothing.
-import type { Automation, Chat, NewAutomation, NewChat, Schedule } from '@acobot/shared';
+import { parseCron, type Automation, type Chat, type NewAutomation, type NewChat } from '@acobot/shared';
 import { desc, eq, getTableColumns, lte } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { chatCols, type Db } from './db.ts';
@@ -18,46 +18,41 @@ import { automations, chats } from './schema.ts';
 // How often the server looks for automations that are due.
 export const CHECK_MS = 60_000;
 
-export const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
-
-// A time and days as they are kept, or null if they cannot be used.
-export function readSchedule({ time, days }: Partial<Schedule>): Schedule | null {
-  const usable =
-    typeof time === 'string' &&
-    TIME.test(time) &&
-    Array.isArray(days) &&
-    days.length > 0 &&
-    days.every((day) => Number.isInteger(day) && day >= 0 && day <= 6);
-  return usable ? { time, days: [...new Set(days)].sort() } : null;
-}
-
 // The fields that can be changed from a chat as well as from the form.
 export function readAutomationFields(body: Record<string, unknown>) {
   const text = typeof body.text === 'string' ? body.text.trim() : '';
   const named = typeof body.name === 'string' ? body.name.trim() : '';
-  const schedule = readSchedule(body);
-  if (!text || !schedule || typeof body.on !== 'boolean') return null;
-  return { ...schedule, name: (named || text.split('\n')[0]).slice(0, 60), text, on: body.on };
+  const cron = typeof body.cron === 'string' ? body.cron.trim() : '';
+  if (!text || !parseCron(cron) || typeof body.on !== 'boolean') return null;
+  return { cron, name: (named || text.split('\n')[0]).slice(0, 60), text, on: body.on };
 }
 
-// The first moment after `after` that the schedule names, on this machine's clock.
-export function nextRun({ time, days }: Schedule, after: number) {
-  const [hours, minutes] = time.split(':').map(Number);
-  // Today's moment may be over, so the same weekday a week on is looked at too.
-  for (let ahead = 0; ahead <= 7; ahead++) {
-    const at = new Date(after);
-    at.setDate(at.getDate() + ahead);
-    at.setHours(hours, minutes, 0, 0);
-    // JavaScript counts days from Sunday. We count from Monday.
-    if (at.getTime() > after && days.includes((at.getDay() + 6) % 7)) return at.getTime();
+// The first moment after `after` that the expression names, on this machine's clock. It goes by what the clock shows,
+// so every 6 hours is 0:00, 6:00, 12:00 and 18:00 whenever it was saved. When the clock is put forward, a time that is
+// jumped over runs an hour later. When it is put back, the hour that comes twice counts once.
+export function nextRun(cron: string, after: number) {
+  const { minutes, hours, dates, months, days, either } = parseCron(cron)!;
+  const day = new Date(after);
+  day.setHours(12, 0, 0, 0);
+  // 29 February can be eight years away, and on one weekday 40.
+  for (const end = after + 41 * 366 * 86_400_000; day.getTime() < end; day.setDate(day.getDate() + 1)) {
+    if (!months.includes(day.getMonth() + 1)) continue;
+    const date = dates.includes(day.getDate());
+    const weekday = days.includes(day.getDay());
+    if (either ? !date && !weekday : !date || !weekday) continue;
+    for (const hour of hours)
+      for (const minute of minutes) {
+        const at = new Date(day).setHours(hour, minute, 0, 0);
+        if (at > after) return at;
+      }
   }
-  throw new Error('A schedule needs a day.');
+  throw new Error('The schedule never runs.');
 }
 
 // The columns the web app sees: all but when it was made.
 const { createdAt: _, ...cols } = getTableColumns(automations);
 
-const nextAtOf = (automation: NewAutomation, now: number) => (automation.on ? nextRun(automation, now) : null);
+const nextAtOf = (automation: NewAutomation, now: number) => (automation.on ? nextRun(automation.cron, now) : null);
 
 export function openAutomations(
   db: Db,
@@ -72,7 +67,7 @@ export function openAutomations(
   const now = Date.now();
   for (const automation of db.select(cols).from(automations).where(eq(automations.on, true)).all())
     db.update(automations)
-      .set({ nextAt: nextRun(automation, now) })
+      .set({ nextAt: nextRun(automation.cron, now) })
       .where(eq(automations.id, automation.id))
       .run();
 
@@ -128,7 +123,7 @@ export function openAutomations(
           tell(
             db
               .update(automations)
-              .set({ nextAt: nextRun(automation, now) })
+              .set({ nextAt: nextRun(automation.cron, now) })
               .where(eq(automations.id, automation.id))
               .returning(cols)
               .get()!,
