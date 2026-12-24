@@ -30,7 +30,7 @@ export type Chat = {
   // The bot it talks to. It stays the same for the whole chat.
   botId: string;
   title: string;
-  // The start of the last thing said.
+  // The start of the last thing said, or of the error it ended on.
   preview: string;
   access: Access;
   // `provider/model`, like `opencode-go/kimi-k3.1-pro`. Empty for chats made before models could be picked.
@@ -48,6 +48,8 @@ export type Chat = {
   statusAt: number;
   // Something new happened since the chat was last open.
   unread: boolean;
+  // Its last turn ended on an error, and `preview` is the text of that.
+  failed: boolean;
   createdAt: number;
   pinnedAt: number | null;
   updatedAt: number;

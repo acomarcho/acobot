@@ -30,7 +30,7 @@ import {
   Segmented,
   Toggle,
 } from './kit';
-import { botOptions, engineOptions, ModelPicker, Preview, ReasoningPicker, SpeedPicker, Status } from './ui';
+import { botOptions, engineOptions, ModelPicker, Preview, ReasoningPicker, signOf, SpeedPicker, Status } from './ui';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 // The week as it is shown, from Monday.
@@ -436,6 +436,7 @@ function Card({
   // The run started last, even when an older one was replied to since.
   const runs = chats.filter((c) => c.automationId === automation.id).sort((a, b) => b.createdAt - a.createdAt);
   const last = runs[0];
+  const sign = last && signOf(last);
   const toggle = () => void saveAutomation({ ...automation, on: !automation.on }, automation.id).catch(notify);
   const run = () => void runAutomation(automation.id).then((chat) => onOpen(chat.id), notify);
   const bot = bots.find((b) => b.id === automation.botId)?.name;
@@ -470,15 +471,7 @@ function Card({
           aria-current={last.id === open || undefined}
           className="mt-2 -ml-2 flex w-[calc(100%+1rem)] items-start gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-hover aria-[current]:bg-muted"
         >
-          <span className="grid h-4 w-3.5 shrink-0 place-items-center">
-            {last.status !== 'idle' ? (
-              <Status is={last.status} />
-            ) : last.unread ? (
-              <Status is="unread" />
-            ) : (
-              <ArrowUpRight className="size-3.5 text-muted-foreground" />
-            )}
-          </span>
+          {sign ? <Status is={sign} /> : <ArrowUpRight className="size-4 shrink-0 p-px text-muted-foreground" />}
           <span className="line-clamp-2 min-w-0 flex-1">
             <Preview chat={last} />
           </span>

@@ -18,6 +18,7 @@ const chat = (id: string, botId = 'bot'): Chat => ({
   contextWindow: null,
   statusAt: 0,
   unread: false,
+  failed: false,
   pinnedAt: null,
   updatedAt: 1,
   createdAt: 1,

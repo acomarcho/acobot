@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test } from 'vite-plus/test';
 import { Ctx } from './store';
 import { cutBefore } from './timeline';
-import { Dock, FileChips, Messages, PendingUploads } from './ui';
+import { Dock, FileChips, GroupRow, Messages, PendingUploads, Preview, signOf } from './ui';
 
 const ref = (name: string) => ({ id: '6f3e1c1e-2a0a-4a5e-9a1e-9b1f4a0e2c3d', name, size: 3 });
 const draw = (uploads: Parameters<typeof PendingUploads>[0]['uploads']) =>
@@ -44,6 +44,7 @@ const chat: Chat = {
   status: 'working',
   statusAt: 0,
   unread: false,
+  failed: false,
   createdAt: 0,
   pinnedAt: null,
   updatedAt: 0,
@@ -170,4 +171,44 @@ test('a long run of steps counts as one block when old rows are dropped', () => 
   expect(cutBefore(items, 2)).toBe(10);
   expect(cutBefore(items, 3)).toBe(3);
   expect(cutBefore(items, 1, 10)).toBe(3);
+});
+
+test('a chat shows one sign: what it is doing, else what is new in it', () => {
+  const idle: Chat = { ...chat, status: 'idle' };
+  expect(signOf(idle)).toBe(undefined);
+  expect(signOf({ ...idle, unread: true })).toBe('unread');
+  expect(signOf({ ...idle, unread: true, failed: true })).toBe('failed');
+  // Seen, so it is no news any more.
+  expect(signOf({ ...idle, failed: true })).toBe(undefined);
+  for (const status of ['working', 'background', 'needs'] as const)
+    expect(signOf({ ...chat, status, unread: true, failed: true })).toBe(status);
+});
+
+test('a chat that failed says why in the list, in red until it is opened', () => {
+  const failed: Chat = { ...chat, status: 'idle', unread: true, failed: true, preview: 'Out of credits' };
+  expect(renderToStaticMarkup(<Preview chat={failed} />)).toBe('<span class="text-bad">Out of credits</span>');
+  expect(renderToStaticMarkup(<Preview chat={{ ...failed, unread: false }} />)).not.toContain('text-bad');
+});
+
+test('a group shows the most urgent sign in it, and only that one', () => {
+  const signs = (...members: Partial<Chat>[]) => {
+    const group = { id: 'g', name: 'Group', createdAt: 0, updatedAt: 0, pinnedAt: null };
+    const html = renderToStaticMarkup(
+      <GroupRow
+        group={{ ...group, members: members.map((x) => ({ ...chat, status: 'idle', ...x })) }}
+        expanded={false}
+        toggle={() => {}}
+      >
+        {null}
+      </GroupRow>,
+    );
+    return [...html.matchAll(/role="img" aria-label="([^"]+)"/g)].map((m) => m[1]);
+  };
+  const unread = { unread: true };
+  const failed = { unread: true, failed: true };
+  expect(signs({})).toEqual([]);
+  expect(signs(unread, { status: 'background' })).toEqual(['In background']);
+  expect(signs(unread, { status: 'background' }, { status: 'working' })).toEqual(['Working']);
+  expect(signs({ status: 'working' }, failed, unread)).toEqual(['Failed']);
+  expect(signs(failed, { status: 'working' }, { status: 'needs' })).toEqual(['Needs you']);
 });

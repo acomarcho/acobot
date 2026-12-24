@@ -232,6 +232,11 @@ export function createRunner(
     if (waiting && at > waiting.since) drop(id);
   }
 
+  // What a chat's last turn came to: the last thing said, an error, or a stop by the user.
+  const isStop = (i: Item) => i.kind === 'notice' && /^Stopped\.?$/.test(i.text);
+  const ending = (id: string) =>
+    page(db, id).items.findLast((i) => i.kind === 'message' || i.kind === 'error' || isStop(i));
+
   // Leaves out what is no news: the end of a chat they stopped, and of one that only other chats write to. It answers
   // those, unless it failed.
   function tell(id: string) {
@@ -249,9 +254,8 @@ export function createRunner(
       const [field] = asked?.kind === 'form' ? asked.fields : [];
       return note(field?.description || field?.title || 'Needs your answer');
     }
-    const stopped = (i: Item) => i.kind === 'notice' && /^Stopped\.?$/.test(i.text);
-    const last = page(db, id).items.findLast((i) => i.kind === 'message' || i.kind === 'error' || stopped(i));
-    if (last && stopped(last)) return;
+    const last = ending(id);
+    if (last && isStop(last)) return;
     if (last?.kind === 'error') return note(`Failed: ${last.text}`);
     if (userMarkers(db, id).every((m) => m.text.startsWith(FROM))) return;
     const reply = last?.kind === 'message' && last.by === 'bot' ? last.text : '';
@@ -269,11 +273,15 @@ export function createRunner(
     if (!changed && (!pending || JSON.stringify(before.pending ?? []) === JSON.stringify(pending))) return;
     // Before anyone hears the bot is done, so the page and its comments are up to date by then.
     if (changed && (status === 'idle' || status === 'background')) artifacts.refresh(chatId);
+    const last = status === 'idle' ? ending(chatId) : undefined;
+    const error = last?.kind === 'error' ? last.text : undefined;
     const unread = before.unread || ((status === 'idle' || status === 'needs') && !hub.watching(chatId));
     setChat(chatId, {
       status,
       statusAt: changed ? Date.now() : before.statusAt,
       unread,
+      failed: error !== undefined,
+      ...(error && { preview: error.slice(0, 200) }),
       ...(pending && { pending: pending.length ? pending : null }),
     });
     if (!changed) return;

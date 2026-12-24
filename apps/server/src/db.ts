@@ -75,6 +75,7 @@ export const chatCols = {
   status: chats.status,
   statusAt: chats.statusAt,
   unread: chats.unread,
+  failed: chats.failed,
   createdAt: chats.createdAt,
   pinnedAt: chats.pinnedAt,
   updatedAt: chats.updatedAt,

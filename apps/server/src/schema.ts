@@ -51,7 +51,7 @@ export const chats = sqliteTable('chats', {
   pending: text('pending', { mode: 'json' }).$type<string[]>(),
   sessionId: text('session_id').notNull().unique(),
   title: text('title').notNull(),
-  // The start of the last thing said, shown under the title in the list.
+  // The start of the last thing said, or of the error it ended on, shown under the title in the list.
   preview: text('preview').notNull().default(''),
   access: text('access').$type<Access>().notNull(),
   engine: text('engine').$type<Engine>().notNull().default('opencode'),
@@ -66,6 +66,7 @@ export const chats = sqliteTable('chats', {
   // When the status last changed, so the list can show how long a chat has been working or waiting.
   statusAt: integer('status_at').notNull().default(0),
   unread: integer('unread', { mode: 'boolean' }).notNull().default(false),
+  failed: integer('failed', { mode: 'boolean' }).notNull().default(false),
   // The automation that started it. Empty when a person did, and emptied when that automation is deleted.
   automationId: text('automation_id').references(() => automations.id, { onDelete: 'set null' }),
   groupId: text('group_id').references(() => groups.id, { onDelete: 'set null' }),
