@@ -99,8 +99,37 @@ test('an older server that never answers is not taken for dead', () => {
 
 test('one that opens and then brings nothing is replaced', () => {
   sockets[0].onopen!();
+  vi.advanceTimersByTime(30001);
+  expect(sockets).toHaveLength(2);
+});
+
+test('a slow connection gets the time it needs', () => {
+  sockets[0].onopen!();
+  sockets[0].onmessage!({ data: PONG });
+  vi.advanceTimersByTime(25000);
+  wake();
+  sockets[0].onmessage!({ data: 'hello' });
+  expect(sockets).toHaveLength(1);
+  // A chat that takes 30 seconds to arrive holds up the answer too. The second try waits long enough.
   vi.advanceTimersByTime(20001);
   expect(sockets).toHaveLength(2);
+  open();
+  vi.advanceTimersByTime(24000);
+  sockets[1].onmessage!({ data: 'chat' });
+  expect(sockets).toHaveLength(2);
+  expect(receive).toHaveBeenLastCalledWith('chat', sockets[1]);
+});
+
+test('a paired machine that is off is asked less and less often', () => {
+  for (let i = 0; i < 6; i++) {
+    sockets.at(-1)!.onopen!();
+    sockets.at(-1)!.onmessage!({ data: PONG });
+    sockets.at(-1)!.onclose!();
+    if (i < 5) vi.advanceTimersByTime(10000);
+  }
+  const tries = sockets.length;
+  vi.advanceTimersByTime(9000);
+  expect(sockets).toHaveLength(tries);
 });
 
 test('one that never opens is given up', () => {

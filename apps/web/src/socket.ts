@@ -4,6 +4,8 @@
 import { PING, PONG } from '@acobot/shared';
 
 const OPEN_MS = 6000;
+// The chats come as one message, which takes a while on a slow connection.
+const FIRST_MS = 30000;
 const QUIET_MS = 15000;
 const ANSWER_MS = 5000;
 // Someone just came back and is looking at old news. Being wrong only costs a new connection.
@@ -15,13 +17,15 @@ const RETRY_MAX_MS = 10000;
 export function keepSocket(url: string, receive: (data: string, ws: WebSocket) => void, lost: () => void) {
   let ws: WebSocket;
   // There is always exactly one thing to wait for.
-  let state: 'opening' | 'quiet' | 'asked' | 'retry';
+  let state: 'opening' | 'first' | 'quiet' | 'asked' | 'retry';
   let timer: ReturnType<typeof setTimeout>;
   let started = 0;
   let delay = RETRY_MS;
-  // An older server never answers. It gives itself away by not starting with an answer.
-  let first = true;
-  let answers = true;
+  // An older server never answers. One that does starts with an answer.
+  let answers = false;
+  // An answer waits behind a long message, so a slow connection can look dead. Each time that may have happened, the
+  // next wait is longer.
+  let slow = 1;
   const wait = (next: typeof state, ms: number, then: () => void) => {
     clearTimeout(timer);
     state = next;
@@ -35,7 +39,11 @@ export function keepSocket(url: string, receive: (data: string, ws: WebSocket) =
   const ask = (ms: number) => {
     if (document.hidden || !answers) return heard();
     ws.send(PING);
-    wait('asked', ms, fail);
+    wait('asked', ms * slow, silent);
+  };
+  const silent = () => {
+    slow = Math.min(slow * 2, 8);
+    fail();
   };
   const fail = () => {
     drop();
@@ -46,16 +54,17 @@ export function keepSocket(url: string, receive: (data: string, ws: WebSocket) =
   };
   const connect = () => {
     started = Date.now();
-    first = answers = true;
+    answers = false;
     ws = new WebSocket(url);
     wait('opening', OPEN_MS, fail);
-    ws.onopen = heard;
+    ws.onopen = () => wait('first', FIRST_MS * slow, silent);
     ws.onmessage = ({ data }) => {
-      delay = RETRY_MS;
-      if (first) answers = data === PONG;
-      first = false;
+      if (state === 'first' && data === PONG) return void (answers = true);
+      if (state === 'asked') slow = 1;
       heard();
-      if (data !== PONG) receive(data, ws);
+      if (data === PONG) return;
+      delay = RETRY_MS;
+      receive(data, ws);
     };
     ws.onclose = fail;
   };

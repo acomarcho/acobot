@@ -825,8 +825,9 @@ export function createApp(deps: Deps) {
 }
 
 // A phone that lost its network never says so, and would count as looking at its chat until the connection times out.
-// Browsers answer a ping by themselves, so one that did not answer the last one is gone.
-export function dropSilent(server: WebSocketServer, everyMs = 30000) {
+// Browsers answer a ping by themselves, so one that did not answer the last one is gone. The wait is long because on a
+// slow connection a ping queues behind the chats.
+export function dropSilent(server: WebSocketServer, everyMs = 120000) {
   const asked = new WeakSet<WebSocket>();
   return setInterval(() => {
     for (const ws of server.clients) {
