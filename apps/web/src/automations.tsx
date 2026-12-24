@@ -1,6 +1,17 @@
 // Automations: a message sent to a bot in a fresh chat at set times. Shown as cards in the sidebar's Automations tab,
 // each with its latest run, and made or changed in a popup.
-import { ACCESS, codexAskHint, type Automation, type Engine, type NewAutomation, type Schedule } from '@acobot/shared';
+import {
+  ACCESS,
+  codexAskHint,
+  cronOf,
+  DAY,
+  easyOf,
+  parseCron,
+  type Automation,
+  type Engine,
+  type NewAutomation,
+  type Schedule,
+} from '@acobot/shared';
 import { ArrowUpRight, Pencil, Play, Plus, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { clock } from './days';
@@ -21,16 +32,20 @@ import {
 } from './kit';
 import { botOptions, engineOptions, ModelPicker, Preview, ReasoningPicker, SpeedPicker, Status } from './ui';
 
-const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const WEEKDAYS = [0, 1, 2, 3, 4];
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+// The week as it is shown, from Monday.
+const WEEK = [1, 2, 3, 4, 5, 6, 0];
+const WEEKDAYS = [1, 2, 3, 4, 5];
 const same = (a: number[], b: number[]) => a.length === b.length && a.every((day) => b.includes(day));
 
 // Days of the week in words: "Weekdays", "Mon, Thu".
 function daysOf(days: number[]) {
   if (days.length === 7) return 'Every day';
   if (same(days, WEEKDAYS)) return 'Weekdays';
-  if (same(days, [5, 6])) return 'Weekends';
-  return days.map((day) => DAYS[day]).join(', ') || 'No day picked';
+  if (same(days, [6, 0])) return 'Weekends';
+  return WEEK.filter((day) => days.includes(day))
+    .map((day) => DAYS[day])
+    .join(', ');
 }
 
 // A time of day in words: "9:00 AM". It is counted in minutes since midnight. Minutes before midnight or after the
@@ -49,19 +64,53 @@ export function zoneName(utcOffset: number) {
   return `UTC${utcOffset < 0 ? '-' : '+'}${hours}${minutes ? `:${String(minutes).padStart(2, '0')}` : ''}`;
 }
 
-// A schedule in words, on the server's clock: "Weekdays at 9:00 AM UTC".
-export const describe = ({ time, days }: Schedule, utcOffset: number) =>
-  `${daysOf(days)} at ${clockOf(minutesOf(time))} ${zoneName(utcOffset)}`;
+// "Every 6 hours", for a number of minutes that divides a day.
+const everyOf = (every: number) => {
+  if (every === DAY) return 'Once a day';
+  const [n, unit] = every < 60 ? [every, 'minute'] : [every / 60, 'hour'];
+  return n === 1 ? `Every ${unit}` : `Every ${n} ${unit}s`;
+};
 
-// What goes behind that for a reader whose own clock is another one: " (4:00 PM your time)". Past midnight the days
-// move along with the time, and are said too: " (Tue at 3:00 AM your time)". It uses how far apart the two clocks are
-// today, so around a change to or from summer time it can be an hour off for a few days. "Next:" is always right.
-export function inYourTime({ time, days }: Schedule, utcOffset: number, own = -new Date().getTimezoneOffset()) {
-  if (own === utcOffset) return '';
-  const theirs = minutesOf(time) + own - utcOffset;
-  const daysOn = Math.floor(theirs / (24 * 60));
-  const moved = days.map((day) => (day + daysOn + 7) % 7).sort();
-  return ` (${same(moved, days) ? '' : `${daysOf(moved)} at `}${clockOf(theirs)} your time)`;
+// A schedule in words, on the server's clock: "Weekdays at 9:00 AM UTC", "Every 6 hours". One that takes too many words
+// is shown as it is written.
+export function describe({ cron }: Schedule, utcOffset: number) {
+  const parsed = parseCron(cron);
+  if (!parsed) return '';
+  const { hours, minutes, dates, months, days, either } = parsed;
+  const zone = zoneName(utcOffset);
+  const easy = easyOf(parsed);
+  if (easy && easy.every < DAY) {
+    const { every, start } = easy;
+    const on = days.length === 7 ? '' : ` on ${daysOf(days).replace('Week', 'week')}`;
+    const minute = `:${String(start).padStart(2, '0')}`;
+    const from = !start
+      ? ''
+      : every < 60
+        ? ` from ${minute}`
+        : start < 60
+          ? ` at ${minute}`
+          : ` from ${clockOf(start)}`;
+    return `${everyOf(every)}${on}${from}${on || start >= 60 ? ` ${zone}` : ''}`;
+  }
+  const times = hours.flatMap((hour) => minutes.map((minute) => clockOf(hour * 60 + minute)));
+  const everyDate = dates.length === 31;
+  const long = times.length > 4 || (!everyDate && dates.length > 4);
+  if (long || months.length < 12 || either || (!everyDate && days.length < 7)) return `Cron ${cron} ${zone}`;
+  return `${everyDate ? daysOf(days) : `Monthly on day ${dates.join(', ')}`} at ${times.join(', ')} ${zone}`;
+}
+
+// What goes behind a once-a-day schedule for a reader whose own clock is another one: " (4:00 PM your time)". Past
+// midnight the days move along with the time, and are said too: " (Tue at 3:00 AM your time)". It uses how far apart the
+// two clocks are today, so around a change to or from summer time it can be an hour off for a few days. "Next:" is
+// always right, and is all the other schedules have.
+export function inYourTime({ cron }: Schedule, utcOffset: number, own = -new Date().getTimezoneOffset()) {
+  const parsed = parseCron(cron);
+  const easy = parsed && easyOf(parsed);
+  if (own === utcOffset || easy?.every !== DAY) return '';
+  const theirs = easy.start + own - utcOffset;
+  const daysOn = Math.floor(theirs / DAY);
+  const moved = easy.days.map((day) => (day + daysOn + 7) % 7);
+  return ` (${same(moved, easy.days) ? '' : `${daysOf(moved)} at `}${clockOf(theirs)} your time)`;
 }
 
 // When it runs next, on this device's clock: "Next: Tomorrow, 9:00 AM". "Paused" when it does not.
@@ -88,9 +137,111 @@ const Setting = ({ label, children }: { label: string; children: ReactNode }) =>
 const control = `w-56 max-md:w-48 ${input}`;
 const picker = `flex items-center gap-2 text-left ${control}`;
 
+// What the Repeat list offers besides Cron, in minutes. Each fits a whole number of times in a day, so the gaps are even.
+const REPEATS = [DAY, 720, 360, 240, 120, 60, 30];
+const repeats = [
+  ...REPEATS.map((every) => ({ id: String(every), name: everyOf(every) })),
+  { id: 'cron', name: 'Cron expression' },
+];
+
+// The choices an expression stands for. One the list does not have is 'cron'.
+function choicesOf(cron: string) {
+  const parsed = parseCron(cron);
+  const easy = parsed && easyOf(parsed);
+  const listed = easy && REPEATS.includes(easy.every) && (easy.every === DAY || !easy.start);
+  const start = easy?.every === DAY ? easy.start : 9 * 60;
+  return {
+    repeat: listed ? String(easy.every) : 'cron',
+    time: [Math.floor(start / 60), start % 60].map((n) => String(n).padStart(2, '0')).join(':'),
+    days: easy?.days ?? WEEKDAYS,
+  };
+}
+
+// When it runs. The choices here become a cron expression, which can also be typed. An unfinished choice gives ''.
+function ScheduleFields({ cron, onChange }: { cron: string; onChange: (cron: string) => void }) {
+  const { utcOffset } = useApp();
+  const [form, setForm] = useState(() => choicesOf(cron));
+  const { repeat, time, days } = form;
+  const every = Number(repeat);
+  const set = (change: Partial<typeof form>) => {
+    // Cron starts from what was picked before it, and the other way around.
+    const next = { ...(repeat === 'cron' ? choicesOf(cron) : form), ...change };
+    setForm(next);
+    if (next.repeat === 'cron') return;
+    const every = Number(next.repeat);
+    // Only once a day has a time.
+    const ready = next.days.length && (next.time || every < DAY);
+    onChange(ready ? cronOf({ every, start: minutesOf(next.time), days: next.days }) : '');
+  };
+  const words = describe({ cron }, utcOffset) + inYourTime({ cron }, utcOffset);
+  return (
+    <div className="space-y-3 p-4">
+      <div className="flex items-center justify-between gap-4 text-sm">
+        Repeat
+        <Picker
+          label="Repeat"
+          options={repeats}
+          value={repeat}
+          onChange={(repeat) => set({ repeat })}
+          className={picker}
+          popup="md:w-56"
+          end
+        />
+      </div>
+      {repeat === 'cron' ? (
+        <label className="flex items-center justify-between gap-4 text-sm">
+          Cron
+          <input
+            value={cron}
+            onChange={(e) => onChange(e.target.value)}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoComplete="off"
+            className={`font-mono ${control}`}
+          />
+        </label>
+      ) : (
+        <div className="flex items-center justify-between gap-4 text-sm max-md:flex-col max-md:items-stretch">
+          Days
+          <div role="group" aria-label="Days" className="flex gap-1">
+            {WEEK.map((day) => {
+              const on = days.includes(day);
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  aria-label={DAYS[day]}
+                  aria-pressed={on}
+                  onClick={() => set({ days: on ? days.filter((d) => d !== day) : [...days, day].sort() })}
+                  className="grid h-ctl w-9 place-items-center rounded-md border border-border text-xs text-muted-foreground hover:border-strong hover:text-foreground aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground max-md:flex-1"
+                >
+                  {DAYS[day].slice(0, 2)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {every === DAY && (
+        <label className="flex items-center justify-between gap-4 text-sm">
+          Time
+          <input type="time" value={time} onChange={(e) => set({ time: e.target.value })} className={control} />
+        </label>
+      )}
+      <p className="text-xs text-muted-foreground">
+        {words
+          ? `${words}${every > 60 && every < DAY ? `, counted from midnight${days.length === 7 ? ` ${zoneName(utcOffset)}` : ''}` : ''}. Skipped if the server is off.`
+          : repeat === 'cron'
+            ? 'Five fields: minute, hour, day of month, month, day of week.'
+            : 'Pick a day and a time.'}
+      </p>
+    </div>
+  );
+}
+
 // Makes a new automation, or changes `automation`. Esc, Cancel or a tap outside closes it.
 function AutomationDialog({ automation, onClose }: { automation?: Automation; onClose: () => void }) {
-  const { saveAutomation, deleteAutomation, utcOffset } = useApp();
+  const { saveAutomation, deleteAutomation } = useApp();
   const { bots } = useBots();
 
   const [draft, setDraft] = useState<NewAutomation>(
@@ -102,8 +253,7 @@ function AutomationDialog({ automation, onClose }: { automation?: Automation; on
         model: '',
         reasoning: '',
         access: 'full',
-        time: '09:00',
-        days: WEEKDAYS,
+        cron: cronOf({ every: DAY, start: 9 * 60, days: WEEKDAYS }),
         on: true,
       },
   );
@@ -113,7 +263,7 @@ function AutomationDialog({ automation, onClose }: { automation?: Automation; on
   const value = { ...draft, botId: draft.botId || bots[0]?.id || '', model: draft.model || models?.default || '' };
   const selected = models?.models.find((m) => m.id === value.model);
   const set = (change: Partial<NewAutomation>) => setDraft((d) => ({ ...d, ...change }));
-  const ready = value.text.trim() && value.days.length && value.time && value.botId && value.model && !saving;
+  const ready = value.text.trim() && parseCron(value.cron) && value.botId && value.model && !saving;
   const [removing, setRemoving] = useState(false);
   const engine = draft.engine ?? 'opencode';
   const hint =
@@ -160,44 +310,7 @@ function AutomationDialog({ automation, onClose }: { automation?: Automation; on
                 className={`block w-full resize-y py-2 ${field}`}
               />
             </div>
-            <div className="space-y-3 p-4">
-              <div className="flex items-center justify-between gap-4 text-sm max-md:flex-col max-md:items-stretch">
-                Days
-                <div role="group" aria-label="Days" className="flex gap-1">
-                  {DAYS.map((name, day) => {
-                    const on = value.days.includes(day);
-                    return (
-                      <button
-                        key={name}
-                        type="button"
-                        aria-label={name}
-                        aria-pressed={on}
-                        onClick={() =>
-                          set({ days: on ? value.days.filter((d) => d !== day) : [...value.days, day].sort() })
-                        }
-                        className="grid h-ctl w-9 place-items-center rounded-md border border-border text-xs text-muted-foreground hover:border-strong hover:text-foreground aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground max-md:flex-1"
-                      >
-                        {name.slice(0, 2)}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-              <label className="flex items-center justify-between gap-4 text-sm">
-                Time
-                <input
-                  type="time"
-                  value={value.time}
-                  onChange={(e) => set({ time: e.target.value })}
-                  className={control}
-                />
-              </label>
-              <p className="text-xs text-muted-foreground">
-                {/* The time box can be emptied while typing. */}
-                {value.time && `${describe(value, utcOffset)}${inYourTime(value, utcOffset)}. `}
-                Skipped if the server is off.
-              </p>
-            </div>
+            <ScheduleFields cron={value.cron} onChange={(cron) => set({ cron })} />
             <Setting label="Bot">
               <Picker
                 label="Bot"

@@ -354,7 +354,7 @@ test('Claude can start, read and message a chat and manage its own automations',
   await vi.waitFor(() => expect(runner.chat(spare)?.status).toBe('idle'));
   expect(await call('delete_chat', { chat: spare })).toEqual({ chat: spare, deleted: true });
   expect(runner.chat(spare)).toBeUndefined();
-  const job = await call('create_automation', { text: 'Report', time: '09:00', days: [0] });
+  const job = await call('create_automation', { text: 'Report', cron: '0 9 * * 1' });
   expect(job).toMatchObject({ engine: 'claude', model: 'haiku', access: 'ask' });
   expect(await call('list_automations')).toEqual([job]);
   await call('edit_automation', { id: job.id, on: false });
@@ -405,8 +405,7 @@ test('Claude default, effort and scheduled runs stay separate from OpenCode', as
     access: 'ask',
     botId: 'acobot',
     on: true,
-    days: [0],
-    time: '09:00',
+    cron: '0 9 * * 1',
   };
   expect((await post('automations', body)).status).toBe(200);
   const [automation] = automations.list();

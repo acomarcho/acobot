@@ -93,13 +93,25 @@ acobot groups create "Checks" --machine workstation
 acobot groups move GROUP CHAT1,CHAT2 --machine workstation
 acobot groups list --machine workstation
 acobot machines disconnect workstation
-acobot automations create "Summarize changes" --time 09:00 --days 0,1,2,3,4
+acobot automations create "Summarize changes" --cron "0 9 * * 1-5"
+acobot automations create "Check the build" --cron "0 */6 * * *"
 acobot automations edit ID --on false
 acobot automations list
 acobot automations delete ID
 ```
 
-Keep the complete `machineUUID:chatUUID` address returned as `chat` for future calls. Groups belong to one machine. Use `--group GROUP` at creation to start inside one. Deleting a group keeps its chats unless you explicitly use `--delete-chats true`. Schedules use the local server clock, Monday 0 through Sunday 6. Machine administration and schedules stay local. After an uncertain delivery, read the target before retrying.
+Keep the complete `machineUUID:chatUUID` address returned as `chat` for future calls. Groups belong to one machine. Use `--group GROUP` at creation to start inside one. Deleting a group keeps its chats unless you explicitly use `--delete-chats true`. Machine administration and schedules stay local. After an uncertain delivery, read the target before retrying.
+
+A schedule is a cron expression with five fields: minute, hour, day of month, month and day of week (Sunday is 0 or 7). The web app writes it for you, or takes one you type.
+
+| Expression      | Runs                           |
+| --------------- | ------------------------------ |
+| `0 9 * * 1-5`   | Weekdays at 9:00               |
+| `0 * * * *`     | Every hour                     |
+| `0 */6 * * *`   | At 0:00, 6:00, 12:00 and 18:00 |
+| `15 9-17 * * *` | Every hour from 9:15 to 17:15  |
+
+It follows the clock of the machine acobot runs on, so an interval does not count from when you saved it. acobot looks once a minute. Runs missed while the server was off are skipped. When a run is held up, for example while a laptop sleeps, it runs once afterwards. When the clock is put forward, a time that is jumped over runs an hour later. When it is put back, the hour that comes twice counts once.
 
 ## MCP
 

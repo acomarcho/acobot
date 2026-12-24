@@ -23,6 +23,11 @@ function help(tools: Command[]) {
       .filter((k) => !positional.includes(k))
       .map((k) => '--' + flag(k));
     console.log('  ' + [tool.usage, ...flags].join(' ') + '\n    ' + tool.description);
+    // Help for one command also says what it takes.
+    if (tools.length === 1)
+      for (const [key, field] of Object.entries(fields))
+        if (typeof field === 'object' && field.description)
+          console.log(`    ${positional.includes(key) ? key : '--' + flag(key)}  ${field.description}`);
   }
   console.log('Use comma-separated lists and true/false for flags with boolean values. Default access is ask.');
 }
@@ -89,7 +94,7 @@ async function main() {
       throw new Error('Invalid argument: ' + key);
     args[key] =
       field.type === 'array'
-        ? value.split(',').map((v) => (key === 'days' && v.trim() ? Number(v) : v))
+        ? value.split(',')
         : field.type === 'integer'
           ? Number(value)
           : field.type === 'boolean' && ['true', 'false'].includes(value)

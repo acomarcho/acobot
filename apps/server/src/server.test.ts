@@ -1881,6 +1881,35 @@ Answer in French.`;
   expect(general('Buddy').name).toBe('Buddy');
 });
 
+test('automations from before cron keep their time and days', () => {
+  const dir = mkdtempSync(join(WORK + '-'));
+  closers.push(() => rmSync(dir, { recursive: true, force: true }));
+  const before = join(dir, 'drizzle');
+  cpSync(fileURLToPath(new URL('../drizzle', import.meta.url)), before, { recursive: true });
+  const journal = join(before, 'meta', '_journal.json');
+  const all = JSON.parse(readFileSync(journal, 'utf8'));
+  writeFileSync(
+    journal,
+    JSON.stringify({ ...all, entries: all.entries.filter((e: { tag: string }) => e.tag < '0015') }),
+  );
+  const file = join(dir, 'old.db');
+  const sqlite = new Database(file);
+  migrate(drizzle(sqlite), { migrationsFolder: before });
+  sqlite.exec("INSERT INTO bots (id, name, prompt, created_at) VALUES ('acobot', 'acobot', '', 0)");
+  const add = sqlite.prepare(
+    `INSERT INTO automations (id, name, text, bot_id, model, access, time, days, "on", created_at)
+    VALUES (?, 'Digest', 'sum up', 'acobot', 'x/y', 'full', ?, ?, 1, 0)`,
+  );
+  add.run('weekdays', '09:05', '[0,1,2,3,4]');
+  add.run('weekend', '23:30', '[5,6]');
+  sqlite.close();
+  const rows = openDb(file).select().from(automations).all();
+  expect(rows.map((row) => [row.id, row.cron])).toEqual([
+    ['weekdays', '5 9 * * 1,2,3,4,5'],
+    ['weekend', '30 23 * * 6,0'],
+  ]);
+});
+
 // Made-up memory shaped like a real one: how to work in GLOBAL.md, an area file that points at narrower project files.
 const TREE: Memory = {
   'ACME.md':
@@ -2304,11 +2333,9 @@ const AUTOMATION = {
   botId: DEFAULT_BOT.id,
   model: MODEL,
   access: 'full',
-  time: '09:00',
-  days: [0, 1, 2, 3, 4],
+  cron: '0 9 * * 1-5',
   on: true,
 };
-const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
 
 test('a bot manages automations visible in the app and the scheduler uses the edited message', async () => {
   const fake = fakeOpencode('chat');
@@ -2318,15 +2345,15 @@ test('a bot manages automations visible in the app and the scheduler uses the ed
   await until(() => b.chats.get(chat.id)?.status === 'idle');
   const session = fake.sessionId();
   const call = (name: string, args = {}) => fake.useTool(name, args, session);
-  const input = { text: 'Digest', time: '09:00', days: [4, 0, 4] };
+  const input = { text: 'Digest', cron: '0 */6 * * *' };
   const made = await call('create_automation', input);
   const id = made.id;
-  expect(made).toMatchObject({ name: 'Digest', days: [0, 4], model: MODEL, access: 'ask', on: true });
+  expect(made).toMatchObject({ name: 'Digest', cron: '0 */6 * * *', model: MODEL, access: 'ask', on: true });
   await until(() => b.automations.has(id));
   expect(b.automations.get(id)).toEqual(made);
   expect(await call('edit_automation', { id, on: false })).toMatchObject({ nextAt: null });
-  const edited = await call('edit_automation', { id, text: 'Weekly report', time: '11:30', on: true });
-  expect(edited).toMatchObject({ id, name: 'Digest', days: [0, 4], time: '11:30', access: 'ask' });
+  const edited = await call('edit_automation', { id, text: 'Weekly report', cron: '30 11 * * mon', on: true });
+  expect(edited).toMatchObject({ id, name: 'Digest', cron: '30 11 * * mon', access: 'ask' });
   expect(await call('list_automations')).toEqual([edited]);
   await server.automations.tick(edited.nextAt);
   await until(() => [...b.chats.values()].some((c) => c.automationId === id));
@@ -2343,22 +2370,22 @@ test('automation tools reject invalid schedules and prevent Ask first chats from
   await post('/api/chats', { text: 'schedule', access: 'ask', model: MODEL });
   const session = fake.sessionId();
   const { body: job } = await post(AUTOMATIONS_PATH, AUTOMATION);
-  const input = { text: 'Report', time: '09:00', days: [0] };
+  const input = { text: 'Report', cron: '0 9 * * 1' };
   await expect(fake.useTool('create_automation', input, 'unknown')).rejects.toThrow(/chat/i);
-  for (const change of [{ days: [] }, { time: '25:00' }, { text: ' ' }, { on: 1 }])
+  for (const change of [{ cron: undefined }, { cron: '0 25 * * *' }, { text: ' ' }, { on: 1 }])
     await expect(fake.useTool('create_automation', { ...input, ...change }, session)).rejects.toThrow();
   for (const name of ['edit_automation', 'delete_automation'])
     await expect(fake.useTool(name, { id: job.id, text: 'run' }, session)).rejects.toThrow(/full access/i);
   expect(await fake.useTool('list_automations', {}, session)).toEqual([job]);
 });
 
-test('an automation needs a message, a time, a day, a bot, a model you can pick and an access, and every browser hears of it', async () => {
+test('an automation needs a message, a schedule, a bot, a model you can pick and an access, and every browser hears of it', async () => {
   const { base, post } = await boot(fakeOpencode('chat').oc);
   const b = await browser(base);
   const bad = [
     { text: ' ' },
-    { time: '9:00' },
-    { days: [] },
+    { cron: '9:00' },
+    { cron: '' },
     { botId: 'nope' },
     { model: 'x/y' },
     { reasoning: 'bogus' },
@@ -2371,7 +2398,7 @@ test('an automation needs a message, a time, a day, a bot, a model you can pick 
   // Without a name it goes by the first line of its message. It runs next at a moment its schedule names.
   expect(made).toMatchObject({ ...AUTOMATION, name: 'say hi' });
   expect(made.nextAt).toBeGreaterThan(before);
-  expect(made.nextAt).toBe(nextRun(AUTOMATION, made.nextAt - 1));
+  expect(made.nextAt).toBe(nextRun(AUTOMATION.cron, made.nextAt - 1));
   await until(() => b.automations.get(made.id));
   expect((await browser(base)).automations.get(made.id)).toEqual(made);
   // Times are on the server's clock, so browsers are told which clock that is.
@@ -2381,13 +2408,13 @@ test('an automation needs a message, a time, a day, a bot, a model you can pick 
   const { body: paused } = await post(`${AUTOMATIONS_PATH}/${made.id}`, { ...AUTOMATION, name: 'Hi', on: false });
   expect(paused).toMatchObject({ id: made.id, name: 'Hi', on: false, nextAt: null });
   await until(() => b.automations.get(made.id)?.on === false);
-  expect((await post(`${AUTOMATIONS_PATH}/${made.id}`, { ...AUTOMATION, days: [9] })).status).toBe(400);
+  expect((await post(`${AUTOMATIONS_PATH}/${made.id}`, { ...AUTOMATION, cron: '0 9 * * 9' })).status).toBe(400);
   expect((await post(`${AUTOMATIONS_PATH}/nope`, AUTOMATION)).status).toBe(404);
 
   // A time that already passed today waits for its next day, even though the server was up at that moment.
   const minuteAgo = new Date(Date.now() - 60_000);
-  const time = `${String(minuteAgo.getHours()).padStart(2, '0')}:${String(minuteAgo.getMinutes()).padStart(2, '0')}`;
-  const { body: late } = await post(AUTOMATIONS_PATH, { ...AUTOMATION, time, days: EVERY_DAY });
+  const cron = `${minuteAgo.getMinutes()} ${minuteAgo.getHours()} * * *`;
+  const { body: late } = await post(AUTOMATIONS_PATH, { ...AUTOMATION, cron });
   expect(late.nextAt).toBeGreaterThan(Date.now() + 22 * 3_600_000);
 });
 
@@ -2446,26 +2473,38 @@ test('the scheduler runs an automation once its time comes, once, then moves on 
   const fake = fakeOpencode('chat');
   const { base, post, server } = await boot(fake.oc);
   const b = await browser(base);
-  const { body: daily } = await post(AUTOMATIONS_PATH, { ...AUTOMATION, days: EVERY_DAY });
-  await post(AUTOMATIONS_PATH, { ...AUTOMATION, days: EVERY_DAY, on: false });
+  const { body: daily } = await post(AUTOMATIONS_PATH, { ...AUTOMATION, cron: '0 9 * * *' });
+  await post(AUTOMATIONS_PATH, { ...AUTOMATION, cron: '0 9 * * *', on: false });
   await server.automations.tick(daily.nextAt - 1);
   expect(fake.calls.create).toBeUndefined();
   // A look that comes late still runs it.
   await server.automations.tick(daily.nextAt + 30_000);
   expect(fake.calls.create).toHaveLength(1);
   await until(() => [...b.chats.values()].some((c) => c.automationId === daily.id));
-  const next = nextRun(daily, daily.nextAt + 30_000);
+  const next = nextRun(daily.cron, daily.nextAt + 30_000);
   expect(next).toBeGreaterThan(daily.nextAt);
   await until(() => b.automations.get(daily.id)?.nextAt === next);
   await server.automations.tick(daily.nextAt + 90_000);
   expect(fake.calls.create).toHaveLength(1);
 });
 
+test('an hourly automation that was held up for hours runs once, then goes on at the next whole hour', async () => {
+  const fake = fakeOpencode('chat');
+  const { post, server } = await boot(fake.oc);
+  const { body: hourly } = await post(AUTOMATIONS_PATH, { ...AUTOMATION, cron: '0 * * * *' });
+  // As after a laptop slept through five runs.
+  const late = hourly.nextAt + 5 * 3_600_000 + 60_000;
+  await server.automations.tick(late);
+  await server.automations.tick(late + 60_000);
+  expect(fake.calls.create).toHaveLength(1);
+  expect(server.automations.find(hourly.id)!.nextAt).toBe(hourly.nextAt + 6 * 3_600_000);
+});
+
 test('runs missed while the server was off are skipped, not made up for', async () => {
   const db = openDb(':memory:');
   const fake = fakeOpencode('chat');
   const first = await boot(fake.oc, db);
-  const { body: auto } = await first.post(AUTOMATIONS_PATH, { ...AUTOMATION, days: EVERY_DAY });
+  const { body: auto } = await first.post(AUTOMATIONS_PATH, { ...AUTOMATION, cron: '0 9 * * *' });
   // As if the server was off over its time.
   db.update(automations)
     .set({ nextAt: Date.now() - 60_000 })
@@ -2475,7 +2514,7 @@ test('runs missed while the server was off are skipped, not made up for', async 
   expect(fake.calls.create).toBeUndefined();
   const b = await browser(second.base);
   await until(() => b.automations.get(auto.id));
-  expect(b.automations.get(auto.id)!.nextAt).toBe(nextRun(auto, Date.now()));
+  expect(b.automations.get(auto.id)!.nextAt).toBe(nextRun(auto.cron, Date.now()));
 });
 
 test('deleting an automation keeps the chats it started, which stop saying so', async () => {
@@ -3133,15 +3172,15 @@ test('CLI, MCP, UI and internal tools share paired threads and access checks', a
     expect(work.server.runner.chat(id)).toBeDefined();
     expect((await call('pair_machine', { ssh: 'other' })).isError).toBe(true);
     expect((await call('list_automations', { machine })).isError).toBe(true);
-    const job = await cli('automations', 'create', 'Check work', '--time', '10:30', '--days', '0,4', '--on', 'false');
+    const job = await cli('automations', 'create', 'Check work', '--cron', '15 */6 * * *', '--on', 'false');
     expect(await cli('automations', 'edit', job.id, '--name', 'Review')).toMatchObject({
       name: 'Review',
-      days: [0, 4],
+      cron: '15 */6 * * *',
       on: false,
     });
     expect((await call('delete_automation', { id: job.id })).isError).toBeFalsy();
     expect(vm.server.automations.list()).toEqual([]);
-    const full = await cli('automations', 'create', 'Protected', '--time', '12:15', '--days', '1', '--access', 'full');
+    const full = await cli('automations', 'create', 'Protected', '--cron', '15 12 * * 1', '--access', 'full');
     expect((await call('edit_automation', { id: full.id, on: false })).isError).toBe(true);
     expect((await call('delete_automation', { id: full.id })).isError).toBe(true);
     expect(vm.server.automations.find(full.id)?.on).toBe(true);
@@ -3454,7 +3493,7 @@ test('a chat another chat started keeps its end to itself, but not a failure', a
 
 test('an automation that finishes notifies through its chat, and one that cannot start says why', async () => {
   const { post, server, phone } = await withPhone('chat');
-  const daily = { name: 'Digest', text: 'sum up', time: '08:00', days: [0, 1, 2, 3, 4, 5, 6], on: true };
+  const daily = { name: 'Digest', text: 'sum up', cron: '0 8 * * *', on: true };
   await post(AUTOMATIONS_PATH, { ...daily, botId: DEFAULT_BOT.id, model: MODEL, reasoning: '', access: 'full' });
   const due = () => server.automations.tick(server.automations.list()[0].nextAt!);
   await due();

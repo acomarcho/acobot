@@ -30,8 +30,8 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { WebSocketServer } from 'ws';
 import { newComment, openArtifacts } from './artifacts.ts';
-import { CHECK_MS, readAutomationFields, TIME } from './automations.ts';
-import { openMemorySchedule } from './memory.ts';
+import { CHECK_MS, readAutomationFields } from './automations.ts';
+import { openMemorySchedule, TIME } from './memory.ts';
 import { openBots, type Bots } from './bots.ts';
 import { commands } from './commands.ts';
 import { DEFAULT_BOT, getSetting, listChats, setSetting, type Db } from './db.ts';
@@ -126,7 +126,7 @@ async function readAutomation(
   return { ...fields, engine, botId: bot.id, model, reasoning, speed, access: body.access };
 }
 const NOT_AN_AUTOMATION =
-  'Needs a message, a time, at least one day, a bot, a model you can pick, a reasoning level it has, an access and on or off.';
+  'Needs a message, a 5-field cron expression, a bot, a model you can pick, a reasoning level it has, an access and on or off.';
 
 export function createApp(deps: Deps) {
   const { db, home, uploads, bots: botsDir, models, web, voice: own, machines, mcp = {} } = deps;

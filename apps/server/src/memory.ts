@@ -4,7 +4,11 @@ import { linesOf, type Bots } from './bots.ts';
 import { getSetting, setSetting, type Db } from './db.ts';
 import type { Runner } from './runner.ts';
 
-const daily = (time: string, now: number) => nextRun({ time, days: [0, 1, 2, 3, 4, 5, 6] }, now);
+export const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+function daily(time: string, now: number) {
+  const [hours, minutes] = time.split(':').map(Number);
+  return nextRun(`${minutes} ${hours} * * *`, now);
+}
 
 // `fallback`: the engine and model to use when the daily schedule is off, or null when none can be used yet.
 export function openMemorySchedule(
