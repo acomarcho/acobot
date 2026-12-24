@@ -283,6 +283,12 @@ export type ClientEvent =
   // open. An older paired machine takes every event for an `open`: as a preview of no chat it does nothing there.
   | { type: 'touch'; ago: number | null; chatId: null; preview: true };
 
+// The page asks for a sign of life, and whoever holds the other end of its socket answers. With `?ping=1` the first
+// message is such an answer, so the page knows not to wait for one from an older server. There a ping is a preview of no
+// chat, which does nothing.
+export const PING = '{"type":"ping","chatId":null,"preview":true}';
+export const PONG = '{"type":"pong"}';
+
 export const FILE_MAX_BYTES = 50 * 1024 * 1024;
 
 const IMAGE_TYPES: Record<string, string> = {

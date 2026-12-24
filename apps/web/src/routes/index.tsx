@@ -104,7 +104,7 @@ function ChatHeader({ chat, onDelete, onDetails }: { chat: Chat; onDelete: () =>
 // Chat list on the left, conversation in the middle, details on the right.
 // On phones the list is its own screen and a chat opens full screen.
 function Home() {
-  const { chats, groups, wakes, automations, feed, machines, connected } = useApp();
+  const { chats, groups, wakes, automations, feed, machines, connected, online } = useApp();
   const { c: open, d, t: tab, m: target, a: shown } = Route.useSearch();
   const nav = Route.useNavigate();
   const go = useCallback((id?: string) => void nav({ search: { c: id, t: tab } }), [nav, tab]);
@@ -209,10 +209,12 @@ function Home() {
   }, [chatId, feed]);
   useLayoutEffect(() => () => feed.open(null), [feed]);
 
-  // The chat on screen is gone (deleted here or anywhere else): show a new chat instead.
+  // The chat on screen is gone (deleted here or anywhere else): show a new chat instead. Only the server knows: chats
+  // kept from the last visit can miss one that a notification just opened.
   useEffect(() => {
-    if (open && open !== 'new' && !chat && !unavailable) void nav({ search: owner ? {} : { c: 'new' }, replace: true });
-  }, [open, chat, nav, unavailable, owner]);
+    if (online && open && open !== 'new' && !chat && !unavailable)
+      void nav({ search: owner ? {} : { c: 'new' }, replace: true });
+  }, [online, open, chat, nav, unavailable, owner]);
 
   // The tab says how many chats have something new or need you, so it shows from other tabs too.
   const waiting = chats.filter((x) => x.unread || x.status === 'needs').length;

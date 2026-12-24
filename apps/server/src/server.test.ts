@@ -1,5 +1,7 @@
 import {
   AUTOMATIONS_PATH,
+  PING,
+  PONG,
   type Artifact,
   type Automation,
   type Bot,
@@ -34,7 +36,7 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { join } from 'node:path';
 import type { ClientMcpTool } from '@opencode/client/mcp';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
-import { WebSocket } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 import { nextRun } from './automations.ts';
 import * as claude from './claude.ts';
 import type { Memory } from './bots.ts';
@@ -42,7 +44,7 @@ import { DEFAULT_BOT, DEFAULT_BOTS, loadItems, openDb, saveItem, setSetting, typ
 import type { OcEvent } from './opencode.ts';
 import { DECLINED, rulesOf, skillsIn, type Oc } from './runner.ts';
 import { automations, bots as botsTable, chats } from './schema.ts';
-import { startServer, type Deps } from './server.ts';
+import { dropSilent, startServer, type Deps } from './server.ts';
 import { allowed, openMachines, type Machines } from './machines.ts';
 import { openPush } from './push.ts';
 import { randomUUID } from 'node:crypto';
@@ -483,6 +485,9 @@ test('thread groups: a paired agent controls remote groups without mixing machin
   const events: string[] = [];
   legacy.on('message', (data) => events.push(JSON.parse(String(data)).type));
   await until(() => events.includes('hello'));
+  // The answer to a page asking for a sign of life comes from this machine, however old the other one is.
+  legacy.send(PING);
+  await until(() => events.includes('pong'));
   const b = await browser(vm.base + vm.remote);
   const { chat } = await call('start_chat', { text: 'Remote', group });
   const id = chat.split(':')[1];
@@ -3414,6 +3419,32 @@ test('an approval and a question reach the phone with what is asked', async () =
   await until(() => question.phone.notes.length === 1);
   const form = loadItems(question.db, other.id).find((i) => i.kind === 'form') as Extract<Item, { kind: 'form' }>;
   expect(question.phone.notes[0].body).toBe(form.fields[0].description || form.fields[0].title);
+});
+
+test('a page can ask for a sign of life, and one that gives none is let go', async () => {
+  const { base } = await boot(fakeOpencode('chat').oc);
+  const page = new WebSocket(base.replace('http', 'ws') + '/ws?ping=1');
+  closers.push(() => page.close());
+  const heard: string[] = [];
+  page.on('message', (data) => heard.push(String(data)));
+  await until(() => heard.length === 2);
+  expect(heard[0]).toBe(PONG);
+  page.send(PING);
+  await until(() => heard.length === 3);
+  expect(heard[2]).toBe(PONG);
+
+  const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise((resolve) => server.once('listening', resolve));
+  const pulse = dropSilent(server, 50);
+  closers.push(() => (clearInterval(pulse), server.close()));
+  const { port } = server.address() as { port: number };
+  const connect = (autoPong: boolean) => new WebSocket(`ws://127.0.0.1:${port}`, { autoPong });
+  const [here, gone] = [connect(true), connect(false)];
+  closers.push(() => here.close());
+  await new Promise((resolve) => gone.once('close', resolve));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(here.readyState).toBe(WebSocket.OPEN);
+  expect(server.clients.size).toBe(1);
 });
 
 test('a chat someone is at waits until they leave it untouched, and a touch means they saw it', async () => {

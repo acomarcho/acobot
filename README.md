@@ -77,6 +77,12 @@ Each device has its own switch. A chat you are at waits: touch it after it finis
 
 Notifications go through the push service of the browser's maker (Google, Apple or Mozilla), so the acobot machine needs internet access. They are encrypted for your device, and the service cannot read them. The phone does not have to be on the tailnet to get one, only to open the chat. The key and the list of devices are in `~/.acobot/push-PORT.json`, which only your account can read. Deleting that file turns every device off. After changing the port or address, turn it on again on each device.
 
+## On a bad connection
+
+After one visit the app opens without a connection, on the chat list and chat that were on screen when you left it. This needs HTTPS, as under Notifications. It reconnects by itself, and right away when you come back to it or the phone changes network. Sending still needs the connection.
+
+`pnpm --filter @acobot/web build && pnpm --filter @acobot/web test:reconnect` cuts the network under the real app in Chrome in eight ways and times how long it takes to recover. It takes about half a minute. Add part of a case's name to run only that one.
+
 ## Artifacts
 
 Ask a bot for an HTML page and it appears in the chat as a card. Click it to open the page next to the chat, or over the whole screen on a phone. Point at any element, or hold a finger on it, and write what should change. Comments wait in a queue until you send them all to the chat as one message. The page then updates in place. See [Artifacts](https://github.com/acomarcho/acobot/blob/main/ARTIFACTS.md) for what counts as one and what the agent receives.

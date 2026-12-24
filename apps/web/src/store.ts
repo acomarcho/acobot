@@ -22,7 +22,18 @@ import {
 import { createFeed } from './feed';
 import { chatPath, endpoint, forOwner, ownedChat, ownerOf, qualify, scoped, useOwner } from './machines';
 import { watchTouch } from './presence';
-import { useSyncExternalStore, createContext, useContext, useEffect, useReducer, useMemo, useState } from 'react';
+import { keepFiles, loadSaved, save } from './saved';
+import { keepSocket } from './socket';
+import {
+  useSyncExternalStore,
+  createContext,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useReducer,
+  useMemo,
+  useState,
+} from 'react';
 
 export type SidebarGroup = ChatGroup & { members: Chat[]; updatedAt: number; pinnedAt: number | null };
 export function chatSections(chats: Chat[], groups: ChatGroup[] = []) {
@@ -46,7 +57,7 @@ export function chatSections(chats: Chat[], groups: ChatGroup[] = []) {
 }
 
 type State = {
-  // False until the server has sent the chats.
+  // False until there are chats to show, from the server or from the last visit.
   ready: boolean;
   online: boolean;
   connected: string[];
@@ -141,14 +152,33 @@ export async function request<T>(path: string, body?: unknown, signal?: AbortSig
 
 // The socket carries live changes. Older pages and card details load on demand.
 export function useAppState() {
-  const [state, dispatch] = useReducer(reduce, START);
-  const [feed] = useState(createFeed);
+  const [saved] = useState(loadSaved);
+  const [state, dispatch] = useReducer(reduce, START, (start) =>
+    saved ? { ...reduce(start, saved.hello), online: false, connected: [] } : start,
+  );
+  const [feed] = useState(() => createFeed(saved?.page));
+  const leave = useEffectEvent(() => {
+    if (!document.hidden || !state.ready) return;
+    // Chats of a paired machine come and go with it.
+    const mine = <T extends { id: string }>(rows: T[]) => rows.filter((x) => !ownerOf(x.id));
+    const { automations, utcOffset } = state;
+    const page = feed.onScreen();
+    save({
+      hello: { type: 'hello', chats: mine(state.chats), groups: mine(state.groups), wakes: {}, automations, utcOffset },
+      page: page && !ownerOf(page.chatId) ? page : undefined,
+    });
+  });
+  useEffect(() => {
+    const hidden = () => leave();
+    document.addEventListener('visibilitychange', hidden);
+    return () => document.removeEventListener('visibilitychange', hidden);
+  }, []);
   const [machines, setMachines] = useState<Machine[]>([]);
   const machineIds = machines.map((m) => m.id).join(',');
   useEffect(() => {
     let stopped = false;
     const load = () =>
-      request<Machine[]>('/api/machines').then(
+      request<Machine[]>('/api/machines', undefined, AbortSignal.timeout(8000)).then(
         (rows) => {
           if (!stopped) setMachines((prev) => (JSON.stringify(prev) === JSON.stringify(rows) ? prev : rows));
         },
@@ -177,41 +207,28 @@ export function useAppState() {
       if (!event.preview) touch.flush(true);
     };
     const watch = (owner: string) => {
-      let socket: WebSocket;
-      let retry: ReturnType<typeof setTimeout>;
-      let stopped = false;
-      let delay = 1000;
-      const connect = () => {
-        const ws = new WebSocket(
-          location.origin.replace(/^http/, 'ws') + endpoint(owner, WS_PATH) + '?groups=1&artifacts=1',
-        );
-        socket = ws;
-        ws.onmessage = (message) => {
-          if (stopped) return;
-          const event = qualify(owner, JSON.parse(message.data));
+      const stop = keepSocket(
+        location.origin.replace(/^http/, 'ws') + endpoint(owner, WS_PATH) + '?groups=1&artifacts=1&ping=1',
+        (data, ws) => {
+          const event = qualify(owner, JSON.parse(data));
           if (owner && (event.type === 'automation' || event.type === 'automation-gone')) return;
           if (event.type === 'hello') {
-            delay = 1000;
             sockets.set(owner, ws);
             feed.connect(send);
+            retryLists();
+            if (!owner) keepFiles();
           }
-          feed.receive(event, message.data.length);
+          feed.receive(event, data.length);
           if (!('chatId' in event)) dispatch({ ...event, owner });
-        };
-        ws.onclose = () => {
-          if (stopped) return;
+        },
+        () => {
           sockets.delete(owner);
           dispatch({ type: 'offline', owner });
-          retry = setTimeout(connect, delay);
-          delay = Math.min(delay * 2, 10000);
-        };
-      };
-      connect();
+        },
+      );
       return () => {
-        stopped = true;
+        stop();
         if (owner) dispatch({ type: 'offline', owner });
-        clearTimeout(retry);
-        socket.close();
       };
     };
     const stops = ['', ...machineIds.split(',').filter(Boolean)].map(watch);
@@ -298,10 +315,14 @@ export const useApp = () => useContext(Ctx);
 
 // The context bar, message box and settings all use the same catalog. Share in-flight requests,
 // update immediately on edits and recheck on the next mount after a short lifetime.
+// Lists on screen that never came, because their request was lost with the connection.
+const missing = new Set<() => void>();
+const retryLists = () => missing.forEach((retry) => retry());
 export function catalog<T>(initial: T, load: () => Promise<T>) {
   let value = initial,
     expires = 0;
   let loading: Promise<void> | undefined;
+  let asked = 0;
   const listeners = new Set<() => void>();
   function set(next: T) {
     loading = undefined;
@@ -311,6 +332,7 @@ export function catalog<T>(initial: T, load: () => Promise<T>) {
   }
   function refresh(force = false) {
     if (!force && (loading || expires > Date.now())) return loading;
+    asked = Date.now();
     const pending = load().then(
       (next) => {
         if (loading === pending) set(next);
@@ -321,13 +343,20 @@ export function catalog<T>(initial: T, load: () => Promise<T>) {
     );
     return (loading = pending);
   }
+  const retry = () => {
+    if (!expires && !(loading && Date.now() - asked < 3000)) void refresh(true);
+  };
   return {
     set,
     refresh,
     get: () => value,
     subscribe(fn: () => void) {
       listeners.add(fn);
-      return () => void listeners.delete(fn);
+      missing.add(retry);
+      return () => {
+        listeners.delete(fn);
+        if (!listeners.size) missing.delete(retry);
+      };
     },
   };
 }
