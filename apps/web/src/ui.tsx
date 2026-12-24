@@ -195,18 +195,53 @@ function useNow(on: boolean) {
   return now;
 }
 
-const BUSY = { background: 'In background', working: 'Working', needs: 'Needs you' };
+const bang = { fill: 'none', strokeWidth: 1.7, strokeLinecap: 'round' } as const;
+// Every state has its own shape, so telling them apart does not take colour. The most urgent comes first.
+const SIGNS = {
+  needs: {
+    name: 'Needs you',
+    mark: (
+      <svg viewBox="0 0 16 16" className="fill-needs">
+        <circle cx="8" cy="8" r="7" />
+        <path d="M8 4.6v3.8M8 11.3v.01" className="stroke-black" {...bang} />
+      </svg>
+    ),
+  },
+  failed: {
+    name: 'Failed',
+    mark: (
+      <svg viewBox="0 0 16 16" className="fill-bad">
+        <path d="M8 2.2 14.6 13.4H1.4Z" className="stroke-bad" strokeWidth="1.6" strokeLinejoin="round" />
+        <path d="M8 6v3.2M8 11.6v.01" className="stroke-background" {...bang} />
+      </svg>
+    ),
+  },
+  working: { name: 'Working', mark: <Ring className="size-4 text-foreground" /> },
+  background: {
+    name: 'In background',
+    mark: (
+      <svg viewBox="0 0 16 16" className="animate-[spin_6s_linear_infinite] text-muted-foreground">
+        <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray="3.3 2.98" />
+      </svg>
+    ),
+  },
+  unread: { name: 'Unread', mark: <span className="m-1 block size-2 rounded-full bg-accent" /> },
+};
+type Sign = keyof typeof SIGNS;
+const URGENCY = Object.keys(SIGNS) as Sign[];
 
-// The one way a state is drawn: a turning ring while something runs (dimmer when it runs without holding up the
-// chat), amber when it waits for you, blue when it has something new.
-export function Status({ is }: { is: Chat['status'] | 'unread' }) {
-  if (is === 'idle') return null;
-  if (is === 'needs')
-    return <span className="size-2 shrink-0 rounded-full bg-warn" role="img" aria-label="Needs you" />;
-  if (is === 'unread')
-    return <span className="size-2 shrink-0 rounded-full bg-accent" role="img" aria-label="Unread" />;
-  return <Ring label={BUSY[is]} className={`size-3 ${is === 'background' ? 'text-muted-foreground' : ''}`} />;
+// The one thing to know about a chat: what it is doing, else what is new in it.
+export function signOf(chat: Chat): Sign | undefined {
+  if (chat.status !== 'idle') return chat.status;
+  if (chat.unread) return chat.failed ? 'failed' : 'unread';
 }
+
+// The one way a state is drawn.
+export const Status = ({ is }: { is: Sign }) => (
+  <span role="img" aria-label={SIGNS[is].name} data-tip={SIGNS[is].name} className="size-4 shrink-0">
+    {SIGNS[is].mark}
+  </span>
+);
 
 // Busy chats say what they are doing and for how long, instead of the last thing said.
 export function Preview({ chat, wake }: { chat: Chat; wake?: number }) {
@@ -219,15 +254,16 @@ export function Preview({ chat, wake }: { chat: Chat; wake?: number }) {
         {clock(wake)}
       </span>
     );
-  if (chat.status === 'idle') return <>{chat.preview.replace(/[*`#>]/g, '')}</>;
+  if (chat.status === 'idle')
+    return <span className={signOf(chat) === 'failed' ? 'text-bad' : ''}>{chat.preview.replace(/[*`#>]/g, '')}</span>;
   return (
-    <span className={chat.status === 'needs' ? 'text-warn' : ''}>
-      {BUSY[chat.status]} <span className="num">{elapsed(now - chat.statusAt)}</span>
+    <span className={{ needs: 'text-warn', working: 'text-foreground', background: '' }[chat.status]}>
+      {SIGNS[chat.status].name} <span className="num">{elapsed(now - chat.statusAt)}</span>
     </span>
   );
 }
 
-const slot = 'relative grid size-7 shrink-0 place-items-center max-md:size-9';
+const slot = 'grid size-7 shrink-0 place-items-center max-md:size-9';
 const rowText = 'flex min-h-6 items-center gap-1.5';
 
 export function GroupRow({
@@ -245,8 +281,8 @@ export function GroupRow({
 }) {
   const { name, members, updatedAt } = group;
   const unread = members.some((c) => c.unread);
-  const working = members.some((c) => c.status === 'working' || c.status === 'background');
-  const needs = members.some((c) => c.status === 'needs');
+  const signs = members.map(signOf);
+  const sign = URGENCY.find((x) => signs.includes(x));
   const Icon = expanded ? FolderOpen : Folder;
   return (
     <div>
@@ -263,10 +299,8 @@ export function GroupRow({
             <span className={`truncate text-sm ${unread ? 'font-semibold' : 'font-medium'}`}>{name}</span>
             <span className="num text-2xs text-muted-foreground">{members.length}</span>
             <span className="ml-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
-              {working && <Status is="working" />}
-              {needs && <Status is="needs" />}
               {when(updatedAt)}
-              {unread && <Status is="unread" />}
+              {sign && <Status is={sign} />}
             </span>
           </span>
           {machine && <span className="block truncate text-xs text-muted-foreground">{machine}</span>}
@@ -301,6 +335,7 @@ export const Row = memo(function Row({
   preview: (chat: Chat) => void;
 }) {
   const unsent = hasContent(useDraft(chat.id));
+  const sign = signOf(chat);
   const timer = useRef<number>(0);
   useEffect(() => () => clearTimeout(timer.current), [chat.id]);
   // Shut the row again, so it is closed whatever comes next.
@@ -324,11 +359,6 @@ export const Row = memo(function Row({
       >
         <span className={slot}>
           <Blob seed={chat.id} className="size-full" />
-          {chat.status !== 'idle' && (
-            <span className="absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-full bg-sidebar">
-              <Status is={chat.status} />
-            </span>
-          )}
         </span>
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
@@ -360,12 +390,12 @@ export const Row = memo(function Row({
               {machine && <span className="text-foreground/80">{machine} · </span>}
               <Preview chat={chat} wake={wake} />
             </span>
-            {chat.unread && <Status is="unread" />}
+            {sign && <Status is={sign} />}
           </span>
         </span>
       </button>
       <span
-        className={`pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 rounded-md px-1 opacity-0 focus-within:opacity-100 pointer-fine:group-hover:opacity-100 pointer-coarse:hidden ${active ? 'bg-muted' : 'bg-hover'}`}
+        className={`pointer-events-none absolute top-0.5 right-0 flex items-center gap-0.5 rounded-md px-1 opacity-0 focus-within:opacity-100 pointer-fine:group-hover:opacity-100 pointer-coarse:hidden ${active ? 'bg-muted' : 'bg-hover'}`}
       >
         <button
           aria-label={`${pinLabel(chat)} chat`}
@@ -625,7 +655,7 @@ function Steps({ parts }: { parts: Tool[] }) {
 
 // Something that waits for an answer, or did. The amber edge is the same amber as in the chat list.
 const Card = ({ children }: { children: ReactNode }) => (
-  <div className="w-full max-w-xl rounded-lg border border-warn/40 bg-card p-4">{children}</div>
+  <div className="w-full max-w-xl rounded-lg border border-needs/40 bg-card p-4">{children}</div>
 );
 
 function AskCard({ chatId, part }: { chatId: string; part: Tool }) {

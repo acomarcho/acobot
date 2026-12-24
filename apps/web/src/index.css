@@ -34,6 +34,8 @@
   --color-accent-foreground: #fff;
   --color-ok: var(--ok);
   --color-warn: var(--warn);
+  /* As a fill, amber is the same in both themes. Dark enough to read as text on white, it turns brown. */
+  --color-needs: #f5a524;
   --color-bad: var(--bad);
   --font-sans: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
