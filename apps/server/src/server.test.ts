@@ -862,6 +862,30 @@ test('a chat nobody is looking at turns unread when it finishes, and opening it 
   await until(() => b.chats.get(chat.id)?.unread === false);
 });
 
+test('a chat that ended on an error says so in the list until the next message', async () => {
+  const fake = fakeOpencode('chat');
+  const { base, post } = await boot(fake.oc);
+  const b = await browser(base);
+  const { body: chat } = await post('/api/chats', { text: 'say hi', files: [], access: 'full', model: MODEL });
+  const list = () => b.chats.get(chat.id);
+  await until(() => list()?.status === 'idle');
+  expect(list()).toMatchObject({ unread: true, failed: false });
+  const sessionID = fake.sessionId();
+  fake.emit({ type: 'session.execution.started', data: { sessionID } } as any);
+  await until(() => list()?.status === 'working');
+  fake.emit({
+    type: 'session.execution.failed',
+    data: { sessionID, error: { type: 'api', message: 'Out of credits' } },
+  } as any);
+  await until(() => list()?.status === 'idle');
+  expect(list()).toMatchObject({ unread: true, failed: true, preview: 'Out of credits' });
+  // A browser that opens later hears it too.
+  expect((await browser(base)).chats.get(chat.id)?.failed).toBe(true);
+  await post(`/api/chats/${chat.id}/messages`, { text: 'try again', files: [] });
+  await until(() => list()?.failed === false);
+  expect(list()?.preview).not.toBe('Out of credits');
+});
+
 test('a chat says when its status last changed, so the list can show how long it has been working', async () => {
   const { base, post } = await boot(fakeOpencode('ask-allow').oc);
   const b = await browser(base);
@@ -3462,6 +3486,29 @@ test.each([
   await until(() => phone.notes.length > 0);
   await settle();
   expect(phone.notes.map((note) => note.body)).toEqual([expect.stringMatching(/^Failed: OpenCode restarted/)]);
+  expect(server.runner.chat(chat.id)).toMatchObject({
+    failed: true,
+    preview: expect.stringMatching(/^OpenCode restarted/),
+  });
+});
+
+test('a chat cut off halfway through a reply ends as failed, though the half reply is saved after the error', async () => {
+  const { post, server, db, fake } = await withPhone('chat');
+  const { body: chat } = await post('/api/chats', { text: 'say hi', access: 'full', model: MODEL });
+  const now = () => server.runner.chat(chat.id)!;
+  await until(() => now().status === 'idle');
+  const emit = (type: string, data = {}) =>
+    fake.emit({ type, data: { sessionID: fake.sessionId(), assistantMessageID: 'half', ordinal: 0, ...data } } as any);
+  emit('session.execution.started');
+  emit('session.text.started');
+  emit('session.text.delta', { delta: 'Half a rep' });
+  await until(() => now().status === 'working');
+  await settle();
+  server.runner.detach();
+  server.runner.attach(fakeOpencode('chat').oc);
+  await until(() => now().status === 'idle');
+  expect(loadItems(db, chat.id).some((i) => i.kind === 'message' && i.text === 'Half a rep')).toBe(true);
+  expect(now()).toMatchObject({ failed: true, preview: expect.stringMatching(/^OpenCode restarted/) });
 });
 
 test('a chat the user stopped does not notify', async () => {
@@ -3472,6 +3519,7 @@ test('a chat the user stopped does not notify', async () => {
   await until(() => server.runner.chat(chat.id)?.status === 'idle');
   await settle();
   expect(phone.notes).toEqual([]);
+  expect(server.runner.chat(chat.id)?.failed).toBe(false);
 });
 
 test('a chat another chat started keeps its end to itself, but not a failure', async () => {

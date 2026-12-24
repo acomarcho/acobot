@@ -1,0 +1,1 @@
+ALTER TABLE `chats` ADD `failed` integer DEFAULT false NOT NULL;
