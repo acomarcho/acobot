@@ -34,7 +34,12 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
     );
     return () => controller.abort();
   }, [chat.id, before, online]);
-  if (!page) return <div className="flex-1" />;
+  if (!page)
+    return (
+      <div className="grid flex-1 place-items-center text-sm text-muted-foreground">
+        {!online && 'Messages load once connected'}
+      </div>
+    );
   const markers = before == null ? [] : older.slice();
   for (const item of page.items) {
     if (!item.parent && item.kind === 'message' && item.by === 'user') markers.push({ ...item, text: shownText(item) });

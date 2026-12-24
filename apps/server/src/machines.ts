@@ -11,7 +11,7 @@ import { createAdaptorServer, upgradeWebSocket, type HttpBindings } from '@hono/
 import type { Hono } from 'hono';
 import { WebSocket, WebSocketServer } from 'ws';
 import { z } from 'zod';
-import type { Machine } from '@acobot/shared';
+import { PING, PONG, type Machine } from '@acobot/shared';
 
 // SSH is both the pairing authority and the transport. No bearer tokens or extra TCP listeners.
 // Each direction uses the account's existing SSH alias and a private pair of Unix sockets.
@@ -303,7 +303,9 @@ export function openMachines(dir: string, port: number, forwardSocket = tunnel) 
             remote.on('message', (data) => ws.send(data.toString()));
             remote.on('close', () => ws.close());
           },
-          onMessage(event) {
+          onMessage(event, ws) {
+            // It asks about its way to this machine. The other one may be too old to answer.
+            if (event.data === PING) return ws.send(PONG);
             // The browser subscribes only after the owner's hello.
             if (remote.readyState === WebSocket.OPEN) remote.send(String(event.data));
           },

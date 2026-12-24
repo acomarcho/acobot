@@ -5,13 +5,15 @@ export function mergeItems(earlier: Item[], later: Item[]) {
 }
 
 const NONE: Artifact[] = [];
-type Snapshot = Extract<ServerEvent, { type: 'items' }>;
+export type Snapshot = Extract<ServerEvent, { type: 'items' }>;
 
 // Only the timeline and the activity panel subscribe. A partial word never redraws the inbox or composer.
-export function createFeed() {
+// `saved` is a chat kept from the last visit, shown until the server sends it again.
+export function createFeed(saved?: Snapshot) {
   let send: ((event: ClientEvent) => void) | undefined;
   const listeners = new Set<() => void>();
   const cache = new Map<string, Snapshot>();
+  if (saved) cache.set(saved.chatId, saved);
   let current: string | null = null;
   let page: ChatPage | null = null;
   let tools: Item[] = [];
@@ -61,6 +63,8 @@ export function createFeed() {
     // Keep the activity snapshot stable through streamed text.
     tools: (id: string) => (current === id ? tools : null),
     artifacts: (id?: string) => (current === id ? artifacts : NONE),
+    onScreen: (): Snapshot | undefined =>
+      current !== null && page ? { type: 'items', chatId: current, ...page } : undefined,
     reset() {
       send = undefined;
       cache.clear();

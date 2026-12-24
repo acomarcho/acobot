@@ -3,6 +3,8 @@ import {
   ENGINES,
   isBusy,
   isEngine,
+  PING,
+  PONG,
   ARTIFACTS_PATH,
   AUTOMATIONS_PATH,
   CHAT_TITLE_MAX,
@@ -28,7 +30,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { timingSafeEqual } from 'hono/utils/buffer';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
-import { WebSocketServer } from 'ws';
+import { type WebSocket, WebSocketServer } from 'ws';
 import { newComment, openArtifacts } from './artifacts.ts';
 import { CHECK_MS, readAutomationFields } from './automations.ts';
 import { openMemorySchedule, TIME } from './memory.ts';
@@ -774,6 +776,7 @@ export function createApp(deps: Deps) {
       // A real open subscribes and checks the last event in the same turn. A preview neither
       // changes the subscription nor clears the unread badge.
       onMessage(message, ws) {
+        if (message.data === PING) return ws.send(PONG);
         const event = JSON.parse(String(message.data)) as ClientEvent;
         if (event.type === 'touch') {
           const open = hub.opened(ws);
@@ -820,6 +823,23 @@ export function createApp(deps: Deps) {
   return { app, runner, automations, memory };
 }
 
+// A phone that lost its network never says so, and would count as looking at its chat until the connection times out.
+// Browsers answer a ping by themselves, so one that did not answer the last one is gone.
+export function dropSilent(server: WebSocketServer, everyMs = 30000) {
+  const asked = new WeakSet<WebSocket>();
+  return setInterval(() => {
+    for (const ws of server.clients) {
+      if (asked.has(ws)) {
+        ws.terminate();
+        continue;
+      }
+      asked.add(ws);
+      ws.once('pong', () => asked.delete(ws));
+      ws.ping();
+    }
+  }, everyMs);
+}
+
 // Listens on localhost only. Tailscale sits in front of it.
 export function startServer(port: number, deps: Deps) {
   const { app, runner, automations, memory } = createApp(deps);
@@ -830,6 +850,7 @@ export function startServer(port: number, deps: Deps) {
   }, CHECK_MS);
   const wakes = setInterval(() => void runner.refreshWakes(), 5000);
   const websocket = { server: new WebSocketServer({ noServer: true }) };
+  const pulse = dropSilent(websocket.server);
   return new Promise<{
     port: number;
     runner: typeof runner;
@@ -844,7 +865,14 @@ export function startServer(port: number, deps: Deps) {
         runner,
         automations,
         memory,
-        close: () => (clearInterval(check), clearInterval(wakes), runner.close(), closeMachines?.(), server.close()),
+        close: () => (
+          clearInterval(check),
+          clearInterval(wakes),
+          clearInterval(pulse),
+          runner.close(),
+          closeMachines?.(),
+          server.close()
+        ),
       });
     });
   });

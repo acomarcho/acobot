@@ -20,7 +20,7 @@ function Root() {
         {app.ready && !app.online && (
           <p
             role="status"
-            className="fixed inset-x-0 top-2 z-50 mx-auto flex h-8 w-fit items-center gap-2 rounded-md border border-border bg-card px-3 text-xs shadow-float"
+            className="late fixed inset-x-0 top-2 z-50 mx-auto flex h-8 w-fit items-center gap-2 rounded-md border border-border bg-card px-3 text-xs shadow-float"
           >
             <Ring /> Reconnecting…
           </p>
