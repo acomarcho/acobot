@@ -36,14 +36,15 @@ export function activity(db: Db, chatId: string) {
 }
 
 export function toolDetails(db: Db, chatId: string, id: string): ToolDetails | undefined {
-  const row = db.get<{ output: string }>(sql`select e.item ->> 'output' as output from chat_items i
-    join events e on e.seq=i.seq where i.chat_id=${chatId} and i.id=${id} and i.kind='tool'`);
+  const row = db.get<{ input: string | null; output: string }>(sql`select e.item ->> 'input' as input,
+    e.item ->> 'output' as output from chat_items i join events e on e.seq=i.seq
+    where i.chat_id=${chatId} and i.id=${id} and i.kind='tool'`);
   if (!row) return;
   const children = db
     .all<Row>(sql`select ${columns} from chat_items i where i.chat_id=${chatId}
     and i.parent=${id} and i.kind='tool' order by i.at`)
     .map(unpack) as Tool[];
-  return { output: row.output, children };
+  return { ...(row.input && { input: row.input }), output: row.output, children };
 }
 
 export function settledTool(db: Db, chatId: string, id: string): Tool | undefined {

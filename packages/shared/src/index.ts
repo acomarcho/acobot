@@ -101,8 +101,11 @@ export type Item = { id: string; at: number; parent?: string } & (
       name: string;
       // A short line saying what the tool works on, like the command or the file path.
       detail: string;
+      // All of it, when `detail` leaves something out. An approval shows this.
+      input?: string;
       output: string;
-      // On opening, a finished card can keep its output and nested steps on the server.
+      // On opening, a finished card can keep its input, output and nested steps on the server.
+      hasInput?: boolean;
       hasOutput?: boolean;
       steps?: number;
       state: 'running' | 'done' | 'failed';
@@ -230,7 +233,7 @@ export type Automation = NewAutomation & { id: string; nextAt: number | null };
 export type UserMarker = { id: string; at: number; text: string };
 export type ChatPage = { items: Item[]; before: number | null; after: number | null };
 export type Tool = Extract<Item, { kind: 'tool' }>;
-export type ToolDetails = { output: string; children: Tool[] };
+export type ToolDetails = { input?: string; output: string; children: Tool[] };
 export type MessageHit = { chatId: string; id: string; at: number; by: 'user' | 'bot'; snippet: string };
 
 export const searchWord = /([\p{L}\p{N}\p{M}]+)/gu;

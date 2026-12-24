@@ -135,15 +135,6 @@ const AT_CHAT_MS = 60_000;
 // How a message from another chat starts.
 const FROM = 'From acobot chat ';
 
-// What an approval is about, in one line: the command or the file. Claude Code gives it as JSON, with that first.
-function subject(detail: string) {
-  try {
-    return Object.values(JSON.parse(detail)).find((value) => typeof value === 'string');
-  } catch {
-    return detail.split('\n')[0];
-  }
-}
-
 // `home` is the folder sessions start in. `notify` sends a note to the user's devices.
 export function createRunner(
   db: Db,
@@ -250,7 +241,7 @@ export function createRunner(
       const asked = pendingItems(db, id).find(
         (i) => i.kind === 'form' || (i.kind === 'tool' && i.ask?.state === 'pending'),
       );
-      if (asked?.kind === 'tool') return note(`Needs approval: ${subject(asked.detail) || asked.name}`);
+      if (asked?.kind === 'tool') return note(`Needs approval: ${asked.detail.split('\n')[0] || asked.name}`);
       const [field] = asked?.kind === 'form' ? asked.fields : [];
       return note(field?.description || field?.title || 'Needs your answer');
     }

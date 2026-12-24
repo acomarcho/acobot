@@ -544,8 +544,15 @@ function nestedOf(items: Item[]) {
 // A line in the log of what happened: an icon in the first column, then words. Steps, notes and folded steps share it.
 const line =
   'flex min-h-7 w-full items-center gap-2.5 rounded-md px-2 text-left text-sm text-muted-foreground max-md:min-h-9';
-const output =
-  'max-h-72 overflow-auto rounded-md border border-border bg-card p-3 font-mono text-xs leading-5 break-all whitespace-pre-wrap';
+const raw = 'overflow-auto p-3 font-mono text-xs leading-5 wrap-anywhere whitespace-pre-wrap';
+const box = 'rounded-md border border-border bg-card';
+
+// What a command does, for a row with room for one line. Codex wraps commands in a shell, and half of all commands
+// start by going to a folder or setting shell options.
+export const headline = (command: string) =>
+  command
+    .replace(/^\S*\/\w*sh -lc (['"]?)([^]*?)\1?$/, '$2')
+    .replace(/^((cd\s|set [-+])[^\n;&|]+(&&|[;\n])\s*)+(?=.)/, '');
 
 const Step = memo(function Step({ part, onOpen }: { part: Tool; onOpen?: (id: string, open: boolean) => void }) {
   const chatId = useContext(ChatIdCtx);
@@ -554,7 +561,8 @@ const Step = memo(function Step({ part, onOpen }: { part: Tool; onOpen?: (id: st
   const [details, setDetails] = useState<ToolDetails>();
   const [error, setError] = useState(false);
   // An expanded subagent can finish after its children loaded. Fetch its new report too.
-  const needsDetails = (part.hasOutput && !details?.output) || (Boolean(part.steps) && !details);
+  const needsDetails =
+    (part.hasOutput && !details?.output) || (part.hasInput && !details?.input) || (Boolean(part.steps) && !details);
   useEffect(() => {
     if (!open || !needsDetails) return;
     const controller = new AbortController();
@@ -566,12 +574,13 @@ const Step = memo(function Step({ part, onOpen }: { part: Tool; onOpen?: (id: st
       if (!controller.signal.aborted) setError(true);
     });
     return () => controller.abort();
-  }, [chatId, part.id, part.hasOutput, open, needsDetails]);
+  }, [chatId, part.id, open, needsDetails]);
   const nested = details ? (mergeItems(details.children, live) as Tool[]) : live;
   const count = Math.max(part.steps ?? 0, nested.length);
+  const input = part.input ?? details?.input ?? part.detail;
   const result = part.output || details?.output;
   const Icon = ICON[part.name] ?? Wrench;
-  const openable = Boolean(part.hasOutput || result || count);
+  const openable = Boolean(input || part.hasOutput || result || count);
   return (
     <div>
       <button
@@ -592,7 +601,7 @@ const Step = memo(function Step({ part, onOpen }: { part: Tool; onOpen?: (id: st
         )}
         <span className="shrink-0">{part.job ? JOB_LABEL[part.job.status] : (VERB[part.name] ?? part.name)}</span>
         <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground/85">
-          {part.progress || part.detail}
+          {part.progress || headline(part.detail)}
         </code>
         {count > 0 && (
           <span className="shrink-0 text-xs">
@@ -616,7 +625,12 @@ const Step = memo(function Step({ part, onOpen }: { part: Tool; onOpen?: (id: st
               {error ? 'Could not load details. Reopen to retry.' : 'Loading…'}
             </p>
           )}
-          {result && <pre className={output}>{result}</pre>}
+          {(input || result) && (
+            <div className={`${box} divide-y divide-border`}>
+              {input && <pre className={`${raw} max-h-32 text-muted-foreground`}>{input}</pre>}
+              {result && <pre className={`${raw} max-h-72`}>{result}</pre>}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -681,7 +695,7 @@ function AskCard({ chatId, part }: { chatId: string; part: Tool }) {
         </span>
         <Status is="needs" />
       </div>
-      <pre className={`mt-3 ${output} bg-background!`}>{part.detail}</pre>
+      <pre className={`mt-3 max-h-72 ${box} ${raw} bg-background!`}>{part.input ?? part.detail}</pre>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button tone="primary" disabled={busy} onClick={() => reply('once')}>
           {part.ask?.scope === 'turn' ? 'Allow for this turn' : 'Allow once'}
@@ -936,6 +950,7 @@ function BackgroundTask({ chatId, task, steps }: { chatId: string; task: Tool; s
   const now = useNow(true);
   const [stopping, setStopping] = useState(false);
   const [output, setOutput] = useState('');
+  const [open, setOpen] = useState(false);
   const path = '/api/chats/' + chatId + '/jobs/' + encodeURIComponent(task.id);
   useEffect(() => {
     if (!job.shellID) return;
@@ -960,31 +975,58 @@ function BackgroundTask({ chatId, task, steps }: { chatId: string; task: Tool; s
   const count = steps && `${steps.length} ${steps.length === 1 ? 'step' : 'steps'}`;
   const progress = [count, output || latest?.progress || latest?.detail || task.progress].filter(Boolean).join(' · ');
   return (
-    <div className={`${dockRow} pr-1`}>
-      <Ring />
-      <span className="flex min-w-0 flex-1 items-baseline gap-x-2.5 max-md:flex-col max-md:py-1.5">
-        {/* Touch has no tooltip for a name that is cut, so it wraps there. */}
-        <span className="max-w-full wrap-anywhere md:max-w-[60%] md:shrink-0 pointer-fine:truncate">{task.detail}</span>
-        <span className="max-w-full min-w-0 truncate font-mono text-2xs text-muted-foreground">{progress}</span>
-      </span>
-      <span className="num shrink-0 text-2xs text-muted-foreground">{elapsed(now - job.started)}</span>
-      <button
-        type="button"
-        disabled={stopping}
-        aria-label={'Stop ' + task.detail}
-        data-tip="Stop"
-        className={`${iconButton} size-6! rounded-sm max-md:size-ctl!`}
-        onClick={() => {
-          setStopping(true);
-          request(path + '/cancel', {}).catch((err) => {
-            setStopping(false);
-            notify(err);
-          });
-        }}
-      >
-        {stopping ? <Ring /> : <Square className="size-3 fill-current" />}
-      </button>
+    <div>
+      <div className="flex items-center pr-1 hover:bg-hover">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className={`${dockRow} min-w-0 flex-1 text-left -outline-offset-2`}
+        >
+          <Ring />
+          <span className="flex min-w-0 flex-1 items-baseline gap-x-2.5 max-md:flex-col max-md:py-1.5">
+            <span className="max-w-full truncate font-mono md:max-w-[60%] md:shrink-0">{headline(task.detail)}</span>
+            <span className="max-w-full min-w-0 truncate font-mono text-2xs text-muted-foreground">{progress}</span>
+          </span>
+          <span className="num shrink-0 text-2xs text-muted-foreground">{elapsed(now - job.started)}</span>
+        </button>
+        <button
+          type="button"
+          disabled={stopping}
+          aria-label={'Stop ' + headline(task.detail)}
+          data-tip="Stop"
+          className={`${iconButton} size-6! rounded-sm max-md:size-ctl!`}
+          onClick={() => {
+            setStopping(true);
+            request(path + '/cancel', {}).catch((err) => {
+              setStopping(false);
+              notify(err);
+            });
+          }}
+        >
+          {stopping ? <Ring /> : <Square className="size-3 fill-current" />}
+        </button>
+      </div>
+      {open && <pre className={`${raw} max-h-32 pt-1 text-muted-foreground`}>{task.input ?? task.detail}</pre>}
     </div>
+  );
+}
+
+// A goal, a wake-up or a task that is only words. It can be a paragraph, so it is cut until you press it.
+function DockText({ icon, text }: { icon: ReactNode; text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={() => setOpen(!open)}
+      className={`${dockRow} w-full py-1.5 text-left -outline-offset-2 hover:bg-hover`}
+    >
+      {icon}
+      <span className={`min-w-0 ${open ? 'wrap-anywhere whitespace-pre-wrap' : 'truncate'}`}>
+        {open ? text : headline(text)}
+      </span>
+    </button>
   );
 }
 
@@ -992,8 +1034,6 @@ function BackgroundTask({ chatId, task, steps }: { chatId: string; task: Tool; s
 // message box, so it is in view wherever you are in the chat. More than two tasks fold into one line.
 export function Dock({ chat, items }: { chat: Chat; items: Item[] }) {
   const [open, setOpen] = useState(false);
-  // The goal in full. It can be a paragraph.
-  const [whole, setWhole] = useState(false);
   const nested = nestedOf(items);
   const jobs = items.filter((item): item is Tool => item.kind === 'tool' && item.job?.status === 'running');
   const pending = chat.pending ?? [];
@@ -1008,16 +1048,11 @@ export function Dock({ chat, items }: { chat: Chat; items: Item[] }) {
       className="mx-3 max-h-[30dvh] divide-y divide-border overflow-x-hidden overflow-y-auto rounded-t-lg border border-b-0 border-border bg-sidebar"
     >
       {goals.map((text) => (
-        <button
+        <DockText
           key={text}
-          type="button"
-          aria-expanded={whole}
-          onClick={() => setWhole(!whole)}
-          className={`${dockRow} w-full py-1.5 text-left -outline-offset-2 hover:bg-hover`}
-        >
-          <Target role="img" aria-label="Goal" data-tip="Goal" className="size-3.5 shrink-0" />
-          <span className={`min-w-0 ${whole ? 'wrap-anywhere' : 'truncate'}`}>{text.slice('Goal: '.length)}</span>
-        </button>
+          icon={<Target role="img" aria-label="Goal" data-tip="Goal" className="size-3.5 shrink-0" />}
+          text={text.slice('Goal: '.length)}
+        />
       ))}
       {count > 2 && (
         <button
@@ -1035,14 +1070,17 @@ export function Dock({ chat, items }: { chat: Chat; items: Item[] }) {
         <>
           {/* They are only words, and two can be the same. */}
           {tasks.map((text, i) => (
-            <div key={i} className={`${dockRow} py-1`}>
-              {text.startsWith('Wakes up') ? (
-                <Clock className="size-3.5 shrink-0 text-muted-foreground" />
-              ) : (
-                <Ring className="size-3.5" />
-              )}
-              <span className="min-w-0 wrap-anywhere pointer-fine:truncate">{text}</span>
-            </div>
+            <DockText
+              key={text + tasks.slice(0, i).filter((other) => other === text).length}
+              icon={
+                text.startsWith('Wakes up') ? (
+                  <Clock className="size-3.5 shrink-0 text-muted-foreground" />
+                ) : (
+                  <Ring className="size-3.5" />
+                )
+              }
+              text={text}
+            />
           ))}
           {jobs.map((task) => (
             <BackgroundTask key={task.id} chatId={chat.id} task={task} steps={nested.get(task.id)} />

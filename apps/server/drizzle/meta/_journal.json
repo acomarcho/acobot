@@ -120,6 +120,13 @@
       "when": 1798088608872,
       "tag": "0016_chat_failed",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1798108635150,
+      "tag": "0017_tool_input",
+      "breakpoints": true
     }
   ]
 }

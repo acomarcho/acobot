@@ -1,17 +1,15 @@
 import type { Item, Tool, Decision } from '@acobot/shared';
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { randomUUID } from 'node:crypto';
-import { nextAt, type Out } from './translate.ts';
+import { MAX_TEXT, nextAt, target, type Out } from './translate.ts';
 type Message = Extract<Item, { kind: 'message' }>;
-// The most text we keep of one tool's input or output.
-const MAX_TEXT = 20_000;
 
 const saved = (item: Item): Out => ({ type: 'item', item, save: true });
 
 // Shown next to the tool name: the command for Bash, the file for Read, and so on.
-function detailOf(input: unknown) {
+function targetOf(input: unknown) {
   const first = Object.values(input ?? {}).find((value) => typeof value === 'string');
-  return (first ?? '').slice(0, 300);
+  return target(first ?? '');
 }
 
 // A tool result is either plain text or a list of blocks. Only the text blocks are kept.
@@ -50,8 +48,7 @@ export function createClaudeTranslator() {
       id,
       kind: 'tool',
       name: name === 'Agent' || name === 'Task' ? 'subagent' : name,
-      detail: detailOf(input),
-
+      ...targetOf(input),
       output: '',
       state: 'running',
       at,
@@ -114,7 +111,7 @@ export function createClaudeTranslator() {
           const asked = openTools.get(block.id);
           return update(newTool(block.id, block.name, block.input, parent), {
             ask: asked?.ask,
-            ...(asked && { at: asked.at, detail: asked.detail }),
+            ...(asked && { at: asked.at, input: asked.input }),
           });
         }
         return [];
@@ -187,7 +184,7 @@ export function createClaudeTranslator() {
   function ask(id: string, name: string, input: Record<string, unknown>, sessionId: string, canAlways: boolean): Out[] {
     const card = openTools.get(id) ?? newTool(id, name, input);
     return update(card, {
-      detail: JSON.stringify(input, null, 2),
+      input: JSON.stringify(input, null, 2),
       ask: { sessionId, requestId: id, state: 'pending', canAlways },
     });
   }
