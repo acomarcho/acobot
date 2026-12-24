@@ -87,8 +87,8 @@
   }
 }
 
-/* Neutrals do the work. Colour always means something: blue is new or selected, amber needs you, red is broken,
-   green is ready. */
+/* Neutrals do the work. Colour always means something: blue is a link, new or selected, amber needs you, red is
+   broken, green is ready. */
 .t-dark {
   color-scheme: dark;
   --background: #0b0b0b;
@@ -255,7 +255,7 @@
 }
 [data-streamdown='link'] {
   font-weight: inherit;
-  text-decoration-color: var(--strong);
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
   text-underline-offset: 3px;
 }
 [data-streamdown='link']:hover {
