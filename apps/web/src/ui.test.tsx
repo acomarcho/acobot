@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test } from 'vite-plus/test';
 import { Ctx } from './store';
 import { cutBefore } from './timeline';
-import { Dock, FileChips, GroupRow, Messages, PendingUploads, Preview, signOf } from './ui';
+import { Dock, FileChips, GroupRow, headline, Messages, PendingUploads, Preview, signOf } from './ui';
 
 const ref = (name: string) => ({ id: '6f3e1c1e-2a0a-4a5e-9a1e-9b1f4a0e2c3d', name, size: 3 });
 const draw = (uploads: Parameters<typeof PendingUploads>[0]['uploads']) =>
@@ -110,6 +110,41 @@ test('the goal and what runs in the background sit on the message box, and a lon
   expect(three).not.toContain('Watch the build');
 });
 
+test('a row says what a command does, not how it gets ready', () => {
+  expect(headline('cd ~/work && pnpm test')).toBe('pnpm test');
+  expect(headline('cd "my work"\nset -euo pipefail\n\nfor f in *; do echo $f; done')).toBe(
+    'for f in *; do echo $f; done',
+  );
+  expect(headline(`/bin/bash -lc 'cd /srv && git status'`)).toBe('git status');
+  // Cut before its closing quote.
+  expect(headline('/bin/bash -lc "set -eu; docker ps')).toBe('docker ps');
+  expect(headline('/usr/bin/zsh -lc ls')).toBe('ls');
+  for (const same of [
+    'cd ~/work',
+    'cdk deploy && echo done',
+    'cd ~/work || exit 1; ls',
+    'set up the tests; run them',
+    'packages/web/src/ui.tsx',
+  ])
+    expect(headline(same)).toBe(same);
+});
+
+test('a long background command takes one line until you open it, on every screen', () => {
+  const command = 'cd ~/work\n' + 'node bench.mjs --rounds 400\n'.repeat(30);
+  const job = step('bench', {
+    detail: command.slice(0, 300),
+    input: command,
+    state: 'running',
+    job: { id: 'j', sessionID: 's', started: 1, status: 'running' },
+  });
+  const html = renderToStaticMarkup(<Dock chat={{ ...chat, pending: [command] }} items={[job]} />);
+  expect(html.match(/aria-expanded="false"/g)).toHaveLength(2);
+  expect(html).not.toContain('cd ~/work');
+  expect(html).not.toContain('wrap-anywhere');
+  // In the chat a running command opens too, before it has any output.
+  expect(renderToStaticMarkup(<Messages chat={chat} items={[job]} />)).toContain('aria-expanded="false"');
+});
+
 test('a long run of steps shows the last few, and says how many earlier ones failed', () => {
   const draw = (items: Item[]) => renderToStaticMarkup(<Messages chat={chat} items={items} />);
   const long = Array.from({ length: 9 }, (_, i) => step(String(i), { state: i === 2 ? 'failed' : 'done' }));
@@ -123,6 +158,17 @@ test('a long run of steps shows the last few, and says how many earlier ones fai
   expect(draw(long.map((x, i) => (i === 1 ? step('1', { state: 'running' }) : x)))).toContain('run 1<');
   // Folding one step away would save nothing.
   expect(draw(long.slice(0, 5))).not.toContain('earlier steps');
+});
+
+test('an approval shows the whole command, also when its row would cut it', () => {
+  const ask = { requestId: 'r', sessionId: 's', state: 'pending' as const };
+  const card = step('danger', { state: 'running', detail: 'echo start', input: 'echo start && rm -rf build', ask });
+  const html = renderToStaticMarkup(
+    <Ctx.Provider value={{} as ContextType<typeof Ctx>}>
+      <Messages chat={chat} items={[card]} />
+    </Ctx.Provider>,
+  );
+  expect(html).toContain('rm -rf build');
 });
 
 test('steps that wait for an answer are never folded away', () => {

@@ -63,7 +63,7 @@ The mark at the end of a row says how the chat is doing: a turning ring while it
 
 Click a link in a reply to see where it goes, copy it or open it. `Ctrl` + click (`⌘` + click on a Mac) opens it in a new tab right away.
 
-The message box shows the engine, model, reasoning and access of the chat. Codex adds speed. On a phone these are behind the model name. The goal and background tasks sit on top of the box. A running command or subagent can be stopped there. Settings has a page each for General, Models, Bots, Dictation and Machines.
+The message box shows the engine, model, reasoning and access of the chat. Codex adds speed. On a phone these are behind the model name. The goal and background tasks sit on top of the box. A running command or subagent can be stopped there, and pressing one shows the whole command. Settings has a page each for General, Models, Bots, Dictation and Machines.
 
 ## Notifications
 
