@@ -1,5 +1,6 @@
 import { expect, vi, onTestFinished } from 'vite-plus/test';
 import { chmodSync, copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server.ts';
 import { openDb, loadItems } from '../db.ts';
@@ -7,7 +8,7 @@ import { pendingItems } from '../pages.ts';
 
 // Use the HTTP routes and real child transport. Only replace `codex app-server`.
 export function codexServer() {
-  const home = mkdtempSync(join(process.env.HOME!, 'acobot-codex-'));
+  const home = mkdtempSync(join(tmpdir(), 'acobot-codex-'));
   copyFileSync(new URL('./codex.mjs', import.meta.url), join(home, 'codex'));
   chmodSync(join(home, 'codex'), 0o700);
   vi.stubEnv('PATH', home + ':' + process.env.PATH);

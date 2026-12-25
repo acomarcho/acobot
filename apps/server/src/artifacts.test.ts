@@ -12,6 +12,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, onTestFinished, test, vi } from 'vite-plus/test';
 import { WebSocket } from 'ws';
@@ -35,7 +36,7 @@ const COMMENT = {
 
 // `agent` answers with the reply it shows. What it throws ends the turn with an error.
 async function boot(agent: (text: string, home: string) => string | Promise<string>) {
-  const home = mkdtempSync(join(process.env.HOME!, 'acobot-artifacts-'));
+  const home = mkdtempSync(join(tmpdir(), 'acobot-artifacts-'));
   onTestFinished(() => rmSync(home, { recursive: true, force: true }));
   const received: string[] = [];
   let sessions = 0;

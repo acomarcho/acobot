@@ -5,6 +5,7 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { type Artifact, type Automation, type Chat, type Item, type ServerEvent } from '@acobot/shared';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ClientMcpTool } from '@opencode/client/mcp';
 import { afterEach, expect } from 'vite-plus/test';
@@ -22,7 +23,9 @@ import MODELS from './models.json' with { type: 'json' };
 import PROVIDERS from './providers.json' with { type: 'json' };
 import SKILLS from './skills.json' with { type: 'json' };
 
-export const WORK = join(process.env.HOME!, 'acobot-work', 'test');
+// In the temp folder, which is often in memory. A database file waits for the disk on every write, and on a busy disk
+// that made tests run out of time.
+export const WORK = join(tmpdir(), 'acobot-test');
 // A model the recorded list has, with reasoning levels. OpenCode's recorded default is separate: it changes with the
 // account, so tests that need it take it from the recording.
 export const MODEL = 'opencode-go/kimi-k3.1-pro';
