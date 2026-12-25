@@ -130,7 +130,7 @@ const loaded = new Map<string, InstanceType<typeof sherpa.OfflineRecognizer>>();
 const recognizerFor = (model: Model, folder: string) => {
   const cached = loaded.get(model.id);
   if (cached) return cached;
-  loaded.clear();
+  for (const id of loaded.keys()) loaded.delete(id);
   const created = new sherpa.OfflineRecognizer({
     featConfig: { sampleRate: 16000, featureDim: model.kind === 'parakeet' ? 128 : 80 },
     modelConfig: configOf(model, folder),

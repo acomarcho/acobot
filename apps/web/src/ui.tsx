@@ -78,7 +78,7 @@ import {
 import { Streamdown } from 'streamdown';
 import { CommandMenu, naming, primeCommands, refreshCommands, suggest, useCommands } from './commands';
 import { Batch, InMessage } from './artifacts';
-import { byDay, clock, dayLabel, dayOf, elapsed, shortDate, stamp, when } from './days';
+import { byDay, clock, dayLabel, dayOf, elapsed, shortDate, when } from './days';
 import { clearSentDraft, type Draft, draftOf, dropDraft, editDraft, hasContent, useDraft } from './drafts';
 import { hoverText } from './hover';
 import {
@@ -253,7 +253,8 @@ export function Preview({ chat, wake }: { chat: Chat; wake?: number }) {
     return (
       <span>
         <Clock className="mr-1 inline size-3 align-[-2px]" />
-        Wakes {stamp(wake, now)}
+        Wakes {dayOf(wake) === dayOf(now) ? '' : `${shortDate.format(wake)}, `}
+        {clock(wake)}
       </span>
     );
   if (chat.status === 'idle')

@@ -16,10 +16,6 @@ export function when(at: number, now = Date.now()) {
   return (thisYear ? shortDate : longDate).format(at);
 }
 
-// The time, with the date in front when it is not today.
-export const stamp = (at: number, now = Date.now()) =>
-  dayOf(at) === dayOf(now) ? clock(at) : `${shortDate.format(at)}, ${clock(at)}`;
-
 // Rows cut into days. Each day gets its own date pill in the chat.
 export function byDay<T extends { at: number }>(rows: T[]): T[][] {
   const days: T[][] = [];

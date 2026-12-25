@@ -10,7 +10,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { stamp } from './days';
+import { clock, dayOf, shortDate } from './days';
 import { markerPreview, markerWindow } from './scroll';
 import { request, useApp } from './store';
 import { Alert, IconButton, Ring } from './kit';
@@ -349,6 +349,8 @@ function JumpRail({
     </>
   );
 }
+
+const stamp = (at: number) => (dayOf(at) === dayOf(Date.now()) ? clock(at) : `${shortDate.format(at)}, ${clock(at)}`);
 
 // Phones have no room for the rail. A slim tab in the page's right padding opens a list of your messages instead.
 // Tap it or swipe left from it; picking a row jumps there and closes the list.
