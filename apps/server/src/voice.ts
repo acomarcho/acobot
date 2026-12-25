@@ -128,6 +128,8 @@ function configOf(model: Model, folder: string) {
 // The models are kept one at a time: each is a few hundred MB, and the take uses the picked one throughout.
 // What is kept is the load itself, off the main thread, so takes that need the model meanwhile wait for the same one.
 const loaded = new Map<string, Promise<InstanceType<typeof sherpa.OfflineRecognizer>>>();
+// No sentence can be heard without the model, unlike one that fails on its own.
+class ModelError extends Error {}
 const recognizerFor = (model: Model, folder: string) => {
   const cached = loaded.get(model.id);
   if (cached) return cached;
@@ -135,6 +137,9 @@ const recognizerFor = (model: Model, folder: string) => {
   const created = sherpa.OfflineRecognizer.createAsync({
     featConfig: { sampleRate: 16000, featureDim: model.kind === 'parakeet' ? 128 : 80 },
     modelConfig: configOf(model, folder),
+  }).catch(() => {
+    // The engine writes what is wrong with the files to the log, and says nothing useful here.
+    throw new ModelError(`${model.name} could not be loaded. Remove it in Settings and download it again.`);
   });
   loaded.set(model.id, created);
   // The next sentence tries a failed load again, unless the model was removed and is already loading anew.
@@ -355,8 +360,10 @@ export function openVoice({
         try {
           const words = await engine.transcribe(take.model, take.folder, samples);
           if (words) take.text = take.text ? `${take.text} ${words}` : words;
-        } catch {
+        } catch (err) {
+          console.error(`Dictation: ${(err as Error).message}`);
           // A sentence that cannot be decoded is dropped; the ones after it still arrive.
+          if (err instanceof ModelError) throw err;
         }
       }
     });
@@ -411,8 +418,11 @@ export function openVoice({
     if (!take) throw new Error('That take has ended.');
     take.detector.flush();
     decode(take);
-    await take.queue;
-    takes.delete(id);
+    try {
+      await take.queue;
+    } finally {
+      takes.delete(id);
+    }
     return take.text;
   };
 
