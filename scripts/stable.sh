@@ -15,7 +15,7 @@ name=acobot-stable
 dest="$HOME/$name"
 port="${ACOBOT_PORT:-5375}"
 
-rsync -a --delete --exclude node_modules --exclude .git --exclude dist --exclude logbooks --exclude mocks "$src/" "$dest/"
+rsync -a --delete --exclude node_modules --exclude .git --exclude dist --exclude logbooks "$src/" "$dest/"
 cd "$dest"
 pnpm install --frozen-lockfile
 pnpm build
