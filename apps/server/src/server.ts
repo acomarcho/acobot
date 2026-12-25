@@ -846,7 +846,10 @@ export function dropSilent(server: WebSocketServer, everyMs = 120000) {
 
 // Listens on localhost only. Tailscale sits in front of it.
 export async function startServer(port: number, deps: Deps) {
-  const websocket = { server: new WebSocketServer({ noServer: true }) };
+  // The chat list and long chats are large on a slow phone connection. ws only looks at the threshold when each
+  // message is compressed on its own.
+  const perMessageDeflate = { serverNoContextTakeover: true, threshold: 4096 };
+  const websocket = { server: new WebSocketServer({ noServer: true, perMessageDeflate }) };
   // The port comes first: creating the app marks chats that were busy as interrupted, and a second copy that finds
   // the port taken must not do that to the chats of the running one.
   let app: ReturnType<typeof createApp>['app'];
