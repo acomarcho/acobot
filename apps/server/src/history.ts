@@ -18,7 +18,8 @@ import { chats } from './schema.ts';
 import { readAutomationFields, type Automations } from './automations.ts';
 import type { Machines } from './machines.ts';
 import { GLOBAL, MAX_LINES, type Bots } from './bots.ts';
-import { groupTools, type Groups } from './groups.ts';
+import { groupTools } from './group-tools.ts';
+import type { Groups } from './groups.ts';
 import { z } from 'zod';
 
 const HITS = 10;

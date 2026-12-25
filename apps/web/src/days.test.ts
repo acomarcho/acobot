@@ -29,7 +29,6 @@ test('a day is called Today, Yesterday, or its date, with the year only when it 
   expect(dayLabel(on(OCT, 19, 23, 59), now)).toBe('Yesterday');
   expect(dayLabel(on(OCT, 19, 0, 0), now)).toBe('Yesterday');
   expect(dayLabel(on(OCT, 16), now)).toBe(date(on(OCT, 16)));
-  expect(dayLabel(on(OCT, 16), now)).not.toMatch(/2026/);
   expect(dayLabel(on(11, 31, 12, 0, 2025), now)).toBe(date(on(11, 31, 12, 0, 2025), 'numeric'));
   // Just after New Year, last night is still Yesterday, and a day last year has its year.
   const newYear = on(0, 1, 9, 0, 2027);

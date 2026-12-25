@@ -87,11 +87,10 @@ test('an update cut off halfway shows the older app, which stays whole', async (
   state.html = build(2);
   state.stuck = '/assets/index-2.js';
   vi.useFakeTimers();
-  const opened = get('/');
+  void get('/');
   await vi.advanceTimersByTimeAsync(2000);
   vi.useRealTimers();
   state.network = 'off';
-  void opened;
   expect(await get('/')).toBe(build(1));
   expect(await get('/assets/index-1.js', 'cors')).toBe('/assets/index-1.js');
   expect(kept.has('/assets/lazy-1.js')).toBe(true);

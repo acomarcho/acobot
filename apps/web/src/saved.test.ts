@@ -7,7 +7,6 @@ const rows = new Map<string, string>();
 vi.stubGlobal('localStorage', {
   getItem: (key: string) => rows.get(key) ?? null,
   setItem: (key: string, value: string) => void rows.set(key, value),
-  removeItem: (key: string) => void rows.delete(key),
 });
 const hello: Saved['hello'] = {
   type: 'hello',

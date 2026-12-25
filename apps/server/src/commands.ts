@@ -1,7 +1,7 @@
 import { CRON_HELP, ENGINES, parseCron, type Access, type Chat, type Machine, type Models } from '@acobot/shared';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
-import { groupTools } from './groups.ts';
+import { groupTools } from './group-tools.ts';
 
 const text = z.string().trim().min(1);
 const machine = text.optional().describe('Paired machine UUID or SSH alias. Omit for local.');

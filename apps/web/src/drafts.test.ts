@@ -51,13 +51,14 @@ test('several new chats not sent yet stay apart, the newest first, until one is 
   let page = await load();
   newDraft(page, 'draft-one', { text: 'fix the cart', botId: 'coding', access: 'full' });
   newDraft(page, 'draft-two', { text: 'new colors', model: 'opencode-go/kimi-k3.1-pro', reasoning: 'high' });
-  newDraft(page, 'draft-three', { text: 'write a post' });
+  newDraft(page, 'draft-three', { text: 'write a post', group: 'machine:cortex' });
   // A reply kept for a chat that already exists is not a chat not sent yet.
   page.editDraft('chat-a', { text: 'a reply for the chat on screen' });
   expect(page.draftRows(page.currentDrafts()).map(([id]) => id)).toEqual(['draft-three', 'draft-two', 'draft-one']);
 
   page = await load();
   expect(page.draftRows(page.currentDrafts()).map(([id]) => id)).toEqual(['draft-three', 'draft-two', 'draft-one']);
+  expect(page.draftOf('draft-three').group).toBe('machine:cortex');
   expect(page.draftOf('draft-two')).toEqual({
     text: 'new colors',
     uploads: [],
@@ -181,13 +182,4 @@ test('a file still uploading in this tab is not thrown away when another tab sav
   one.editDraft('uploading', { text: 'look at this too' });
   expect(one.draftOf('uploading').uploads).toEqual([{ key: 'u1', name: 'big.zip' }]);
   expect(one.draftOf('other').text).toBe('from the other tab');
-});
-
-test('a new chat not sent yet keeps the group it will start in after a reload', async () => {
-  let page = await load();
-  newDraft(page, 'grouped', { text: 'try a queue', group: 'machine:cortex' });
-  page = await load();
-  expect(page.draftRows(page.currentDrafts())).toEqual([
-    ['grouped', { text: 'try a queue', uploads: [], newChat: true, group: 'machine:cortex' }],
-  ]);
 });
