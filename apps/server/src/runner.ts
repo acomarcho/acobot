@@ -778,7 +778,7 @@ export function createRunner(
   // `body.model` must be one from models(), `body.reasoning` a level of it (or ''), and `body.botId` a bot.
   // `automationId` is the automation starting it.
   async function create(
-    body: Required<NewChat>,
+    body: Required<Omit<NewChat, 'group'>>,
     automationId: string | null = null,
     from?: string,
     groupId: string | null = null,

@@ -43,6 +43,7 @@ import {
   Pencil,
   Pin,
   PinOff,
+  Plus,
   RotateCw,
   Search,
   ShieldAlert,
@@ -103,7 +104,7 @@ import { request, type SidebarGroup, useApp, useBots, useChatModels, useModels }
 import { follows } from './scroll';
 import { components as shownComponents, shownPlugins } from './shown';
 import { fileUrl, isImage, uploadFile } from './upload';
-import { scoped, useOwner } from './machines';
+import { localId, scoped, useOwner } from './machines';
 import { useVoice } from './voice';
 import { tokens } from './usage';
 
@@ -266,17 +267,23 @@ export function Preview({ chat, wake }: { chat: Chat; wake?: number }) {
 const slot = 'grid size-7 shrink-0 place-items-center max-md:size-9';
 const rowText = 'flex min-h-6 items-center gap-1.5';
 
+// An open group shows the button for a new chat in it where a closed one shows its time and state: its chats are right
+// below and say that themselves. With a mouse, a closed one has the button on hover too.
 export function GroupRow({
   group,
   machine,
   expanded,
+  unsent,
   toggle,
+  onNew,
   children,
 }: {
   group: SidebarGroup;
   machine?: string;
   expanded: boolean;
+  unsent: boolean;
   toggle: () => void;
+  onNew: () => void;
   children: ReactNode;
 }) {
   const { name, members, updatedAt } = group;
@@ -284,28 +291,46 @@ export function GroupRow({
   const signs = members.map(signOf);
   const sign = URGENCY.find((x) => signs.includes(x));
   const Icon = expanded ? FolderOpen : Folder;
+  // The state stays in view next to it.
+  const onHover = `${sign ? 'right-6.5' : 'right-1'} opacity-0 group-has-focus-visible:opacity-100 pointer-fine:group-hover:opacity-100 pointer-coarse:hidden`;
   return (
     <div>
-      <button
-        className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-hover"
-        aria-expanded={expanded}
-        onClick={toggle}
-      >
-        <span className={`${slot} text-muted-foreground`}>
-          <Icon className="size-ico" />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className={rowText}>
-            <span className={`truncate text-sm ${unread ? 'font-semibold' : 'font-medium'}`}>{name}</span>
-            <span className="num text-2xs text-muted-foreground">{members.length}</span>
-            <span className="ml-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
-              {when(updatedAt)}
-              {sign && <Status is={sign} />}
-            </span>
+      <div className="group relative rounded-md hover:bg-hover">
+        <button
+          className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left"
+          aria-expanded={expanded}
+          onClick={toggle}
+        >
+          <span className={`${slot} text-muted-foreground`}>
+            <Icon className="size-ico" />
           </span>
-          {machine && <span className="block truncate text-xs text-muted-foreground">{machine}</span>}
-        </span>
-      </button>
+          <span className="min-w-0 flex-1">
+            <span className={`${rowText} ${expanded ? 'pr-8' : ''}`}>
+              <span className={`truncate text-sm ${unread ? 'font-semibold' : 'font-medium'}`}>{name}</span>
+              <span className="num text-2xs text-muted-foreground">{members.length}</span>
+              {!expanded && (
+                <span className="ml-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
+                  {unsent && (
+                    <Pencil role="img" aria-label="Unsent chat" data-tip="Unsent chat" className="size-3 shrink-0" />
+                  )}
+                  <span className="min-w-6 text-right group-has-focus-visible:invisible pointer-fine:group-hover:invisible">
+                    {when(updatedAt)}
+                  </span>
+                  {sign && <Status is={sign} />}
+                </span>
+              )}
+            </span>
+            {machine && <span className="block truncate text-xs text-muted-foreground">{machine}</span>}
+          </span>
+        </button>
+        <IconButton
+          icon={Plus}
+          label={`New chat in ${name}`}
+          data-tip="New chat in group"
+          onClick={onNew}
+          className={`absolute ${machine ? 'top-1.5 pointer-coarse:-top-0.5' : 'inset-y-0 my-auto'} size-6! rounded-sm! hover:bg-strong/60! pointer-coarse:size-ctl! ${expanded ? 'right-1 pointer-coarse:-right-0.5' : onHover}`}
+        />
+      </div>
       {expanded && <div className="ml-[21px] border-l border-border pl-1 max-md:ml-[25px]">{children}</div>}
     </div>
   );
@@ -1465,11 +1490,13 @@ const MENU_RETRY_MAX_MS = 15000;
 export function Composer({
   chat,
   draftId,
+  group,
   onCreated,
   onReply,
 }: {
   chat?: Chat;
   draftId: string;
+  group?: string;
   onCreated?: (id: string, fromDraft: string) => void;
   onReply?: () => void;
 }) {
@@ -1482,7 +1509,7 @@ export function Composer({
   const { engine: resolved, models, reload } = useChatModels(picked);
   const engine = resolved ?? 'opencode';
   const { text, uploads } = draft;
-  const edit = (patch: Partial<Draft>) => editDraft(draftId, chat ? patch : { ...patch, newChat: true });
+  const edit = (patch: Partial<Draft>) => editDraft(draftId, chat ? patch : { ...patch, newChat: true, group });
   // The access a new chat will start with, once picked. Until then, the server's default. What the pill shows is
   // what gets sent, even while the default is still loading.
   const access = chat?.access ?? draft.access ?? models?.defaultAccess ?? 'ask';
@@ -1621,6 +1648,7 @@ export function Composer({
               access,
               engine,
               botId: draft.botId,
+              group: group && localId(group),
               // Name the model once one (or a level) is picked; until then the chat starts on the server's default,
               // even when the list could not be loaded.
               ...(draft.model || draft.reasoning || speed ? { model, reasoning: draft.reasoning, speed } : {}),

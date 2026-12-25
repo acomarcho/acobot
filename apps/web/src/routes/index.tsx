@@ -44,14 +44,15 @@ import {
 } from '../ui';
 
 // `?c=` is the chat on screen, or `new` for a chat not started yet. `?d=` says which of those (`new` when the
-// address has none). `?t=automations` shows the Automations tab in the sidebar instead of the chats. `?a=` is the
-// artifact open next to the chat.
-type Search = { c?: string; t?: 'automations'; d?: string; m?: string; a?: string };
+// address has none), and `?g=` the group it will start in. `?t=automations` shows the Automations tab in the sidebar
+// instead of the chats. `?a=` is the artifact open next to the chat.
+type Search = { c?: string; t?: 'automations'; d?: string; g?: string; m?: string; a?: string };
 export const Route = createFileRoute('/')({
   validateSearch: (s: Record<string, unknown>): Search => ({
     c: typeof s.c === 'string' ? s.c : undefined,
     m: typeof s.m === 'string' && /^\d+:.+/.test(s.m) ? s.m : undefined,
     d: typeof s.d === 'string' ? s.d : undefined,
+    g: typeof s.g === 'string' ? s.g : undefined,
     t: s.t === 'automations' ? s.t : undefined,
     a: typeof s.a === 'string' ? s.a : undefined,
   }),
@@ -105,7 +106,7 @@ function ChatHeader({ chat, onDelete, onDetails }: { chat: Chat; onDelete: () =>
 // On phones the list is its own screen and a chat opens full screen.
 function Home() {
   const { chats, groups, wakes, automations, feed, machines, connected, online } = useApp();
-  const { c: open, d, t: tab, m: target, a: shown } = Route.useSearch();
+  const { c: open, d, g, t: tab, m: target, a: shown } = Route.useSearch();
   const nav = Route.useNavigate();
   const go = useCallback((id?: string) => void nav({ search: { c: id, t: tab } }), [nav, tab]);
   const latest = () => void nav({ search: { c: open, t: tab, a: shown }, replace: true });
@@ -115,8 +116,13 @@ function Home() {
   const owner = ownerOf(activeId);
   const unavailable = !!owner && !connected.includes(owner);
   const label = (id: string) => (id ? (machines.find((m) => m.id === id)?.host ?? 'Disconnected') : 'Local');
-  const openNew = (id: string = crypto.randomUUID(), replace = false) =>
-    void nav({ search: { c: 'new', d: id, t: tab }, replace });
+  const openNew = (id: string = crypto.randomUUID(), replace = false, group?: string) =>
+    void nav({ search: { c: 'new', d: id, g: group, t: tab }, replace });
+  // A group lives on one machine, and so does every chat in it.
+  const startIn = (group?: string, replace?: boolean) =>
+    openNew(scoped(ownerOf(group ?? ''), crypto.randomUUID()), replace, group);
+  // Where the new chat on screen will start. A group deleted meanwhile leaves it at the top level.
+  const newIn = open === 'new' ? groups.find((x) => x.id === g) : undefined;
   // A chat made on the new-chat screen takes its place in history, so Back goes to the thread list and not to
   // the empty screen the chat started from. If the person moved on to another screen while the chat was being
   // made, it only appears in the list; it does not pull them back.
@@ -192,7 +198,7 @@ function Home() {
   const boxId = chat?.id ?? draftId;
   const { dark, setDark } = useTheme();
   const showTab = (t: typeof tab) =>
-    void nav({ search: { c: open, d: open === 'new' ? draftId : undefined, t, m: target, a: shown } });
+    void nav({ search: { c: open, d: open === 'new' ? draftId : undefined, g, t, m: target, a: shown } });
   // From the search. A phone has room for the list or the chat, not for both.
   const findTab = (t: typeof tab) =>
     matchMedia('(min-width: 768px)').matches ? showTab(t) : void nav({ search: { t } });
@@ -224,7 +230,8 @@ function Home() {
 
   const [expanded, setExpanded] = useState<string[]>([]);
   const [collapsed, setCollapsed] = useState<{ chat: string; group: string }>();
-  if (collapsed && (collapsed.chat !== open || collapsed.group !== chat?.groupId)) setCollapsed(undefined);
+  const activeGroup = newIn?.id ?? chat?.groupId;
+  if (collapsed && (collapsed.chat !== activeId || collapsed.group !== activeGroup)) setCollapsed(undefined);
   const { pinned, recent } = chatSections(chats, groups);
   const row = (x: Chat) => (
     <Row
@@ -238,9 +245,25 @@ function Home() {
       onDelete={setDeleting}
     />
   );
+  const loose = drafts.filter(([, draft]) => !groups.some((x) => x.id === draft.group));
+  const draftRow = ([id, draft]: (typeof drafts)[number]) => (
+    <DraftRow
+      key={id}
+      draft={draft}
+      machine={ownerOf(id) ? label(ownerOf(id)) : undefined}
+      active={open === 'new' && draftId === id}
+      onClick={() => openNew(id, false, draft.group)}
+      onDiscard={() => {
+        dropDraft(id);
+        // Throwing away the one on screen leaves a fresh, empty one, in place of the one thrown away.
+        if (open === 'new' && draftId === id) startIn(newIn?.id, true);
+      }}
+    />
+  );
   const entry = (x: Chat | SidebarGroup) => {
     if (!('members' in x)) return row(x);
-    const active = chat && chat.groupId === x.id;
+    const active = activeGroup === x.id;
+    const unsent = drafts.filter(([, draft]) => draft.group === x.id);
     const shown = (active && !collapsed) || expanded.includes(x.id);
     return (
       <GroupRow
@@ -248,11 +271,14 @@ function Home() {
         group={x}
         machine={ownerOf(x.id) ? label(ownerOf(x.id)) : undefined}
         expanded={shown}
+        unsent={unsent.length > 0}
+        onNew={() => startIn(x.id)}
         toggle={() => {
-          if (active) setCollapsed(shown ? { chat: chat.id, group: x.id } : undefined);
+          if (active) setCollapsed(shown ? { chat: activeId, group: x.id } : undefined);
           setExpanded((ids) => (shown ? ids.filter((id) => id !== x.id) : [...ids, x.id]));
         }}
       >
+        {shown && unsent.map(draftRow)}
         {shown && x.members.map(row)}
       </GroupRow>
     );
@@ -305,23 +331,10 @@ function Home() {
               <>
                 <h2 className={heading}>Pinned</h2>
                 {pinned.map(entry)}
-                {(drafts.length > 0 || recent.length > 0) && <h2 className={heading}>Recent</h2>}
+                {(loose.length > 0 || recent.length > 0) && <h2 className={heading}>Recent</h2>}
               </>
             )}
-            {drafts.map(([id, draft]) => (
-              <DraftRow
-                key={id}
-                draft={draft}
-                machine={ownerOf(id) ? label(ownerOf(id)) : undefined}
-                active={open === 'new' && draftId === id}
-                onClick={() => openNew(id)}
-                onDiscard={() => {
-                  dropDraft(id);
-                  // Throwing away the one on screen leaves a fresh, empty one, in place of the one thrown away.
-                  if (open === 'new' && draftId === id) openNew(undefined, true);
-                }}
-              />
-            ))}
+            {loose.map(draftRow)}
             {recent.map(entry)}
             {!chats.length && !groups.length && !drafts.length && (
               <div className="flex flex-col items-center gap-4 px-4 pt-16 text-sm text-muted-foreground">
@@ -350,11 +363,17 @@ function Home() {
               {chat ? (
                 <ChatHeader key={chat.id} chat={chat} onDelete={() => setDeleting(chat)} onDetails={toggleDetails} />
               ) : (
-                <span className="flex-1 truncate px-1.5 text-sm font-medium">
-                  {open === 'new' ? 'New chat' : 'acobot'}
+                <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 text-sm font-medium">
+                  {newIn && (
+                    <>
+                      <span className="truncate font-normal text-muted-foreground">{newIn.name}</span>
+                      <span className="font-normal text-strong">/</span>
+                    </>
+                  )}
+                  <span className="shrink-0">{open === 'new' ? 'New chat' : 'acobot'}</span>
                 </span>
               )}
-              {open === 'new' && (machines.length > 0 || owner) ? (
+              {open === 'new' && !newIn && (machines.length > 0 || owner) ? (
                 <span data-tip={pinnedByFiles ? 'Remove attachments to change machines' : undefined}>
                   <Picker
                     label="Run on"
@@ -382,7 +401,9 @@ function Home() {
                 </span>
               ) : (
                 owner && (
-                  <span className="flex max-w-32 items-center gap-1.5 text-xs text-muted-foreground">
+                  <span
+                    className={`flex max-w-32 items-center gap-1.5 text-xs text-muted-foreground ${newIn ? 'max-md:hidden' : ''}`}
+                  >
                     <Monitor className="size-3.5 shrink-0" />
                     <span className="truncate">{label(owner)}</span>
                   </span>
@@ -457,6 +478,7 @@ function Home() {
                     key={boxId}
                     chat={chat}
                     draftId={boxId}
+                    group={newIn?.id}
                     onCreated={started}
                     onReply={target ? latest : undefined}
                   />

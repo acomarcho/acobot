@@ -154,6 +154,7 @@ export type NewChat = NewMessage & {
   model?: string;
   reasoning?: string;
   botId?: string;
+  group?: string;
 };
 
 // A bot: a name and a prompt (its character) that starts every chat it is in. `memory` is the folder of Markdown

@@ -243,7 +243,9 @@ test('a group shows the most urgent sign in it, and only that one', () => {
       <GroupRow
         group={{ ...group, members: members.map((x) => ({ ...chat, status: 'idle', ...x })) }}
         expanded={false}
+        unsent={false}
         toggle={() => {}}
+        onNew={() => {}}
       >
         {null}
       </GroupRow>,

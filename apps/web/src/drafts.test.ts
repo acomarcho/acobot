@@ -182,3 +182,12 @@ test('a file still uploading in this tab is not thrown away when another tab sav
   expect(one.draftOf('uploading').uploads).toEqual([{ key: 'u1', name: 'big.zip' }]);
   expect(one.draftOf('other').text).toBe('from the other tab');
 });
+
+test('a new chat not sent yet keeps the group it will start in after a reload', async () => {
+  let page = await load();
+  newDraft(page, 'grouped', { text: 'try a queue', group: 'machine:cortex' });
+  page = await load();
+  expect(page.draftRows(page.currentDrafts())).toEqual([
+    ['grouped', { text: 'try a queue', uploads: [], newChat: true, group: 'machine:cortex' }],
+  ]);
+});
