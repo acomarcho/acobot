@@ -72,17 +72,15 @@ const subscribe = (listener: () => void) => {
 };
 
 // Takes over what other tabs saved, also that a draft was sent or thrown away there. What only this tab has stays: a
-// file still uploading, a draft with only a pick, and what could not be saved.
+// file still uploading, what was picked, and what could not be saved.
 const sync = () => {
   const next = load();
   for (const id of unsaved) delete next[id];
   for (const [id, draft] of Object.entries(drafts)) {
-    const uploads = draft.uploads.filter((u) => !u.ref);
-    if (unsaved.has(id)) next[id] = draft;
-    else if (uploads.length || !hasContent(draft)) {
-      const saved = next[id] ?? { ...draft, ...EMPTY };
-      next[id] = { ...saved, uploads: [...saved.uploads, ...uploads] };
-    }
+    const saved = next[id] ?? { ...draft, ...EMPTY };
+    next[id] = unsaved.has(id)
+      ? draft
+      : { ...saved, uploads: [...saved.uploads, ...draft.uploads.filter((u) => !u.ref)] };
   }
   drafts = next;
 };
@@ -110,6 +108,7 @@ export const dropDraft = (id: string) => {
 // The server took the message. Take its words and files out of the box, and keep whatever was typed or attached
 // while the request was in flight: that belongs to the next message.
 export const clearSentDraft = (id: string, sent: { text: string; files: string[] }) => {
+  sync();
   const draft = draftOf(id);
   const typed = draft.text;
   const at = typed.indexOf(sent.text);
@@ -121,6 +120,7 @@ export const clearSentDraft = (id: string, sent: { text: string; files: string[]
 
 // An upload ended, with a `ref` when the server took the file. Its draft may have moved to the chat it started meanwhile.
 export const endUpload = (key: string, ref?: FileRef) => {
+  sync();
   for (const [id, { uploads }] of Object.entries(drafts))
     if (uploads.some((u) => u.key === key))
       editDraft(id, { uploads: uploads.flatMap((u) => (u.key !== key ? [u] : ref ? [{ ...u, ref }] : [])) });

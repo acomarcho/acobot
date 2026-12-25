@@ -226,6 +226,31 @@ test('a new chat picked again in another tab takes all of its picks', async () =
   expect(one.draftOf('new').model).toBeUndefined();
 });
 
+test('a send or an upload that ends here first reads what another tab did to the draft', async () => {
+  const one = await load();
+  one.editDraft('sent', { text: 'hello' });
+  one.editDraft('files', { text: 'look', uploads: [{ key: 'u1', name: 'cat.png', ref: file }] });
+  const two = await load();
+  one.editDraft('files', { uploads: [...one.draftOf('files').uploads, { key: 'u2', name: 'big.zip' }] });
+  two.editDraft('sent', { text: 'hello and more' });
+  two.dropDraft('files');
+  // Both end before this tab hears of it.
+  one.clearSentDraft('sent', { text: 'hello', files: [] });
+  one.endUpload('u2', { ...file, id: 'u2' });
+  expect(one.draftOf('sent').text.trim()).toBe('and more');
+  expect(one.draftOf('files').uploads.map((u) => u.key)).toEqual(['u2']);
+});
+
+test('emptying the box in one tab keeps what was picked for the chat in the other', async () => {
+  const one = await load();
+  newDraft(one, 'new-chat', { text: 'hi', engine: 'codex', access: 'full' });
+  const two = await load();
+  one.editDraft('new-chat', { text: '' });
+  two.told();
+  two.editDraft('new-chat', { text: 'again' });
+  expect(two.draftOf('new-chat')).toMatchObject({ text: 'again', engine: 'codex', access: 'full', newChat: true });
+});
+
 test('what another tab saved is kept, so this tab does not undo it with its next save', async () => {
   const one = await load();
   one.editDraft('in-one', { text: 'typed in the first tab' });
