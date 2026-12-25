@@ -79,24 +79,30 @@ export async function startOpencode(bin: string, cwd: string): Promise<Opencode>
   const exited = new Promise<number | null>((resolve) => child.once('exit', resolve));
   child.stderr.on('data', (chunk) => process.stderr.write(`[opencode] ${chunk}`));
 
-  const url = await new Promise<string>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('OpenCode did not start in time.')), READY_TIMEOUT);
-    child.once('error', (err) => {
-      clearTimeout(timer);
-      reject(err);
+  try {
+    const url = await new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('OpenCode did not start in time.')), READY_TIMEOUT);
+      child.once('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      void exited.then((code) => {
+        clearTimeout(timer);
+        reject(new Error(`OpenCode exited with code ${code} before it was ready.`));
+      });
+      createInterface({ input: child.stdout }).on('line', (line) => {
+        const found = /listening on (http\S+)/i.exec(line);
+        if (!found) return;
+        clearTimeout(timer);
+        resolve(found[1]);
+      });
     });
-    void exited.then((code) => {
-      clearTimeout(timer);
-      reject(new Error(`OpenCode exited with code ${code} before it was ready.`));
-    });
-    createInterface({ input: child.stdout }).on('line', (line) => {
-      const found = /listening on (http\S+)/i.exec(line);
-      if (!found) return;
-      clearTimeout(timer);
-      resolve(found[1]);
-    });
-  });
-  const api = connect(url, password, cwd);
-  await api.client.server.info();
-  return { ...api, exited, stop: () => child.kill() };
+    const api = connect(url, password, cwd);
+    await api.client.server.info();
+    return { ...api, exited, stop: () => child.kill() };
+  } catch (err) {
+    // It can still be running, and nobody else could stop it.
+    child.kill();
+    throw err;
+  }
 }
