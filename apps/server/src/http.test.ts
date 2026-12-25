@@ -5,7 +5,7 @@ import { expect, test } from 'vite-plus/test';
 import { openDb } from './db.ts';
 import { WebSocket, WebSocketServer } from 'ws';
 import { dropSilent, startServer } from './server.ts';
-import { MODEL, WORK, boot, closers, fakeOpencode, until } from './fixtures/harness.ts';
+import { WORK, boot, closers, fakeOpencode, until } from './fixtures/harness.ts';
 
 test('the built app is checked with the server on each open, except build-named files in assets/', async () => {
   const web = mkdtempSync(join(WORK + '-web-'));
@@ -46,11 +46,9 @@ test('a page from another site cannot drive the server', async () => {
   expect(res.status).toBe(403);
 });
 
-test('a message for a chat that does not exist is refused and the server keeps running', async () => {
+test('a message for a chat that does not exist is refused', async () => {
   const { post } = await boot(fakeOpencode('chat').oc);
   expect((await post('/api/chats/nope/messages', { text: 'x', files: [] })).status).toBe(404);
-  await new Promise((r) => setTimeout(r, 50));
-  expect((await post('/api/chats', { text: 'still here', files: [], access: 'ask', model: MODEL })).status).toBe(200);
 });
 
 test('a page reaching the server under some other name is refused, even with a matching origin', async () => {

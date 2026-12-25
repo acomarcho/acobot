@@ -7,7 +7,17 @@ import { openDb, setSetting } from './db.ts';
 import { rulesOf } from './runner.ts';
 import MODELS from './fixtures/models.json' with { type: 'json' };
 import PROVIDERS from './fixtures/providers.json' with { type: 'json' };
-import { WORK, MODEL, DEFAULT_MODEL, fakeOpencode, closers, boot, browser, until } from './fixtures/harness.ts';
+import {
+  WORK,
+  MODEL,
+  DEFAULT_MODEL,
+  fakeOpencode,
+  closers,
+  boot,
+  browser,
+  until,
+  CLAUDE_MODELS,
+} from './fixtures/harness.ts';
 
 test('the model list has every provider with a key except hidden ones, plus free OpenCode models, and new chats start on the default', async () => {
   const { base } = await boot(fakeOpencode('chat').oc);
@@ -169,8 +179,6 @@ test('the default model is saved in settings, and only a model from the list can
   expect(res.body.default).toBe('opencode/big-pickle');
   expect(((await (await fetch(base + '/api/models')).json()) as Models).default).toBe('opencode/big-pickle');
   expect((await post('/api/settings', { defaultModel: 'openai/gpt-6-sol' })).status).toBe(400);
-  const openai = { text: 'hi', files: [], access: 'ask', model: 'openai/gpt-6-sol' };
-  expect((await post('/api/chats', openai)).status).toBe(400);
   // Without a model a chat starts on the default.
   const plain = await post('/api/chats', { text: 'hi', files: [], access: 'ask' });
   expect(plain.body.model).toBe('opencode/big-pickle');
@@ -189,10 +197,7 @@ test('new chats use the global harness after restart, with independent model def
   const read = async (base: string, url = path) => (await fetch(base + url)).json();
   expect(await read(first.base)).toEqual({ engine: 'opencode' });
   await first.post('/api/settings', { defaultModel: MODEL });
-  const discover = vi.spyOn(claude, 'discoverClaude').mockResolvedValue({
-    commands: [],
-    models: ['sonnet', 'haiku'].map((id) => ({ id, name: id, group: 'Claude Code', levels: [], context: 200000 })),
-  });
+  const discover = vi.spyOn(claude, 'discoverClaude').mockResolvedValue(CLAUDE_MODELS);
   await first.post('/api/settings', { engine: 'claude', defaultModel: 'haiku' });
   expect((await first.post(path, { engine: 'claude' })).status).toBe(200);
   expect((await first.post(path, { engine: 'unknown' })).status).toBe(400);

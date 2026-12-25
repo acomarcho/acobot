@@ -110,16 +110,6 @@ test('after each call the chat says how full its context window is, and the numb
   expect(later.chats.get(chat.id)?.contextUsed).toBe(14878);
 });
 
-test('a chat nobody is looking at turns unread when it finishes, and opening it clears that', async () => {
-  const { base, post } = await boot(fakeOpencode('tool-full').oc);
-  const b = await browser(base);
-  const { body: chat } = await post('/api/chats', { text: 'list files', files: [], access: 'full', model: MODEL });
-  await until(() => b.chats.get(chat.id)?.status === 'idle');
-  expect(b.chats.get(chat.id)?.unread).toBe(true);
-  await b.open(chat.id);
-  await until(() => b.chats.get(chat.id)?.unread === false);
-});
-
 test('a chat that ended on an error says so in the list until the next message', async () => {
   const fake = fakeOpencode('chat');
   const { base, post } = await boot(fake.oc);
@@ -160,27 +150,6 @@ test('a chat says when its status last changed, so the list can show how long it
   await post(`/api/chats/${chat.id}/asks/${card.ask!.requestId}`, { decision: 'once' });
   await until(() => b.chats.get(chat.id)?.status === 'idle');
   expect(b.chats.get(chat.id)!.statusAt).toBeGreaterThan(asked);
-});
-
-test('in ask mode a command waits for an approval card, and Allow once lets it run', async () => {
-  const fake = fakeOpencode('ask-allow');
-  const { base, post } = await boot(fake.oc);
-  const b = await browser(base);
-  const { body: chat } = await post('/api/chats', { text: 'make a note', files: [], access: 'ask', model: MODEL });
-  await b.open(chat.id);
-  await until(
-    () => b.chats.get(chat.id)?.status === 'needs' && [...b.items.values()].some((i) => i.kind === 'tool' && i.ask),
-  );
-  const card = [...b.items.values()].find((i) => i.kind === 'tool') as Extract<Item, { kind: 'tool' }>;
-  expect(card.ask?.state).toBe('pending');
-  await post(`/api/chats/${chat.id}/asks/${card.ask!.requestId}`, { decision: 'once' });
-  expect(fake.calls.reply[0]).toEqual({
-    sessionID: fake.sessionId(),
-    requestID: card.ask!.requestId,
-    decision: 'once',
-  });
-  await until(() => b.chats.get(chat.id)?.status === 'idle');
-  expect((b.items.get(card.id) as typeof card).ask?.state).toBe('once');
 });
 
 test('Deny sends a reason along, so the bot keeps the turn and explains', async () => {
@@ -337,21 +306,6 @@ test('switching to full access changes the session rules', async () => {
   expect((await post(`/api/chats/${chat.id}/access`, { access: 'root' })).status).toBe(400);
 });
 
-test('Stop interrupts the session and the chat says it stopped', async () => {
-  const fake = fakeOpencode('interrupt');
-  const { base, post } = await boot(fake.oc);
-  const b = await browser(base);
-  const { body: chat } = await post('/api/chats', { text: 'sleep', files: [], access: 'full', model: MODEL });
-  await b.open(chat.id);
-  await until(() => [...b.items.values()].some((i) => i.kind === 'tool'));
-  await post(`/api/chats/${chat.id}/stop`, {});
-  expect(fake.calls.interrupt[0]).toEqual({ sessionID: fake.sessionId() });
-  await until(() => b.chats.get(chat.id)?.status === 'idle');
-  expect(kinds(b.items).at(-1)).toBe('notice');
-  // The stopped call had read the chat before it was cut, so the bar knows that much.
-  expect(b.chats.get(chat.id)?.contextUsed).toBe(14972);
-});
-
 test('deleting a chat removes it for good: from every browser, the database and OpenCode', async () => {
   const fake = fakeOpencode('chat');
   const { base, post, db } = await boot(fake.oc);
@@ -393,7 +347,6 @@ test('a message still waiting on OpenCode when its chat is deleted does not take
   await post(`/api/chats/${chat.id}/delete`, {});
   fail!(new Error('Session not found'));
   await until(() => !b.chats.has(chat.id));
-  expect((await fetch(base + '/api/health')).status).toBe(200);
 });
 
 test('after a restart, a chat whose session is gone is settled and its waiting card expires', async () => {

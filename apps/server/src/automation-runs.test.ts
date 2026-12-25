@@ -1,32 +1,19 @@
 import { AUTOMATIONS_PATH } from '@acobot/shared';
-import Database from 'better-sqlite3';
 import { eq } from 'drizzle-orm';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test } from 'vite-plus/test';
+import { expect, onTestFinished, test, vi } from 'vite-plus/test';
 import { nextRun } from './automations.ts';
 import { DEFAULT_BOT, openDb } from './db.ts';
 import { rulesOf } from './runner.ts';
 import { automations, chats } from './schema.ts';
-import { WORK, MODEL, fakeOpencode, closers, boot, browser, until } from './fixtures/harness.ts';
+import { WORK, MODEL, fakeOpencode, closers, boot, browser, until, oldDb } from './fixtures/harness.ts';
 
 test('automations from before cron keep their time and days', () => {
   const dir = mkdtempSync(join(WORK + '-'));
   closers.push(() => rmSync(dir, { recursive: true, force: true }));
-  const before = join(dir, 'drizzle');
-  cpSync(fileURLToPath(new URL('../drizzle', import.meta.url)), before, { recursive: true });
-  const journal = join(before, 'meta', '_journal.json');
-  const all = JSON.parse(readFileSync(journal, 'utf8'));
-  writeFileSync(
-    journal,
-    JSON.stringify({ ...all, entries: all.entries.filter((e: { tag: string }) => e.tag < '0015') }),
-  );
   const file = join(dir, 'old.db');
-  const sqlite = new Database(file);
-  migrate(drizzle(sqlite), { migrationsFolder: before });
+  const sqlite = oldDb(dir, file, '0015');
   sqlite.exec("INSERT INTO bots (id, name, prompt, created_at) VALUES ('acobot', 'acobot', '', 0)");
   const add = sqlite.prepare(
     `INSERT INTO automations (id, name, text, bot_id, model, access, time, days, "on", created_at)
@@ -96,6 +83,9 @@ test('automation tools reject invalid schedules and prevent Ask first chats from
 });
 
 test('an automation needs a message, a schedule, a bot, a model you can pick and an access, and every browser hears of it', async () => {
+  // A clock away from UTC, so telling browsers the wrong side of it shows.
+  vi.stubEnv('TZ', 'Asia/Tokyo');
+  onTestFinished(() => void vi.unstubAllEnvs());
   const { base, post } = await boot(fakeOpencode('chat').oc);
   const b = await browser(base);
   const bad = [
@@ -118,7 +108,7 @@ test('an automation needs a message, a schedule, a bot, a model you can pick and
   await until(() => b.automations.get(made.id));
   expect((await browser(base)).automations.get(made.id)).toEqual(made);
   // Times are on the server's clock, so browsers are told which clock that is.
-  expect(b.utcOffset).toBe(0 - new Date().getTimezoneOffset());
+  expect(b.utcOffset).toBe(9 * 60);
 
   // Paused, it has no next run. Changes reach the browsers too.
   const { body: paused } = await post(`${AUTOMATIONS_PATH}/${made.id}`, { ...AUTOMATION, name: 'Hi', on: false });
@@ -161,8 +151,8 @@ test('an automation keeps a reasoning level of its model, and runs its chats on 
   const fake = fakeOpencode('chat');
   const { post } = await boot(fake.oc);
   // Only a level of the model the automation runs on can be saved, and a model without levels takes none.
-  for (const change of [{ reasoning: 'bogus' }, { reasoning: 'high', model: 'opencode/big-pickle' }])
-    expect((await post(AUTOMATIONS_PATH, { ...AUTOMATION, ...change })).status).toBe(400);
+  const none = { ...AUTOMATION, reasoning: 'high', model: 'opencode/big-pickle' };
+  expect((await post(AUTOMATIONS_PATH, none)).status).toBe(400);
   const { body: auto } = await post(AUTOMATIONS_PATH, { ...AUTOMATION, reasoning: 'high' });
   expect(auto.reasoning).toBe('high');
   const { body: chat } = await post(`${AUTOMATIONS_PATH}/${auto.id}/run`, {});

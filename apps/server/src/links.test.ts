@@ -234,10 +234,16 @@ test('paired browser approvals resume only the owner and opening a finished chat
   const card = [...b.items.values()].find((i) => i.kind === 'tool' && i.ask) as Extract<Item, { kind: 'tool' }>;
   expect(card.ask?.state).toBe('pending');
   await vm.post(`${vm.remote}/api/chats/${chat.id}/asks/${card.ask!.requestId}`, { decision: 'once' });
-  expect(work.engine.calls.reply[0]).toMatchObject({ sessionID: work.engine.sessionId(), decision: 'once' });
+  expect(work.engine.calls.reply[0]).toEqual({
+    sessionID: work.engine.sessionId(),
+    requestID: card.ask!.requestId,
+    decision: 'once',
+  });
   expect(vm.engine.calls.reply).toBeUndefined();
   await until(() => b.chats.get(chat.id)?.status === 'idle');
   expect((b.items.get(card.id) as typeof card).ask?.state).toBe('once');
+  // It was on screen when it finished.
+  expect(b.chats.get(chat.id)?.unread).toBe(false);
 });
 
 test('paired browser stop interrupts only the target session and streams the result', async () => {

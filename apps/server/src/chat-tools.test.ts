@@ -1,14 +1,12 @@
-import Database from 'better-sqlite3';
-import { chmodSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { join } from 'node:path';
 import { expect, test, vi } from 'vite-plus/test';
 import * as claude from './claude.ts';
 import { DEFAULT_BOT, loadItems, openDb, saveItem, setSetting, type Db } from './db.ts';
 import { bots as botsTable, chats } from './schema.ts';
-import { WORK, MODEL, fakeOpencode, closers, boot, browser, until } from './fixtures/harness.ts';
+import { WORK, MODEL, fakeOpencode, closers, boot, browser, until, oldDb, CLAUDE_MODELS } from './fixtures/harness.ts';
 
 test('start_chat switches from OpenCode to the saved Claude model and keeps access', async ({ onTestFinished }) => {
   onTestFinished(() => {
@@ -18,10 +16,7 @@ test('start_chat switches from OpenCode to the saved Claude model and keeps acce
   const send = vi.fn();
   vi.spyOn(claude, 'createClaude').mockImplementationOnce((...args) => ({ ...create(...args), send }));
   vi.spyOn(claude, 'claudeText').mockResolvedValueOnce('Review');
-  vi.spyOn(claude, 'discoverClaude').mockResolvedValue({
-    commands: [],
-    models: ['sonnet', 'haiku'].map((id) => ({ id, name: id, group: 'Claude Code', levels: [], context: 200000 })),
-  });
+  vi.spyOn(claude, 'discoverClaude').mockResolvedValue(CLAUDE_MODELS);
   const fake = fakeOpencode('chat');
   const { post, db } = await boot(fake.oc);
   setSetting(db, 'claudeModel', 'haiku');
@@ -227,17 +222,8 @@ test('a bot can search its other chats, commands and their output too, and read 
 test('chats from before search came in are searchable, by the newest copy of each item', async () => {
   const dir = mkdtempSync(join(WORK + '-'));
   closers.push(() => rmSync(dir, { recursive: true, force: true }));
-  const before = join(dir, 'drizzle');
-  cpSync(fileURLToPath(new URL('../drizzle', import.meta.url)), before, { recursive: true });
-  const journal = join(before, 'meta', '_journal.json');
-  const all = JSON.parse(readFileSync(journal, 'utf8'));
-  writeFileSync(
-    journal,
-    JSON.stringify({ ...all, entries: all.entries.filter((e: { tag: string }) => e.tag < '0007') }),
-  );
   const file = join(dir, 'old.db');
-  const old = drizzle(new Database(file));
-  migrate(old, { migrationsFolder: before });
+  const old = drizzle(oldDb(dir, file, '0007'));
   old
     .insert(botsTable)
     .values({ ...DEFAULT_BOT, createdAt: 0 })

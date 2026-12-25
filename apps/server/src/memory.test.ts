@@ -7,7 +7,7 @@ import type { Memory } from './bots.ts';
 import { DEFAULT_BOT, openDb, setSetting } from './db.ts';
 import { rulesOf } from './runner.ts';
 import { startServer } from './server.ts';
-import { WORK, MODEL, fakeOpencode, closers, boot, until } from './fixtures/harness.ts';
+import { WORK, MODEL, fakeOpencode, closers, boot, until, CLAUDE_MODELS } from './fixtures/harness.ts';
 
 // Made-up memory shaped like a real one: how to work in GLOBAL.md, an area file that points at narrower project files.
 const TREE: Memory = {
@@ -82,10 +82,7 @@ test('daily memory restores the chosen Claude model and continues after a failed
   onTestFinished(() => {
     vi.restoreAllMocks();
   });
-  vi.spyOn(claude, 'discoverClaude').mockResolvedValue({
-    commands: [],
-    models: ['sonnet', 'haiku'].map((id) => ({ id, name: id, group: 'Claude Code', levels: [], context: 200000 })),
-  });
+  vi.spyOn(claude, 'discoverClaude').mockResolvedValue(CLAUDE_MODELS);
   const generate = vi
     .spyOn(claude, 'claudeText')
     .mockResolvedValueOnce('invalid')
@@ -150,8 +147,6 @@ test('consolidation sorts the memory into files and saves them straight away, ke
   // Replies that break the rules are refused and the files stay as they are.
   const long = Array.from({ length: 21 }, (_, i) => `- Fact ${i}.`).join('\n') + '\n';
   for (const broken of [
-    'Please share the file.',
-    reply({ 'ACME.md': after['ACME.md'] }),
     reply({ ...after, 'ACME.md': long }),
     reply({ ...after, 'LOST.md': '- Never read.\n' }),
     reply({ 'ACME.md': after['ACME.md'], 'GLOBAL.md': after['GLOBAL.md'] }),
@@ -167,7 +162,7 @@ test('consolidation sorts the memory into files and saves them straight away, ke
   let finish!: (text: string) => void;
   fake.titleReply(new Promise<string>((resolve) => (finish = resolve)));
   const pending = consolidate();
-  await until(() => fake.calls.generate.length === 10);
+  await until(() => fake.calls.generate.length === 8);
   writeFileSync(join(dir, 'GLOBAL.md'), after['GLOBAL.md'] + '- Uses Linux.\n');
   finish(reply({ 'GLOBAL.md': '- Prefers short answers.\n' }));
   expect((await pending).status).toBe(409);

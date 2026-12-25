@@ -1,16 +1,11 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { Streamdown } from 'streamdown';
 import { expect, test } from 'vite-plus/test';
 
 Object.assign(globalThis, { location: new URL('https://acobot.test') });
-const { components, shownPlugins, ShownFile } = await import('./shown');
+const { ShownFile } = await import('./shown');
+const { Markdown } = await import('./ui');
 
-const draw = (text: string) =>
-  renderToStaticMarkup(
-    <Streamdown rehypePlugins={shownPlugins()} components={components}>
-      {text}
-    </Streamdown>,
-  );
+const draw = (text: string) => renderToStaticMarkup(<Markdown text={text} />);
 
 test('an image path in a reply points at the shown route and keeps the preview', () => {
   const html = draw('![Revenue chart](out/revenue.png)');

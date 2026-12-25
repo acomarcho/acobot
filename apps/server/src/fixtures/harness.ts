@@ -1,6 +1,10 @@
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 // The real server on a free port, with a stand-in for OpenCode that plays recordings back. Shared by the server tests.
 import { type Artifact, type Automation, type Chat, type Item, type ServerEvent } from '@acobot/shared';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import type { ClientMcpTool } from '@opencode/client/mcp';
 import { afterEach, expect } from 'vite-plus/test';
@@ -22,6 +26,10 @@ export const WORK = join(process.env.HOME!, 'acobot-work', 'test');
 // A model the recorded list has, with reasoning levels. OpenCode's recorded default is separate: it changes with the
 // account, so tests that need it take it from the recording.
 export const MODEL = 'opencode-go/kimi-k3.1-pro';
+export const CLAUDE_MODELS = {
+  commands: [],
+  models: ['sonnet', 'haiku'].map((id) => ({ id, name: id, group: 'Claude Code', levels: [], context: 200000 })),
+};
 export const DEFAULT_MODEL = `${MODELS.default.providerID}/${MODELS.default.id}`;
 
 // The call that lets each part of a recording play: what we did right before it, mapped to the client call.
@@ -321,3 +329,15 @@ export async function withPhone(recording: string) {
 
 // Long enough for a note that should not come to have come.
 export const settle = () => new Promise((r) => setTimeout(r, 150));
+
+// A database from before one migration, with the ones before it applied.
+export function oldDb(dir: string, file: string, tag: string) {
+  const migrationsFolder = join(dir, 'drizzle');
+  cpSync(fileURLToPath(new URL('../../drizzle', import.meta.url)), migrationsFolder, { recursive: true });
+  const journal = join(migrationsFolder, 'meta', '_journal.json');
+  const all = JSON.parse(readFileSync(journal, 'utf8'));
+  writeFileSync(journal, JSON.stringify({ ...all, entries: all.entries.filter((e: { tag: string }) => e.tag < tag) }));
+  const sqlite = new Database(file);
+  migrate(drizzle(sqlite), { migrationsFolder });
+  return sqlite;
+}

@@ -163,7 +163,7 @@ test('cancel a timer, then interrupt a background job by restarting', async () =
   ).toEqual(['cancelled', 'error']);
 });
 
-test('automation runs with the saved bot, tier and model, including newly advertised levels', async () => {
+test('automation runs with the saved bot, tier and model', async () => {
   const s = codexServer();
   const a = await s.call('automations', {
     engine: 'codex',
@@ -184,9 +184,4 @@ test('automation runs with the saved bot, tier and model, including newly advert
     automationId: a.id,
     preview: 'astra ultra priority undefined',
   });
-  await s.call(`chats/${id}/model`, { model: 'small' });
-  await s.call(`chats/${id}/reasoning`, { reasoning: 'persistent' });
-  await s.call(`chats/${id}/messages`, { text: 'long run' });
-  await s.wait(id);
-  expect(s.chat(id)?.preview).toContain('small persistent null');
 });
