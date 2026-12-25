@@ -80,13 +80,16 @@ function open(fetched: (url: string) => Promise<Response>) {
   return { voice, dir, picked: () => chosen };
 }
 
+// The listing answers at once and the files arrive in the background, so wait until no download is going on.
+const ended = (voice: ReturnType<typeof openVoice>) =>
+  vi.waitFor(() => expect(voice.models().downloading).toEqual({}), { interval: 5 });
+
 test('a model only counts as downloaded when every file is there at its size', async () => {
   const { voice, dir } = open(async () => bytes(4));
   expect(voice.models()).toMatchObject({ installed: [], downloading: {}, failed: {}, picked: '' });
 
   voice.download('small');
-  // The listing answers at once; the files arrive in the background.
-  await new Promise((r) => setTimeout(r, 50));
+  await ended(voice);
   expect(voice.models()).toMatchObject({ installed: ['small'], downloading: {}, picked: 'small' });
   const files = readdirSync(join(dir, 'small')).sort();
   expect(files).toEqual(['a.onnx', 'b.onnx']);
@@ -96,7 +99,7 @@ test('a model only counts as downloaded when every file is there at its size', a
 test('a file of the wrong size, or a half written one, leaves the model not downloaded', async () => {
   const { voice, dir } = open(async () => bytes(3));
   voice.download('small');
-  await new Promise((r) => setTimeout(r, 50));
+  await ended(voice);
   expect(voice.models().installed).toEqual([]);
   expect(voice.models().downloading).toEqual({});
 
@@ -114,7 +117,7 @@ test('a download that fails part way is not left looking installed', async () =>
     return asked === 1 ? bytes(4) : bytes(4, 500);
   });
   voice.download('small');
-  await new Promise((r) => setTimeout(r, 80));
+  await ended(voice);
   expect(voice.models()).toMatchObject({ installed: [], downloading: {} });
 });
 
@@ -128,7 +131,7 @@ test('a file the first site refuses or sends wrong comes from the next site', as
     return bytes(4);
   });
   voice.download('small');
-  await new Promise((r) => setTimeout(r, 80));
+  await ended(voice);
   expect(voice.models()).toMatchObject({ installed: ['small'], downloading: {}, failed: {} });
   expect(asked).toEqual([
     'https://first.example/small/a',
@@ -151,7 +154,7 @@ test('a download no site can give says why, in the listing and the log, until it
       throw new TypeError('fetch failed');
     });
     voice.download('small');
-    await new Promise((r) => setTimeout(r, 80));
+    await ended(voice);
     const why = voice.models().failed.small;
     expect(why).toContain('a.onnx');
     expect(why).toContain('401');
@@ -162,7 +165,7 @@ test('a download no site can give says why, in the listing and the log, until it
     // Trying again clears the reason, and a download that works leaves none behind.
     down = false;
     expect(voice.download('small').failed).toEqual({});
-    await new Promise((r) => setTimeout(r, 80));
+    await ended(voice);
     expect(voice.models()).toMatchObject({ installed: ['small'], failed: {} });
   } finally {
     console.error = log;
@@ -175,7 +178,7 @@ test('a file already there at its size is not downloaded again', async () => {
   mkdirSync(join(dir, 'small'), { recursive: true });
   writeFileSync(join(dir, 'small', 'a.onnx'), new Uint8Array(4));
   voice.download('small');
-  await new Promise((r) => setTimeout(r, 50));
+  await ended(voice);
   expect(voice.models().installed).toEqual(['small']);
   expect(asked).toEqual(['https://first.example/small/b']);
 });
@@ -194,7 +197,7 @@ test('only a downloaded model is picked, and the pick is kept', async () => {
   expect(voice.pick('small').picked).toBe('');
   voice.pick('nowhere');
   voice.download('small');
-  await new Promise((r) => setTimeout(r, 50));
+  await ended(voice);
   voice.pick('small');
   expect(voice.models().picked).toBe('small');
   expect(kept.picked()).toBe('small');
@@ -210,14 +213,14 @@ test('a take needs a downloaded model, and a download is not started twice', asy
   const { voice: again } = open(async () => (calls++, bytes(4)));
   again.download('small');
   again.download('small');
-  await new Promise((r) => setTimeout(r, 50));
+  await ended(again);
   expect(calls).toBe(2);
 });
 
 test('each piece of speech comes back with the words said so far', async () => {
   const { voice } = open(async () => bytes(4));
   voice.download('small');
-  await new Promise((r) => setTimeout(r, 50));
+  await ended(voice);
   const take = voice.start();
   expect(await voice.feed(take.id, new Int16Array(800))).toMatchObject({ text: '[800]' });
   const second = await voice.feed(take.id, new Int16Array(1600));
@@ -230,7 +233,7 @@ test('each piece of speech comes back with the words said so far', async () => {
 test('a cancelled take is dropped and its words never come back', async () => {
   const { voice } = open(async () => bytes(4));
   voice.download('small');
-  await new Promise((r) => setTimeout(r, 50));
+  await ended(voice);
   const take = voice.start();
   await voice.feed(take.id, new Int16Array(800));
   voice.cancel(take.id);
@@ -240,7 +243,7 @@ test('a cancelled take is dropped and its words never come back', async () => {
 test('a take stops on its own once it reaches the limit', async () => {
   const { voice } = open(async () => bytes(4));
   voice.download('small');
-  await new Promise((r) => setTimeout(r, 50));
+  await ended(voice);
   const take = voice.start();
   const pieces = (VOICE_MAX_MS * 16000) / 1000 / 32000;
   let last = await voice.feed(take.id, new Int16Array(32000));
