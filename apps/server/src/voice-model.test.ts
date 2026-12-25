@@ -33,6 +33,7 @@ test('a model that cannot be loaded says so instead of hearing nothing', async (
   const message = `${MODELS[0].name} could not be loaded. Remove it in Settings and download it again.`;
   await expect(voice.feed(id, new Int16Array(16000))).rejects.toThrow(message);
   await expect(voice.stop(id)).rejects.toThrow(message);
+  await expect(voice.stop(id)).rejects.toThrow('That take has ended.');
   expect(log).toHaveBeenCalledWith(`Dictation: ${message}`);
 });
 

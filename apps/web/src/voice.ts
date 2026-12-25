@@ -180,14 +180,19 @@ export function useVoice(onWords: (words: string) => void) {
     release();
     await queue.current;
     if (take.current !== id) return;
-    take.current = null;
+    let last = words.current;
+    let problem = '';
     try {
-      words.current = (await request<{ text: string }>(`${VOICE_PATH}/${id}/stop`, {})).text;
+      last = (await request<{ text: string }>(`${VOICE_PATH}/${id}/stop`, {})).text;
     } catch (err) {
-      setError((err as Error).message);
+      problem = (err as Error).message;
     }
+    // Cancelled while the last words were on their way.
+    if (take.current !== id) return;
+    take.current = null;
+    if (problem) setError(problem);
     setState('off');
-    if (words.current) onWords(words.current);
+    if (last) onWords(last);
   };
 
   const send = (samples: Int16Array) => {
@@ -226,8 +231,9 @@ export function useVoice(onWords: (words: string) => void) {
     gone.current = false;
     return () => {
       gone.current = true;
-      // A take that is already finishing still puts its words in the draft.
-      if (!stopping.current) cancel();
+      // A take that is already finishing lets go of the microphone itself, and still puts its words in the draft.
+      if (stopping.current) return;
+      cancel();
       release();
     };
   }, []);

@@ -415,8 +415,11 @@ export function openVoice({
     if (!take) throw new Error('That take has ended.');
     take.detector.flush();
     decode(take);
-    await take.queue;
-    takes.delete(id);
+    try {
+      await take.queue;
+    } finally {
+      takes.delete(id);
+    }
     return take.text;
   };
 
