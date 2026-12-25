@@ -125,7 +125,8 @@ const why = (err: unknown) => {
   return (err as Error).message || 'The microphone could not start.';
 };
 
-export function useVoice() {
+// `onWords` gets what a take heard, however it ended: stopped, at the limit, or cut off by a failed request.
+export function useVoice(onWords: (words: string) => void) {
   const [state, setState] = useState<VoiceState>('off');
   const [text, setText] = useState('');
   const [error, setError] = useState('');
@@ -133,6 +134,10 @@ export function useVoice() {
   const peak = useRef(0);
   const take = useRef<string | null>(null);
   const stopping = useRef(false);
+  // The words the server sent back last, kept in case it cannot be asked again.
+  const words = useRef('');
+  // The chat was left, maybe while the browser was still asking for the microphone.
+  const gone = useRef(false);
   const context = useRef<AudioContext | null>(null);
   const media = useRef<MediaStream | null>(null);
   const node = useRef<AudioWorkletNode | null>(null);
@@ -155,8 +160,6 @@ export function useVoice() {
     clock.current = null;
   };
 
-  useEffect(() => release, []);
-
   const fail = (message: string) => {
     release();
     take.current = null;
@@ -164,28 +167,27 @@ export function useVoice() {
     setState('off');
   };
 
-  const stop = async (): Promise<string> => {
+  const stop = async () => {
     const id = take.current;
     const worklet = node.current;
-    if (!id || !worklet || stopping.current) return '';
+    if (!id || !worklet || stopping.current) return;
     stopping.current = true;
     setState('finishing');
     await finishCapture(worklet.port);
-    if (take.current !== id || node.current !== worklet) return '';
+    if (take.current !== id || node.current !== worklet) return;
     // What is left over is less than one piece, so it would never be sent on its own.
     audio.current?.drain(true);
     release();
     await queue.current;
-    if (take.current !== id) return '';
+    if (take.current !== id) return;
     take.current = null;
     try {
-      return (await request<{ text: string }>(`${VOICE_PATH}/${id}/stop`, {})).text;
+      words.current = (await request<{ text: string }>(`${VOICE_PATH}/${id}/stop`, {})).text;
     } catch (err) {
-      fail((err as Error).message);
-      return '';
-    } finally {
-      setState('off');
+      setError((err as Error).message);
     }
+    setState('off');
+    if (words.current) onWords(words.current);
   };
 
   const send = (samples: Int16Array) => {
@@ -198,15 +200,16 @@ export function useVoice() {
         if (!res.ok) throw new Error(data.error);
         // A take that was cancelled or stopped meanwhile does not show what came back for it.
         if (take.current !== id) return;
+        words.current = data.text;
         setText(data.text);
         // A take that reached its limit is finished here, as if the person had stopped it.
-        if (data.over && take.current === id) void stop();
+        if (data.over) void stop();
       })
       .catch((err: Error) => {
         if (take.current !== id) return;
-        // Still ask for the words already received if the final upload failed.
-        if (stopping.current) setError(err.message);
-        else fail(err.message);
+        // The take ends here, with the words heard until now.
+        setError(err.message);
+        void stop();
       });
   };
 
@@ -219,9 +222,20 @@ export function useVoice() {
     void request(`${VOICE_PATH}/${id}/cancel`, {}).catch(() => {});
   };
 
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      // A take that is already finishing still puts its words in the draft.
+      if (!stopping.current) cancel();
+      release();
+    };
+  }, []);
+
   const start = async () => {
     if (state !== 'off') return;
     stopping.current = false;
+    words.current = '';
     setError('');
     setText('');
     setSeconds(0);
@@ -230,11 +244,13 @@ export function useVoice() {
     setState('asking');
     try {
       media.current = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (gone.current) return release();
       const ctx = new AudioContext({ sampleRate: RATE });
       context.current = ctx;
       const url = URL.createObjectURL(new Blob([CAPTURE], { type: 'text/javascript' }));
       await ctx.audioWorklet.addModule(url);
       URL.revokeObjectURL(url);
+      if (gone.current) return;
       const source = ctx.createMediaStreamSource(media.current);
       const worklet = new AudioWorkletNode(ctx, 'capture');
       node.current = worklet;
@@ -248,6 +264,7 @@ export function useVoice() {
         if (take.current) pieces.drain();
       };
       take.current = (await request<VoiceTake>(VOICE_PATH, {})).id;
+      if (gone.current) return cancel();
       pieces.drain();
       const began = Date.now();
       clock.current = setInterval(() => setSeconds(Math.round((Date.now() - began) / 1000)), 200);

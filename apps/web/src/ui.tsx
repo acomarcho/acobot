@@ -1532,18 +1532,11 @@ export function Composer({
   const uploading = uploads.some((u) => !u.ref);
   const ready = !!resolved && (text.trim() || uploads.length) && !uploading && !sending;
   const commands = useCommands(engine, owner);
-  // The take being recorded, if any, and where in the draft its words go when it stops.
-  const voice = useVoice();
+  // Where in the draft the words of a take go when it ends.
   const into = useRef(0);
-  const begin = () => {
-    into.current = ref.current?.selectionStart ?? text.length;
-    void voice.start();
-  };
   // The words land where the caret was, with a space before them when a word comes before them, and one after when a
   // word comes after.
-  const finish = async () => {
-    const words = await voice.stop();
-    if (!words) return;
+  const voice = useVoice((words) => {
     const whole = draftOf(draftId).text;
     const cut = Math.min(into.current, whole.length);
     const before = whole.slice(0, cut);
@@ -1558,6 +1551,10 @@ export function Composer({
       const end = cut + space.length + words.length;
       el.setSelectionRange(end, end);
     });
+  });
+  const begin = () => {
+    into.current = ref.current?.selectionStart ?? text.length;
+    void voice.start();
   };
   // Where the caret was after the last change to the text, which suggestion is lit, and whether the suggestions were
   // closed since that change (with Escape, by moving the caret or by leaving the box).
@@ -1729,7 +1726,7 @@ export function Composer({
           text={voice.text}
           peak={voice.peak}
           onCancel={voice.cancel}
-          onStop={() => void finish()}
+          onStop={() => void voice.stop()}
         />
       ) : (
         <>
