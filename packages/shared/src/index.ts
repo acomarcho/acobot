@@ -210,12 +210,13 @@ export type Settings = {
 export type MemorySchedule = { on: boolean; time: string; engine: Engine; model: string };
 export type MemorySettings = MemorySchedule & { zone: string; nextAt: number };
 
+// When an automation runs: a cron expression (see cron.ts) on the server machine's own clock. The first WebSocket
+// message says which clock that is (`utcOffset`).
+export type Schedule = { cron: string };
+
 // A message sent to a bot in a fresh chat at set times, with the same settings a new chat has. `on` is false while
 // it is paused. Without a name it goes by the first line of its message.
-export type NewAutomation = {
-  // When it runs: a cron expression (see cron.ts) on the server machine's own clock. The first WebSocket message says
-  // which clock that is (`utcOffset`).
-  cron: string;
+export type NewAutomation = Schedule & {
   speed?: string;
   engine?: Engine;
   name: string;

@@ -10,6 +10,7 @@ import {
   type Automation,
   type Engine,
   type NewAutomation,
+  type Schedule,
 } from '@acobot/shared';
 import { ArrowUpRight, Pencil, Play, Plus, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
@@ -72,7 +73,7 @@ const everyOf = (every: number) => {
 
 // A schedule in words, on the server's clock: "Weekdays at 9:00 AM UTC", "Every 6 hours". One that takes too many words
 // is shown as it is written.
-export function describe({ cron }: Pick<Automation, 'cron'>, utcOffset: number) {
+export function describe({ cron }: Schedule, utcOffset: number) {
   const parsed = parseCron(cron);
   if (!parsed) return '';
   const { hours, minutes, dates, months, days, either } = parsed;
@@ -102,11 +103,7 @@ export function describe({ cron }: Pick<Automation, 'cron'>, utcOffset: number) 
 // midnight the days move along with the time, and are said too: " (Tue at 3:00 AM your time)". It uses how far apart the
 // two clocks are today, so around a change to or from summer time it can be an hour off for a few days. "Next:" is
 // always right, and is all the other schedules have.
-export function inYourTime(
-  { cron }: Pick<Automation, 'cron'>,
-  utcOffset: number,
-  own = -new Date().getTimezoneOffset(),
-) {
+export function inYourTime({ cron }: Schedule, utcOffset: number, own = -new Date().getTimezoneOffset()) {
   const parsed = parseCron(cron);
   const easy = parsed && easyOf(parsed);
   if (own === utcOffset || easy?.every !== DAY) return '';

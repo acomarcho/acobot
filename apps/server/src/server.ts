@@ -287,7 +287,7 @@ export function createApp(deps: Deps) {
   });
 
   // The CLI and MCP tools change a chat through these paths, which check the caller's access. The web app uses
-  // /api/chats, which does not.
+  // /api/chats, which does not. Paths of their own, so an older server that does not check refuses the call.
   app.use('/api/threads/:id/*', async (c, next) => {
     const access = c.req.header('x-acobot-access');
     if (c.req.method === 'POST') {
@@ -624,7 +624,8 @@ export function createApp(deps: Deps) {
   });
 
   app.get(AUTOMATIONS_PATH, (c) => c.json(automations.list()));
-  // For the CLI and MCP tools, with an access check. The web app uses the POST routes below.
+  // For the CLI and MCP tools, with an access check. The web app uses the POST routes below. Methods of their own, so
+  // an older server that does not check refuses the call.
   app.on(['PATCH', 'DELETE'], `${AUTOMATIONS_PATH}/:id`, async (c) => {
     const input = c.req.method === 'PATCH' ? await c.req.json() : undefined;
     const old = automations.find(c.req.param('id'));
