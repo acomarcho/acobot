@@ -754,8 +754,9 @@ function FieldInput({
   const [typed, setTyped] = useState('');
   const picked = (v: string) => (Array.isArray(value) ? value.includes(v) : !typed && value === v);
   const toggle = (v: string) => {
+    if (onPick) return onPick(v);
     setTyped('');
-    if (!asked.multiple) return onPick ? onPick(v) : onChange(v);
+    if (!asked.multiple) return onChange(v);
     const list = Array.isArray(value) ? value : [];
     onChange(list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   };

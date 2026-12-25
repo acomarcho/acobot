@@ -50,16 +50,20 @@ let drafts: Record<string, Draft> = load();
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((listener) => listener());
 
-const save = () => {
+// What this tab changed or dropped and the browser would not save (private mode, a full disk). It is kept while the page
+// is open.
+const unsaved = new Set<string>();
+
+const save = (id: string) => {
+  unsaved.add(id);
   const kept = Object.entries(drafts)
     // What was still uploading is not a usable attachment after a reload.
     .map(([id, draft]) => [id, { ...draft, uploads: draft.uploads.filter((u) => u.ref) }] as const)
     .filter(([, draft]) => hasContent(draft));
   try {
-    store()?.setItem(KEY, JSON.stringify({ drafts: Object.fromEntries(kept) }));
-  } catch {
-    // A browser that will not save (private mode, a full disk) still keeps the drafts while the page is open.
-  }
+    store().setItem(KEY, JSON.stringify({ drafts: Object.fromEntries(kept) }));
+    unsaved.clear();
+  } catch {}
 };
 
 const subscribe = (listener: () => void) => {
@@ -67,31 +71,39 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
-// Another tab saved, so its drafts replace the ones here: a draft it changed is changed, and one it sent or threw away
-// is gone. What was never saved (a file still uploading, a draft with only a pick) is only in this tab, and stays.
+// Takes over what other tabs saved, also that a draft was sent or thrown away there. What only this tab has stays: a
+// file still uploading, a draft with only a pick, and what could not be saved.
+const sync = () => {
+  const next = load();
+  for (const id of unsaved) delete next[id];
+  for (const [id, draft] of Object.entries(drafts)) {
+    const uploads = draft.uploads.filter((u) => !u.ref);
+    if (unsaved.has(id)) next[id] = draft;
+    else if (uploads.length || !hasContent(draft)) {
+      const saved = next[id] ?? { ...draft, ...EMPTY };
+      next[id] = { ...saved, uploads: [...saved.uploads, ...uploads] };
+    }
+  }
+  drafts = next;
+};
 globalThis.addEventListener?.('storage', (event) => {
   if (event.key !== KEY) return;
-  const saved = load();
-  const own = Object.entries(drafts).flatMap(([id, draft]) => {
-    const uploads = draft.uploads.filter((u) => !u.ref);
-    if (!uploads.length && hasContent(draft)) return [];
-    const kept = saved[id] ?? EMPTY;
-    return [[id, { ...draft, ...kept, uploads: [...kept.uploads, ...uploads] }] as [string, Draft]];
-  });
-  drafts = { ...saved, ...Object.fromEntries(own) };
+  sync();
   emit();
 });
 
 export const editDraft = (id: string, patch: Partial<Draft>) => {
+  sync();
   drafts = { ...drafts, [id]: { ...EMPTY, ...drafts[id], ...patch } };
-  save();
+  save(id);
   emit();
 };
 
 export const dropDraft = (id: string) => {
+  sync();
   const { [id]: _, ...rest } = drafts;
   drafts = rest;
-  save();
+  save(id);
   emit();
 };
 

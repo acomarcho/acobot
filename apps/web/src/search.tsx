@@ -68,7 +68,13 @@ export function ChatSearch({
   const [query, setQuery] = useState('');
   const [bot, setBot] = useState('');
   const [selected, setSelected] = useState(0);
-  const [found, setFound] = useState<{ url: string; hits: MessageHit[]; pending: number; missed: number }>();
+  const [found, setFound] = useState<{
+    url: string;
+    owners: string;
+    hits: MessageHit[];
+    pending: number;
+    missed: number;
+  }>();
   const q = query.trim();
   const url = '/api/search?' + new URLSearchParams({ q, bot });
   useLayoutEffect(() => {
@@ -93,7 +99,7 @@ export function ChatSearch({
           .finally(() => {
             pending--;
             if (!controller.signal.aborted)
-              setFound({ url, hits: [...hits].sort((a, b) => b.at - a.at), pending, missed });
+              setFound({ url, owners, hits: [...hits].sort((a, b) => b.at - a.at), pending, missed });
           });
       }
     }, 45);
@@ -129,8 +135,8 @@ export function ChatSearch({
     modal.current?.close();
     pick(chat.id, hit ? hit.at + ':' + hit.id : undefined);
   }
-  // A machine that answers first can have nothing while another one still looks.
-  const searching = !!q && answer?.pending !== 0;
+  // A machine that answers first, or was the only one until now, can have nothing while another one still looks.
+  const searching = !!q && (answer?.owners !== owners || answer.pending > 0);
   const missed = answer?.missed;
   const status =
     !q || searching

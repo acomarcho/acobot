@@ -163,31 +163,6 @@ test('a draft thrown away is gone for good, also after a reload', async () => {
   expect(page.draftRows(page.currentDrafts())).toEqual([]);
 });
 
-test('what another tab saved is kept, so this tab does not undo it with its next save', async () => {
-  const one = await load();
-  one.editDraft('in-one', { text: 'typed in the first tab' });
-  const two = await load();
-  two.editDraft('in-two', { text: 'typed in the second tab' });
-  one.told();
-  one.editDraft('in-one', { text: 'typed some more in the first tab' });
-
-  const after = await load();
-  expect(Object.keys(after.currentDrafts()).sort()).toEqual(['in-one', 'in-two']);
-  expect(after.draftOf('in-one').text).toBe('typed some more in the first tab');
-});
-
-test('a file still uploading in this tab is not thrown away when another tab saves', async () => {
-  const one = await load();
-  one.editDraft('uploading', { text: 'look at this', uploads: [{ key: 'u1', name: 'big.zip' }] });
-  const two = await load();
-  two.editDraft('other', { text: 'from the other tab' });
-  one.told();
-  // This tab has what the other one saved, and keeps its own half attachment.
-  one.editDraft('uploading', { text: 'look at this too' });
-  expect(one.draftOf('uploading').uploads).toEqual([{ key: 'u1', name: 'big.zip' }]);
-  expect(one.draftOf('other').text).toBe('from the other tab');
-});
-
 test('a draft sent or changed in another tab does not come back from this one', async () => {
   const one = await load();
   one.editDraft('sent', { text: 'send me once' });
@@ -221,6 +196,57 @@ test('an upload that ends after its draft moved to the chat it started still lan
   page.endUpload('u2');
   expect(page.draftOf('chat-a')).toEqual({ text: 'next', uploads: [{ key: 'u1', name: 'cat.png', ref: file }] });
   expect(Object.keys(page.currentDrafts())).toEqual(['chat-a']);
+});
+
+test('a draft the browser refused to save stays when another tab saves, and one sent meanwhile stays gone', async () => {
+  const one = await load();
+  one.editDraft('sent', { text: 'send me once' });
+  const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+    throw Error('full');
+  });
+  one.editDraft('long', { text: 'too long to save' });
+  one.dropDraft('sent');
+  write.mockRestore();
+  const two = await load();
+  two.editDraft('other', { text: 'from the other tab' });
+  one.told();
+  expect(one.draftOf('long').text).toBe('too long to save');
+  expect(one.draftOf('sent').text).toBe('');
+  expect(one.draftOf('other').text).toBe('from the other tab');
+});
+
+test('a new chat picked again in another tab takes all of its picks', async () => {
+  const one = await load();
+  newDraft(one, 'new', { text: 'hi', engine: 'opencode', model: 'opencode-go/kimi-k3.1-pro' });
+  const two = await load();
+  one.editDraft('new', { uploads: [{ key: 'u1', name: 'big.zip' }] });
+  two.editDraft('new', { engine: 'codex', model: undefined });
+  one.told();
+  expect(one.draftOf('new')).toMatchObject({ engine: 'codex', uploads: [{ key: 'u1', name: 'big.zip' }] });
+  expect(one.draftOf('new').model).toBeUndefined();
+});
+
+test('what another tab saved is kept, so this tab does not undo it with its next save', async () => {
+  const one = await load();
+  one.editDraft('in-one', { text: 'typed in the first tab' });
+  const two = await load();
+  two.editDraft('in-two', { text: 'typed in the second tab' });
+  one.editDraft('in-one', { text: 'typed some more in the first tab' });
+
+  const after = await load();
+  expect(Object.keys(after.currentDrafts()).sort()).toEqual(['in-one', 'in-two']);
+  expect(after.draftOf('in-one').text).toBe('typed some more in the first tab');
+});
+
+test('a file still uploading in this tab is not thrown away when another tab saves', async () => {
+  const one = await load();
+  one.editDraft('uploading', { text: 'look at this', uploads: [{ key: 'u1', name: 'big.zip' }] });
+  const two = await load();
+  two.editDraft('other', { text: 'from the other tab' });
+  // The next edit in this tab reads what the other tab saved, and keeps its own half attachment.
+  one.editDraft('uploading', { text: 'look at this too' });
+  expect(one.draftOf('uploading').uploads).toEqual([{ key: 'u1', name: 'big.zip' }]);
+  expect(one.draftOf('other').text).toBe('from the other tab');
 });
 
 test('a new chat not sent yet keeps the group it will start in after a reload', async () => {
