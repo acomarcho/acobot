@@ -180,16 +180,19 @@ export function createApp(deps: Deps) {
   const app = new Hono<{ Bindings: Bindings }>();
 
   // Only our own pages may talk to the server, so another website open in the same browser cannot drive the
-  // computer. The address must be this machine or its Tailscale name: a page on some other name could otherwise
+  // computer. The address must be this machine or a Tailscale name: a page on some other name could otherwise
   // point that name at 127.0.0.1 (DNS rebinding) and pass the origin check. A proxy in front (Tailscale, the dev
-  // server) passes the address the browser used as `x-forwarded-host`.
+  // server) passes the address the browser used as `x-forwarded-host`. A page can set that one itself, so the real
+  // host has to be ours too.
   app.use(async (c, next) => {
     if (c.req.path.startsWith('/peer/') ? !c.env?.peer : c.env?.peer && !allowed(c.req.path, c.req.method))
       return c.json({ error: 'Not a chat operation.' }, 403);
     const origin = c.req.header('origin');
-    const host = c.req.header('x-forwarded-host') ?? c.req.header('host') ?? '';
-    const ours = /^(127\.0\.0\.1|localhost|[a-z0-9-]+\.[a-z0-9-]+\.ts\.net)(:\d+)?$/i.test(host);
-    if (!ours || (origin && new URL(origin).host !== host)) return c.json({ error: 'Wrong site.' }, 403);
+    const host = c.req.header('host') ?? '';
+    const address = c.req.header('x-forwarded-host') ?? host;
+    const ours = /^(127\.0\.0\.1|localhost|[a-z0-9-]+\.[a-z0-9-]+\.ts\.net)(:\d+)?$/i;
+    if (!ours.test(host) || !ours.test(address) || (origin && new URL(origin).host !== address))
+      return c.json({ error: 'Wrong site.' }, 403);
     await next();
   });
 
