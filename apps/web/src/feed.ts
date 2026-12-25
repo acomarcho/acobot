@@ -1,4 +1,5 @@
 import type { Artifact, Chat, ChatPage, ClientEvent, Item, ServerEvent } from '@acobot/shared';
+import { ownerOf } from './machines';
 
 export function mergeItems(earlier: Item[], later: Item[]) {
   return [...new Map([...earlier, ...later].map((item) => [item.id, item])).values()].sort((a, b) => a.at - b.at);
@@ -70,11 +71,14 @@ export function createFeed(saved?: Snapshot) {
       cache.clear();
       clearWords();
     },
-    connect(write: (event: ClientEvent) => void) {
+    // `owner` is the machine that connected. The others did not go away, so what is kept of their chats is still right.
+    connect(write: (event: ClientEvent) => void, owner = '') {
       send = write;
+      for (const id of cache.keys()) if (ownerOf(id) === owner) cache.delete(id);
+      if (!current || ownerOf(current) !== owner) return;
       // The saved chat may have grown by a lot since, so that one starts again from its latest messages.
       const from = page && page !== saved ? (page.before ?? 0) : undefined;
-      if (current) send({ type: 'open', chatId: current, from });
+      send({ type: 'open', chatId: current, from });
     },
     preview(chat: Chat) {
       if (chat.status === 'idle' && chat.id !== current && !cache.has(chat.id))
@@ -90,7 +94,6 @@ export function createFeed(saved?: Snapshot) {
     },
     // Only the open chat can update the screen. A preview only fills the cache.
     receive(event: ServerEvent, size: number) {
-      if (event.type === 'hello') cache.clear();
       if (event.type === 'deleted') cache.delete(event.id);
       if (event.type === 'chat') cache.delete(event.chat.id);
       if (!('chatId' in event)) return;

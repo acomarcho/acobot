@@ -157,6 +157,8 @@ export function useAppState() {
     saved ? { ...reduce(start, saved.hello), online: false, connected: [] } : start,
   );
   const [feed] = useState(() => createFeed(saved?.page));
+  // Remembered, so the list from the server seldom changes anything and the connections made at once can stay.
+  const [machines, setMachines] = useState<Machine[]>(saved?.machines ?? []);
   const leave = useEffectEvent(() => {
     if (!document.hidden || !state.ready) return;
     // Chats of a paired machine come and go with it.
@@ -166,6 +168,7 @@ export function useAppState() {
     save({
       hello: { type: 'hello', chats: mine(state.chats), groups: mine(state.groups), wakes: {}, automations, utcOffset },
       page: page && !ownerOf(page.chatId) ? page : undefined,
+      machines,
     });
   });
   useEffect(() => {
@@ -173,7 +176,6 @@ export function useAppState() {
     document.addEventListener('visibilitychange', hidden);
     return () => document.removeEventListener('visibilitychange', hidden);
   }, []);
-  const [machines, setMachines] = useState<Machine[]>([]);
   const machineIds = machines.map((m) => m.id).join(',');
   useEffect(() => {
     let stopped = false;
@@ -214,7 +216,7 @@ export function useAppState() {
           if (owner && (event.type === 'automation' || event.type === 'automation-gone')) return;
           if (event.type === 'hello') {
             sockets.set(owner, ws);
-            feed.connect(send);
+            feed.connect(send, owner);
             retryLists();
             if (!owner) keepFiles();
           }
