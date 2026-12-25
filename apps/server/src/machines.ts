@@ -301,7 +301,7 @@ export function openMachines(dir: string, port: number, forwardSocket = tunnel) 
               handshakeTimeout: 10000,
             });
             remote.on('error', () => ws.close());
-            remote.on('message', (data) => ws.send(data.toString()));
+            remote.on('message', (data) => ws.send(data.toString(), { compress: true }));
             remote.on('close', () => ws.close());
           },
           onMessage(event, ws) {

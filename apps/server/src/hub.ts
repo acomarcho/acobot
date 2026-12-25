@@ -1,6 +1,6 @@
 import type { ServerEvent } from '@acobot/shared';
 
-type Socket = { send(data: string): void };
+type Socket = { send(data: string, options: { compress: boolean }): void };
 
 // Keeps track of connected browsers and which chat each one has open.
 export function createHub() {
@@ -11,7 +11,8 @@ export function createHub() {
   const artifactUpdates = new WeakSet<Socket>();
   const send = (socket: Socket, event: ServerEvent) => {
     if (event.type === 'artifacts' && !artifactUpdates.has(socket)) return;
-    socket.send(JSON.stringify(event));
+    // Unless asked for each message, nothing is compressed. The server's threshold still leaves small ones alone.
+    socket.send(JSON.stringify(event), { compress: true });
   };
   return {
     send,
