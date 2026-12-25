@@ -397,14 +397,15 @@ export function createCodex(host: Host) {
         if (card?.kind === 'tool') {
           card.output = (card.output + p.delta).slice(-64000);
           card.progress = card.output.trim().split('\n').at(-1)?.slice(-200);
-          host.emit(id, [{ type: 'item', item: card, save: false }]);
+          // Every piece sends the card again, so send only the end. The card itself keeps it all for approvals and saving.
+          host.emit(id, [{ type: 'item', item: { ...card, output: card.output.slice(-1024) }, save: false }]);
         }
         return;
       } else if (method === 'thread/tokenUsage/updated' && !child) {
-        host.emit(id, [
-          { type: 'context', used: p.tokenUsage.last.totalTokens },
-          { type: 'window', tokens: p.tokenUsage.modelContextWindow ?? null },
-        ]);
+        host.update(id, {
+          contextUsed: p.tokenUsage.last.totalTokens,
+          contextWindow: p.tokenUsage.modelContextWindow ?? null,
+        });
         return;
       } else if (method === 'turn/plan/updated' && !child) {
         log.save({
