@@ -265,9 +265,11 @@ test('machine links reject administration, indirect access, browser sender forge
   }
   expect((await vm.post('/peer/message', {})).status).toBe(403);
   expect((await vm.post('/api/machines/accept', {})).status).toBe(403);
-  expect((await vm.post('/api/machines/pair', { host: '-oStrictHostKeyChecking=no' })).status).toBeGreaterThanOrEqual(
-    400,
-  );
+  // ssh would read this name as an option.
+  expect(await vm.post('/api/machines/pair', { host: '-oStrictHostKeyChecking=no' })).toMatchObject({
+    status: 502,
+    body: { error: expect.stringContaining('Enter an SSH host alias.') },
+  });
   expect((await vm.post(`/api/machines/${work.id}/disconnect`, {})).body).toEqual([]);
   expect((await fetch(vm.base + vm.remote + '/api/health')).ok).toBe(false);
   expect((await fetch(work.base + work.remote + '/api/health')).ok).toBe(false);

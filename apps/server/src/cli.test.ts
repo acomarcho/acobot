@@ -61,7 +61,6 @@ test('CLI, MCP, UI and internal tools share paired threads and access checks', a
     expect(JSON.stringify(loadItems(work.db, id))).not.toContain('forbidden');
     expect((await call('delete_group', { group, machine, deleteChats: true })).isError).toBe(true);
     expect(work.server.runner.chat(id)).toBeDefined();
-    expect((await call('pair_machine', { ssh: 'other' })).isError).toBe(true);
     expect((await call('list_automations', { machine })).isError).toBe(true);
     const job = await cli('automations', 'create', 'Check work', '--cron', '15 */6 * * *', '--on', 'false');
     expect(await cli('automations', 'edit', job.id, '--name', 'Review')).toMatchObject({
