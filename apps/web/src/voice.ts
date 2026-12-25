@@ -142,7 +142,9 @@ export function useVoice(onWords: (words: string) => void) {
   const media = useRef<MediaStream | null>(null);
   const node = useRef<AudioWorkletNode | null>(null);
   const audio = useRef<ReturnType<typeof audioPieces> | null>(null);
-  // Pieces go one after another; each answer has the words said so far.
+  // Pieces of the current take that no request has taken yet.
+  const waiting = useRef<Int16Array[]>([]);
+  // Requests go one after another; each answer has the words said so far.
   const queue = useRef<Promise<void>>(Promise.resolve());
   const clock = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -198,9 +200,14 @@ export function useVoice(onWords: (words: string) => void) {
   const send = (samples: Int16Array) => {
     const id = take.current;
     if (!id) return;
+    waiting.current.push(samples);
     queue.current = queue.current
       .then(async () => {
-        const res = await fetch(`${VOICE_PATH}/${id}`, { method: 'POST', body: samples.buffer as ArrayBuffer });
+        // The take is checked before anything is taken: after a cancel, what waits belongs to the next take.
+        if (take.current !== id || !waiting.current.length) return;
+        // All that was heard during the last request goes in this one, so a slow link does not fall behind.
+        const body = new Blob(waiting.current.splice(0) as BlobPart[]);
+        const res = await fetch(`${VOICE_PATH}/${id}`, { method: 'POST', body });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error);
         // A take that was cancelled or stopped meanwhile does not show what came back for it.
@@ -242,6 +249,7 @@ export function useVoice(onWords: (words: string) => void) {
     if (state !== 'off') return;
     stopping.current = false;
     words.current = '';
+    waiting.current = [];
     setError('');
     setText('');
     setSeconds(0);
