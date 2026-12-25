@@ -1,7 +1,6 @@
 @import 'tailwindcss';
 
 @source "../node_modules/streamdown/dist/*.js";
-@source "../node_modules/@streamdown/code/dist/*.js";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -231,14 +230,14 @@
 .prose > * + * {
   margin-top: 12px;
 }
-.prose > :is([data-streamdown^='heading'], h1, h2, h3, h4) {
+.prose > [data-streamdown^='heading'] {
   margin: 24px 0 -4px;
   font-size: var(--text-lg);
   line-height: var(--text-lg--line-height);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
-.prose > :is(h3, h4, [data-streamdown='heading-3'], [data-streamdown='heading-4']) {
+.prose > :is([data-streamdown='heading-3'], [data-streamdown='heading-4']) {
   font-size: var(--text-base);
 }
 .prose > :first-child {
@@ -311,10 +310,6 @@
 }
 [data-streamdown='code-block-body'] pre {
   background: none;
-}
-/* A snippet in a chat is short. Its line numbers are noise. */
-[data-streamdown='code-block-body'] code > span::before {
-  display: none;
 }
 [data-streamdown='table-wrapper'] > div {
   border: 0;

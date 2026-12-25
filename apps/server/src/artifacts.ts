@@ -1,7 +1,7 @@
 // HTML pages a bot makes and shows in its chat with `![Title](page.html)`. Each is kept as a copy next to the database,
 // so it opens long after the bot's own file is gone. People leave comments on its elements, and send them to the chat
 // in one message. Once the bot has changed its file, the copy is replaced and those comments go.
-import { COMMENT_MAX, type Artifact, type Comment, type Item } from '@acobot/shared';
+import { COMMENT_MAX, type Artifact, type Comment, type Message } from '@acobot/shared';
 import { eq } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -12,8 +12,6 @@ import type { Db } from './db.ts';
 import type { Hub } from './hub.ts';
 import { artifacts, chats } from './schema.ts';
 import { findShown } from './shown.ts';
-
-type Message = Extract<Item, { kind: 'message' }>;
 
 const PICKER = `<script>${readFileSync(fileURLToPath(new URL('../assets/picker.js', import.meta.url)), 'utf8')}</script>`;
 const DOCTYPE = /^\s*(?:<!--(?:(?!-->)[\s\S])*-->\s*)*<!doctype[^>]*>/i;

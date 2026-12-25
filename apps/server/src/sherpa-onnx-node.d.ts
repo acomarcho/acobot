@@ -6,6 +6,7 @@ declare module 'sherpa-onnx-node' {
   export type SpeechSegment = { start: number; samples: Float32Array };
   export class OfflineRecognizer {
     constructor(config: unknown);
+    static createAsync(config: unknown): Promise<OfflineRecognizer>;
     createStream(): OfflineStream;
     decodeAsync(stream: OfflineStream): Promise<void>;
     getResult(stream: OfflineStream): { text: string };

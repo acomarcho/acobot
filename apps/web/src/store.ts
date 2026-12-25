@@ -239,7 +239,7 @@ export function useAppState() {
     };
   }, [feed, machineIds]);
 
-  const createChat = async (body: NewChat, owner = '') => {
+  const createChat = async (body: NewChat, owner: string) => {
     const chat = ownedChat(owner, await request<Chat>(endpoint(owner, '/api/chats'), body));
     dispatch({ type: 'created', chat });
     return chat;
@@ -275,7 +275,6 @@ export function useAppState() {
   const saveAutomation = async (body: NewAutomation, id?: string) => {
     const automation = await request<Automation>(id ? `${AUTOMATIONS_PATH}/${id}` : AUTOMATIONS_PATH, body);
     dispatch({ type: 'automation', automation });
-    return automation;
   };
   const deleteAutomation = async (id: string) => {
     await request(`${AUTOMATIONS_PATH}/${id}/delete`, {});
@@ -315,20 +314,24 @@ export const useApp = () => useContext(Ctx);
 
 // The context bar, message box and settings all use the same catalog. Share in-flight requests,
 // update immediately on edits and recheck on the next mount after a short lifetime.
-// Lists on screen that never came, because their request was lost with the connection.
+// Lists on screen that never came, for example because their request was lost with the connection.
 const missing = new Set<() => void>();
-const retryLists = () => missing.forEach((retry) => retry());
-export function catalog<T>(initial: T, load: () => Promise<T>) {
+export const retryLists = () => missing.forEach((retry) => retry());
+// `failed` is what to show for a list that never came. It is still asked for again.
+export function catalog<T>(initial: T, load: () => Promise<T>, failed?: (error: string) => T) {
   let value = initial,
     expires = 0;
   let loading: Promise<void> | undefined;
   let asked = 0;
   const listeners = new Set<() => void>();
-  function set(next: T) {
+  function show(next: T) {
     loading = undefined;
     value = next;
-    expires = Date.now() + 30000;
     for (const fn of listeners) fn();
+  }
+  function set(next: T) {
+    expires = Date.now() + 30000;
+    show(next);
   }
   function refresh(force = false) {
     if (!force && (loading || expires > Date.now())) return loading;
@@ -337,8 +340,10 @@ export function catalog<T>(initial: T, load: () => Promise<T>) {
       (next) => {
         if (loading === pending) set(next);
       },
-      () => {
-        if (loading === pending) loading = undefined;
+      (err: Error) => {
+        if (loading !== pending) return;
+        loading = undefined;
+        if (failed && !expires) show(failed(err.message));
       },
     );
     return (loading = pending);
@@ -385,15 +390,15 @@ export function useChatModels(picked?: Engine) {
   const catalogs = useCatalogs();
   const automatic = useMemo(
     () =>
-      catalog<(Models & { engine?: Engine }) | null>(null, async () => {
-        try {
+      catalog<(Models & { engine?: Engine }) | null>(
+        null,
+        async () => {
           const result = await request<Models & { engine: Engine }>(endpoint(owner, '/api/models?engine=default'));
           if (result.engine) catalogs[result.engine].set(result);
           return result;
-        } catch (err) {
-          return { error: (err as Error).message, default: '', defaultAccess: 'ask', models: [] };
-        }
-      }),
+        },
+        (error) => ({ error, default: '', defaultAccess: 'ask', models: [] }),
+      ),
     [owner, catalogs],
   );
   const list = picked ? catalogs[picked] : automatic;
@@ -418,19 +423,25 @@ export function useModels(engine: Engine = 'opencode') {
   return { models, setDefault, reload: () => void modelsList.refresh(true) };
 }
 
-// The providers in use and the catalog, fetched when settings open. Null while loading. `onChange` runs after each
-// change, since the models to pick from change with them.
+// The providers in use and the catalog, fetched when settings open. Neither they nor an `error` while loading. `onChange`
+// runs after each change, since the models to pick from change with them.
 export function useProviders(onChange: () => void) {
-  const [providers, setProviders] = useState<Providers | null>(null);
-  useEffect(() => {
-    request<Providers>('/api/providers').then(setProviders, () => {});
-  }, []);
+  const [list] = useState(() =>
+    catalog<{ providers?: Providers; error?: string }>(
+      {},
+      async () => ({ providers: await request<Providers>('/api/providers') }),
+      (error) => ({ error }),
+    ),
+  );
+  const { providers, error } = useCatalog(list);
   const change = async (path: string, body: unknown) => {
-    setProviders(await request<Providers>(path, body));
+    list.set({ providers: await request<Providers>(path, body) });
     onChange();
   };
   return {
     providers,
+    error,
+    reload: () => void list.refresh(true),
     connect: (id: string, key: string) => change(`/api/providers/${id}`, { key }),
     hide: (id: string, hidden: boolean) => change(`/api/providers/${id}`, { hidden }),
     remove: (id: string) => change(`/api/providers/${id}/delete`, {}),
@@ -444,7 +455,6 @@ export function useBots() {
     const saved = await request<Bot>(id ? `/api/bots/${id}` : '/api/bots', bot);
     const list = botsList.get();
     botsList.set(id ? list.map((b) => (b.id === id ? saved : b)) : [...list, saved]);
-    return saved;
   };
   return { bots, save };
 }

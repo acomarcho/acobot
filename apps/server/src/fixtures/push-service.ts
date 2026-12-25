@@ -13,9 +13,26 @@ import type { Note } from '../push.ts';
 export async function pushService(dir: string) {
   const [key, cert] = [join(dir, 'tls.key'), join(dir, 'tls.crt')];
   const subject = ['-subj', '/CN=localhost', '-days', '1'];
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, ...subject], {
-    stdio: 'ignore',
-  });
+  execFileSync(
+    'openssl',
+    [
+      'req',
+      '-x509',
+      '-newkey',
+      'ec',
+      '-pkeyopt',
+      'ec_paramgen_curve:prime256v1',
+      '-nodes',
+      '-keyout',
+      key,
+      '-out',
+      cert,
+      ...subject,
+    ],
+    {
+      stdio: 'ignore',
+    },
+  );
   vi.stubEnv('NODE_TLS_REJECT_UNAUTHORIZED', '0');
   const phones = new Map<string, (body: Buffer, headers: IncomingHttpHeaders) => number>();
   const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, async (req, res) => {

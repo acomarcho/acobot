@@ -11,7 +11,7 @@ npx acobot@latest install
 acobot status
 ```
 
-The installer enables and starts the existing `acobot-stable` user service. The UI is at http://127.0.0.1:5375 by default. It installs a command in a writable bin directory on your PATH, preferring `~/.local/bin`. If none is available, add `~/.local/bin` to PATH. The service uses the Node executable and PATH available at install time. Reinstall after removing a Node version.
+The installer sets up and starts a user service named `acobot-stable`. The UI is at http://127.0.0.1:5375 by default. It installs a command in a writable bin directory on your PATH, preferring `~/.local/bin`. If none is available, add `~/.local/bin` to PATH. The service uses the Node executable and PATH available at install time. Reinstall after removing a Node version.
 
 Install and sign into at least one engine on the machine that runs the chat. Use [Codex](https://github.com/acomarcho/acobot/blob/main/CODEX.md) or Claude Code on PATH, or OpenCode 2 at `~/.opencode/bin/opencode`. Set `OPENCODE_BIN` in `~/.acobot/env` for a different location. Run `acobot restart` after changing service settings.
 
@@ -25,6 +25,8 @@ acobot uninstall
 ```
 
 Uninstall removes the managed service, command and installed release. It keeps your data under `~/.acobot` and leaves account-wide lingering alone. Set `ACOBOT_PORT` for the first install or to direct client calls to another port. Lifecycle commands always use the stable service. To change its port, set `ACOBOT_PORT` in `~/.acobot/env` and restart. Machine links are stored per port.
+
+To back up `~/.acobot/acobot.db`, use SQLite's backup or stop acobot first. Do not copy only `acobot.db` while acobot runs, because the newest saves are in `acobot.db-wal` next to it.
 
 ## Chats
 

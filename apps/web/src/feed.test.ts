@@ -1,7 +1,7 @@
 import type { Chat, ClientEvent, Item, ServerEvent } from '@acobot/shared';
 import { expect, test, vi } from 'vite-plus/test';
 import { createFeed, mergeItems } from './feed';
-import { catalog, chatSections } from './store';
+import { catalog, chatSections, retryLists } from './store';
 import { results } from './search';
 
 const chat = (id: string, botId = 'bot'): Chat => ({
@@ -144,6 +144,21 @@ test('model requests are shared and a late response cannot undo a settings edit'
   resolve('stale');
   await next;
   expect(list.get()).toBe('updated');
+});
+
+test('a list that failed says why and is asked for again on reconnect, and a later failure keeps what it had', async () => {
+  const load = vi.fn<() => Promise<string>>().mockRejectedValue(Error('no connection'));
+  const list = catalog('empty', load, (error) => error);
+  const stop = list.subscribe(() => {});
+  await list.refresh();
+  expect(list.get()).toBe('no connection');
+  load.mockResolvedValueOnce('models');
+  retryLists();
+  await list.refresh();
+  expect(list.get()).toBe('models');
+  await list.refresh(true);
+  expect(list.get()).toBe('models');
+  stop();
 });
 
 test('the picker finds titles and messages and drops stale results when switching bots or deleting a chat', () => {

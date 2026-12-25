@@ -10,7 +10,7 @@ import {
 import { imageType } from '@acobot/shared';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import type { Access, Command, Decision, Item, Model, Status } from '@acobot/shared';
+import type { Access, Answers, Command, Decision, Form, Item, Model, Status } from '@acobot/shared';
 import type { ClientMcpTool } from '@opencode/client/mcp';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -20,8 +20,6 @@ import { nextAt, type Out } from './translate.ts';
 import type { chats } from './schema.ts';
 
 type Row = typeof chats.$inferSelect;
-type Form = Extract<Item, { kind: 'form' }>;
-type Answers = Record<string, string | string[]>;
 type Reply = Decision | Answers | null;
 const ASK_TOOLS = ['Bash', 'Edit', 'Write', 'NotebookEdit', 'PowerShell'];
 const IDLE_MS = 10 * 60_000;
@@ -116,7 +114,7 @@ export async function claudeText(model: string, systemPrompt: string, prompt: st
   }
 }
 
-// The same handlers enforce access between chats on both engines.
+// The same handlers enforce access between chats on every engine.
 function historyTools(tools: ClientMcpTool[], sessionID: string) {
   const server = createSdkMcpServer({ name: 'acobot' });
   for (const t of tools) {

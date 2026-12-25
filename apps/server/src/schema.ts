@@ -39,7 +39,6 @@ export const groups = sqliteTable('groups', {
   createdAt: integer('created_at').notNull(),
 });
 
-// Claude needs the original bot instructions again when resuming a session.
 export const chats = sqliteTable('chats', {
   speed: text('speed').notNull().default(''),
   plan: integer('plan', { mode: 'boolean' }).notNull().default(false),
@@ -47,6 +46,7 @@ export const chats = sqliteTable('chats', {
   botId: text('bot_id')
     .notNull()
     .references(() => bots.id),
+  // The bot's prompt and memory as the chat started. Claude Code and Codex need it again when resuming a session.
   brief: text('brief'),
   pending: text('pending', { mode: 'json' }).$type<string[]>(),
   sessionId: text('session_id').notNull().unique(),
@@ -60,7 +60,7 @@ export const chats = sqliteTable('chats', {
   reasoning: text('reasoning').notNull().default(''),
   // What the model's latest call took: what it read plus what it wrote. Empty until it answers once.
   contextUsed: integer('context_used'),
-  // How many tokens the model keeps in view, as Claude Code last reported it. Empty until it does.
+  // How many tokens the model keeps in view, as Claude Code or Codex last reported it. Empty until it does.
   contextWindow: integer('context_window'),
   status: text('status').$type<Status>().notNull(),
   // When the status last changed, so the list can show how long a chat has been working or waiting.

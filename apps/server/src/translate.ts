@@ -1,12 +1,10 @@
 // Turns OpenCode 2 events into our own items. Nothing outside the server sees an OpenCode event.
-import type { Field, Item, Status } from '@acobot/shared';
+import type { Field, Form, Item, Message, Status, Tool } from '@acobot/shared';
 import type { JobInfo, SessionMessageSynthetic } from '@opencode/client';
+import { randomUUID } from 'node:crypto';
 import type { OcEvent } from './opencode.ts';
 
-type Message = Extract<Item, { kind: 'message' }>;
-type Tool = Extract<Item, { kind: 'tool' }>;
 type JobCard = Tool & { job: NonNullable<Tool['job']> };
-type Form = Extract<Item, { kind: 'form' }>;
 
 // `save: false` is a bubble still being written: shown live, not stored.
 export type Out =
@@ -22,6 +20,13 @@ export type Out =
 // Items are shown in `at` order, so no two may share a time. This clock never repeats and never goes back.
 let last = 0;
 export const nextAt = () => (last = Math.max(Date.now(), last + 1));
+
+// A line of our own in the chat.
+export const say = (kind: 'notice' | 'error', text: string): Out => ({
+  type: 'item',
+  save: true,
+  item: { id: randomUUID(), at: nextAt(), kind, text },
+});
 
 // The most text we keep of one tool's input or output.
 export const MAX_TEXT = 20_000;
@@ -41,13 +46,13 @@ function targetOf(input: Record<string, unknown> = {}) {
   return target(String(value ?? ''));
 }
 
-const textOf = (content: unknown) =>
-  Array.isArray(content)
-    ? content
-        .map((block) => (block?.type === 'text' ? String(block.text) : ''))
-        .join('\n')
-        .slice(0, MAX_TEXT)
-    : '';
+// A tool result is either plain text or a list of blocks. Only the text blocks are kept.
+export function textOf(content: unknown): string {
+  if (typeof content === 'string') return content.slice(0, MAX_TEXT);
+  if (!Array.isArray(content)) return '';
+  const texts = content.map((block) => (block?.type === 'text' ? String(block.text) : ''));
+  return texts.join('\n').slice(0, MAX_TEXT);
+}
 
 function fieldOf(raw: Record<string, any>): Field {
   return {
@@ -224,15 +229,9 @@ export function createTranslator(known: Item[] = [], settledTool?: (id: string) 
       case 'session.execution.succeeded':
         return [...settle(), status()];
       case 'session.execution.interrupted':
-        return [
-          ...settle(),
-          save({ id: `notice:${nextAt()}`, at: nextAt(), kind: 'notice', text: 'Stopped' }),
-          status(),
-        ];
-      case 'session.execution.failed': {
-        const text = d.error?.message ?? 'Something went wrong.';
-        return [...settle(), save({ id: `error:${nextAt()}`, at: nextAt(), kind: 'error', text }), status()];
-      }
+        return [...settle(), say('notice', 'Stopped'), status()];
+      case 'session.execution.failed':
+        return [...settle(), say('error', d.error?.message ?? 'Something went wrong.'), status()];
 
       case 'session.text.started': {
         const item: Message = { id: bubble(d), at: nextAt(), kind: 'message', by: 'bot', text: '' };
@@ -254,19 +253,9 @@ export function createTranslator(known: Item[] = [], settledTool?: (id: string) 
       // Also when OpenCode does it by itself because the chat got too long. How big the chat is after a summary is
       // not known until the next call says, so the bar hides until then.
       case 'session.compaction.ended':
-        return [
-          save({ id: `notice:${nextAt()}`, at: nextAt(), kind: 'notice', text: 'Summed up the chat so far' }),
-          { type: 'context', used: null },
-        ];
+        return [say('notice', 'Summed up the chat so far'), { type: 'context', used: null }];
       case 'session.compaction.failed':
-        return [
-          save({
-            id: `error:${nextAt()}`,
-            at: nextAt(),
-            kind: 'error',
-            text: `Could not sum up the chat: ${d.error?.message ?? 'unknown error'}`,
-          }),
-        ];
+        return [say('error', `Could not sum up the chat: ${d.error?.message ?? 'unknown error'}`)];
 
       // What one call took, the way a context window counts it: what it read, fresh or cached, plus what it wrote.
       // These are the call's own tokens; `session.usage.updated` is the whole session added up, which is not this.
@@ -316,11 +305,11 @@ export function createTranslator(known: Item[] = [], settledTool?: (id: string) 
         const card = tools.get(d.id);
         if (card?.job) return [];
         const output = card?.name === 'subagent' ? resultText(textOf(d.content)) : textOf(d.content);
-        return card ? tool(d.id, { state: 'done', output }, from?.parent) : [];
+        return card ? tool(d.id, { state: 'done', output }) : [];
       }
       case 'session.tool.failed':
         return tools.has(d.id)
-          ? tool(d.id, { state: 'failed', output: String(d.error?.message ?? '').slice(0, MAX_TEXT) }, from?.parent)
+          ? tool(d.id, { state: 'failed', output: String(d.error?.message ?? '').slice(0, MAX_TEXT) })
           : [];
 
       // An ask made while running a tool lands on that tool's card. One from a subagent's tool, or from no tool,

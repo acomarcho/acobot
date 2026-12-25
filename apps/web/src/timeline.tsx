@@ -279,7 +279,7 @@ function JumpRail({
       setPosition(at);
     };
     const resize = new ResizeObserver(() => {
-      const step = matchMedia('(pointer: coarse), (max-width: 767px)').matches ? 40 : 16;
+      const step = matchMedia('(pointer: coarse)').matches ? 40 : 16;
       setCount(Math.max(0, Math.min(31, Math.floor((el.clientHeight - 48) / step))));
       measure();
     });
@@ -332,7 +332,7 @@ function JumpRail({
                 data-tip={preview}
                 aria-label={`Jump to: ${preview}`}
                 aria-current={current || undefined}
-                className="group grid h-10 w-10 place-items-center md:h-4 pointer-coarse:h-10"
+                className="group grid h-4 w-10 place-items-center pointer-coarse:h-10"
                 onClick={() => pick(marker)}
               >
                 <span

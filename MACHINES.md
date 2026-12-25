@@ -11,7 +11,7 @@ access to one acobot UI can use the paired chats. Restrict ordinary access to bo
 
 In **Settings → Machines**, enter the destination SSH host and the SSH name the destination
 uses to reach this computer. The return name defaults to this computer's hostname.
-With the [installed CLI](README.md), use the commands below. From an older checkout use `scripts/acobot` instead of `acobot` and omit `--json`.
+With the [installed CLI](README.md), use the commands below. From a checkout, use `node apps/server/src/cli.ts` instead of `acobot`.
 
 ```sh
 acobot machines pair --ssh work-laptop --back my-vm --json

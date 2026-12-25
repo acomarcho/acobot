@@ -1,11 +1,11 @@
 // Types and constants used by both the web app and the server.
 export * from './cron.ts';
 
-// working: OpenCode is in a turn. background: only jobs are running. needs: it waits for an approval or an answer. idle: nothing going on.
+// working: the agent is in a turn. background: only jobs are running. needs: it waits for an approval or an answer. idle: nothing going on.
 export type Status = 'working' | 'background' | 'needs' | 'idle';
 export const isBusy = (status: Status) => status === 'working' || status === 'needs';
 
-// ask: OpenCode asks before running commands or changing files. full: it does everything without asking.
+// ask: the agent asks before running commands or changing files. full: it does everything without asking.
 export type Access = 'ask' | 'full';
 
 export const ACCESS: { id: Access; name: string; hint: string }[] = [
@@ -33,15 +33,15 @@ export type Chat = {
   // The start of the last thing said, or of the error it ended on.
   preview: string;
   access: Access;
-  // `provider/model`, like `opencode-go/kimi-k3.1-pro`. Empty for chats made before models could be picked.
+  // In OpenCode `provider/model`, like `opencode-go/kimi-k3.1-pro`. Empty for chats made before models could be picked.
   model: string;
   // How hard the model thinks before it answers: one of its reasoning levels, like `high`. Empty for the model's own
   // default (OpenCode calls it `default`).
   reasoning: string;
-  // How many tokens the model's latest call took: what it read plus what it wrote. Null until it answers once since
-  // this was added. The window it fills is `contextWindow`, else the model's `context`.
+  // How many tokens the model's latest call took: what it read plus what it wrote. Null until it answers once,
+  // and again after a summary until the next answer. The window it fills is `contextWindow`, else the model's `context`.
   contextUsed: number | null;
-  // The window as Claude Code reported it for this chat's model. Null until it answers, and for OpenCode chats.
+  // The window as Claude Code or Codex reported it for this chat's model. Null until it does, and for OpenCode chats.
   contextWindow: number | null;
   status: Status;
   // When `status` last changed.
@@ -71,7 +71,7 @@ export type Artifact = { id: string; title: string; version: number; comments: C
 // A message as a person reads it. In a batch of comments the rest is only for the bot.
 export const shownText = ({ text, batch }: Extract<Item, { kind: 'message' }>) => batch?.comments.join('\n') ?? text;
 
-// One question in a form OpenCode shows. `options` empty means a free text answer.
+// One question in a form the agent shows. `options` empty means a free text answer.
 export type Field = {
   key: string;
   title: string;
@@ -162,10 +162,10 @@ export type NewChat = NewMessage & {
 export type NewBot = { name: string; prompt: string };
 export type Bot = NewBot & { id: string; memory: string };
 
-// Picked by typing `/name` in a message: one of acobot's commands, or a skill OpenCode can load.
+// Picked by typing `/name` in a message: one of acobot's commands, or a skill the agent can load.
 export type Command = { name: string; description: string; skill: boolean };
 
-// A model chats can use. `id` is `provider/model`. `levels` are the ways it can think, cheapest first; some models
+// A model chats can use. In OpenCode `id` is `provider/model`. `levels` are the ways it can think, cheapest first; some models
 // have none, and are left on their own default. `context` is how many tokens it keeps in view.
 export type Model = {
   id: string;
@@ -233,7 +233,11 @@ export type Automation = NewAutomation & { id: string; nextAt: number | null };
 
 export type UserMarker = { id: string; at: number; text: string };
 export type ChatPage = { items: Item[]; before: number | null; after: number | null };
+export type Message = Extract<Item, { kind: 'message' }>;
 export type Tool = Extract<Item, { kind: 'tool' }>;
+export type Form = Extract<Item, { kind: 'form' }>;
+// What a person filled in on a form, by field.
+export type Answers = Record<string, string | string[]>;
 export type ToolDetails = { input?: string; output: string; children: Tool[] };
 export type MessageHit = { chatId: string; id: string; at: number; by: 'user' | 'bot'; snippet: string };
 

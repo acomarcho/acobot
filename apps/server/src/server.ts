@@ -17,7 +17,6 @@ import {
   type Access,
   type Engine,
   type ClientEvent,
-  type Decision,
   type Model,
   type NewAutomation,
   type NewBot,
@@ -97,7 +96,7 @@ async function readAutomation(
   body: Record<string, unknown>,
   bots: Bots,
   pickable: (id: unknown, engine: Engine) => Promise<Model | undefined>,
-  kept?: { engine?: Engine; model: string; reasoning: string; speed?: string },
+  kept?: { engine: Engine; model: string; reasoning: string; speed: string },
 ): Promise<NewAutomation | null> {
   const fields = readAutomationFields(body);
   const bot = bots.get(body.botId);
@@ -110,19 +109,16 @@ async function readAutomation(
     kept.engine === engine &&
     model === kept.model &&
     body.reasoning === kept.reasoning &&
-    (body.speed ?? '') === (kept.speed ?? '');
+    (body.speed ?? '') === kept.speed;
   const picked = unchanged ? undefined : await pickable(model, engine);
   if ((engine !== kept?.engine || model !== kept?.model) && !picked) return null;
   // A model that is gone keeps the level it was given; any other must have it.
-  let reasoning: unknown;
-  if (picked) reasoning = levelOf(picked, body.reasoning);
-  else if (unchanged) reasoning = kept!.reasoning;
-  else reasoning = body.reasoning;
+  const reasoning: unknown = picked ? levelOf(picked, body.reasoning) : body.reasoning;
   if (typeof reasoning !== 'string') return null;
   const speed = picked
     ? speedOf(picked, body.speed)
     : unchanged
-      ? (kept?.speed ?? '')
+      ? kept.speed
       : body.speed === undefined
         ? ''
         : undefined;
@@ -182,16 +178,19 @@ export function createApp(deps: Deps) {
   const app = new Hono<{ Bindings: Bindings }>();
 
   // Only our own pages may talk to the server, so another website open in the same browser cannot drive the
-  // computer. The address must be this machine or its Tailscale name: a page on some other name could otherwise
+  // computer. The address must be this machine or a Tailscale name: a page on some other name could otherwise
   // point that name at 127.0.0.1 (DNS rebinding) and pass the origin check. A proxy in front (Tailscale, the dev
-  // server) passes the address the browser used as `x-forwarded-host`.
+  // server) passes the address the browser used as `x-forwarded-host`. A page can set that one itself, so the real
+  // host has to be ours too.
   app.use(async (c, next) => {
     if (c.req.path.startsWith('/peer/') ? !c.env?.peer : c.env?.peer && !allowed(c.req.path, c.req.method))
       return c.json({ error: 'Not a chat operation.' }, 403);
     const origin = c.req.header('origin');
-    const host = c.req.header('x-forwarded-host') ?? c.req.header('host') ?? '';
-    const ours = /^(127\.0\.0\.1|localhost|[a-z0-9-]+\.[a-z0-9-]+\.ts\.net)(:\d+)?$/i.test(host);
-    if (!ours || (origin && new URL(origin).host !== host)) return c.json({ error: 'Wrong site.' }, 403);
+    const host = c.req.header('host') ?? '';
+    const address = c.req.header('x-forwarded-host') ?? host;
+    const ours = /^(127\.0\.0\.1|localhost|[a-z0-9-]+\.[a-z0-9-]+\.ts\.net)(:\d+)?$/i;
+    if (!ours.test(host) || !ours.test(address) || (origin && new URL(origin).host !== address))
+      return c.json({ error: 'Wrong site.' }, 403);
     await next();
   });
 
@@ -292,7 +291,8 @@ export function createApp(deps: Deps) {
     return c.json(await runner.groups.run(name, args, access, '', c.env?.peer ? machines?.id : undefined));
   });
 
-  // Separate paths prevent an older peer that ignores tool access from accepting a mutation.
+  // The CLI and MCP tools change a chat through these paths, which check the caller's access. The web app uses
+  // /api/chats, which does not. Paths of their own, so an older server that does not check refuses the call.
   app.use('/api/threads/:id/*', async (c, next) => {
     const access = c.req.header('x-acobot-access');
     if (c.req.method === 'POST') {
@@ -597,7 +597,7 @@ export function createApp(deps: Deps) {
   app.post('/api/chats/:id/asks/:requestId', async (c) => {
     const { decision } = await c.req.json().catch(() => ({}));
     if (!DECISIONS.includes(decision)) return c.json({ error: 'Not an answer.' }, 400);
-    const ok = await runner.answer(c.req.param('id'), c.req.param('requestId'), decision as Decision);
+    const ok = await runner.answer(c.req.param('id'), c.req.param('requestId'), decision);
     return ok ? c.json({ ok }) : c.json({ error: 'Nothing waits for this answer.' }, 404);
   });
 
@@ -629,7 +629,8 @@ export function createApp(deps: Deps) {
   });
 
   app.get(AUTOMATIONS_PATH, (c) => c.json(automations.list()));
-  // Use distinct methods so an older UI-only server rejects tool mutations.
+  // For the CLI and MCP tools, with an access check. The web app uses the POST routes below. Methods of their own, so
+  // an older server that does not check refuses the call.
   app.on(['PATCH', 'DELETE'], `${AUTOMATIONS_PATH}/:id`, async (c) => {
     const input = c.req.method === 'PATCH' ? await c.req.json() : undefined;
     const old = automations.find(c.req.param('id'));
@@ -649,12 +650,7 @@ export function createApp(deps: Deps) {
   app.post(`${AUTOMATIONS_PATH}/:id`, async (c) => {
     const old = automations.find(c.req.param('id'));
     if (!old) return c.json({ error: 'Automation not found.' }, 404);
-    const automation = await readAutomation(await c.req.json().catch(() => ({})), bots, pickable, {
-      engine: old.engine,
-      model: old.model,
-      reasoning: old.reasoning,
-      speed: old.speed,
-    });
+    const automation = await readAutomation(await c.req.json().catch(() => ({})), bots, pickable, old);
     return automation ? c.json(automations.edit(old.id, automation)) : c.json({ error: NOT_AN_AUTOMATION }, 400);
   });
 

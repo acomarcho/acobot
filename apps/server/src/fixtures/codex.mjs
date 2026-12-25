@@ -200,6 +200,19 @@ for await (const line of createInterface({ input: process.stdin })) {
         tool: 'send_message',
         arguments: { chat: text.match(/^From acobot chat (.+):\n/)[1], text: 'remote report' },
       });
+    } else if (text === 'long output') {
+      const command = { type: 'commandExecution', id: 'tests', command: 'pnpm test', status: 'inProgress' };
+      event('item/started', { item: command });
+      for (let n = 1; n <= 200; n++) {
+        event('item/commandExecution/outputDelta', { itemId: 'tests', delta: `test ${n} passed\n` });
+        if (n === 100)
+          event('thread/tokenUsage/updated', {
+            tokenUsage: { last: { totalTokens: 4200 }, modelContextWindow: 200000 },
+          });
+      }
+      // No aggregatedOutput: the finished card is then made from the pieces.
+      event('item/completed', { item: { ...command, status: 'completed' } });
+      finish('Tests pass');
     } else if (text === 'timer') {
       ask('dynamic', 'item/tool/call', {
         namespace: 'acobot',
