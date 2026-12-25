@@ -161,7 +161,9 @@ export const sherpaEngine: Engine = {
     let consumed = 0;
     return {
       accept(samples) {
-        vad.acceptWaveform(samples);
+        // The detector calls everything in one call speech or silence, so a long stretch goes in a quarter second
+        // at a time.
+        for (let at = 0; at < samples.length; at += 4000) vad.acceptWaveform(samples.subarray(at, at + 4000));
         history.push(samples);
         end += samples.length;
         while (head + history[0].length <= end - 60 * 16000) head += history.shift()!.length;
