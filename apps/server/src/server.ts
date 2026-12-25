@@ -29,7 +29,9 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { timingSafeEqual } from 'hono/utils/buffer';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { once } from 'node:events';
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
 import { type WebSocket, WebSocketServer } from 'ws';
 import { newComment, openArtifacts } from './artifacts.ts';
 import { CHECK_MS, readAutomationFields } from './automations.ts';
@@ -846,39 +848,36 @@ export function dropSilent(server: WebSocketServer, everyMs = 120000) {
 }
 
 // Listens on localhost only. Tailscale sits in front of it.
-export function startServer(port: number, deps: Deps) {
-  const { app, runner, automations, memory } = createApp(deps);
+export async function startServer(port: number, deps: Deps) {
+  const websocket = { server: new WebSocketServer({ noServer: true }) };
+  // The port comes first: creating the app marks chats that were busy as interrupted, and a second copy that finds
+  // the port taken must not do that to the chats of the running one.
+  let app: ReturnType<typeof createApp>['app'];
+  const server = serve({ fetch: (...args) => app.fetch(...args), port, hostname: '127.0.0.1', websocket });
+  await once(server, 'listening');
+  const created = createApp(deps);
+  app = created.app;
+  const { runner, automations, memory } = created;
+  const closeMachines = deps.machines?.start(app);
   const check = setInterval(() => {
     const now = Date.now();
     void automations.tick(now);
     void memory.tick(now);
   }, CHECK_MS);
   const wakes = setInterval(() => void runner.refreshWakes(), 5000);
-  const websocket = { server: new WebSocketServer({ noServer: true }) };
   const pulse = dropSilent(websocket.server);
-  return new Promise<{
-    port: number;
-    runner: typeof runner;
-    automations: typeof automations;
-    memory: typeof memory;
-    close: () => void;
-  }>((resolve) => {
-    const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1', websocket }, (info) => {
-      const closeMachines = deps.machines?.start(app);
-      resolve({
-        port: info.port,
-        runner,
-        automations,
-        memory,
-        close: () => (
-          clearInterval(check),
-          clearInterval(wakes),
-          clearInterval(pulse),
-          runner.close(),
-          closeMachines?.(),
-          server.close()
-        ),
-      });
-    });
-  });
+  return {
+    port: (server.address() as AddressInfo).port,
+    runner,
+    automations,
+    memory,
+    close: () => {
+      clearInterval(check);
+      clearInterval(wakes);
+      clearInterval(pulse);
+      runner.close();
+      closeMachines?.();
+      server.close();
+    },
+  };
 }
