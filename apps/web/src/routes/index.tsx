@@ -27,7 +27,7 @@ import { chatSections, request, type SidebarGroup, useApp } from '../store';
 import type { Chat } from '@acobot/shared';
 import { Automations } from '../automations';
 import { draftRows, dropDraft, editDraft, useDrafts } from '../drafts';
-import { Owner, ownerOf, scoped } from '../machines';
+import { endpoint, localId, Owner, ownerOf, scoped } from '../machines';
 import {
   Blob,
   Composer,
@@ -215,12 +215,21 @@ function Home() {
   }, [chatId, feed]);
   useLayoutEffect(() => () => feed.open(null), [feed]);
 
-  // The chat on screen is gone (deleted here or anywhere else): show a new chat instead. Only the server knows: chats
-  // kept from the last visit can miss one that a notification just opened.
+  // The chat on screen is gone (deleted here or anywhere else): show a new chat instead. Only the server knows: a
+  // notification can open a chat before the list here has it, also while the connection still looks fine.
+  const unknown = online && !unavailable && open !== 'new' && !chat && open;
   useEffect(() => {
-    if (online && open && open !== 'new' && !chat && !unavailable)
-      void nav({ search: owner ? {} : { c: 'new' }, replace: true });
-  }, [online, open, chat, nav, unavailable, owner]);
+    if (!unknown) return;
+    const controller = new AbortController();
+    void fetch(endpoint(owner, `/api/threads/${localId(unknown)}?status=1`), controller).then(
+      ({ status }) => {
+        if (status === 404 && !controller.signal.aborted)
+          void nav({ search: owner ? {} : { c: 'new' }, replace: true });
+      },
+      () => {},
+    );
+    return () => controller.abort();
+  }, [unknown, nav, owner]);
 
   // The tab says how many chats have something new or need you, so it shows from other tabs too.
   const waiting = chats.filter((x) => x.unread || x.status === 'needs').length;

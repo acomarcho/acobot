@@ -25,10 +25,14 @@ import {
 import { serve, upgradeWebSocket } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono, type Context } from 'hono';
+import { compress } from 'hono/compress';
 import { bodyLimit } from 'hono/body-limit';
+import { etag, RETAINED_304_HEADERS } from 'hono/etag';
 import { timingSafeEqual } from 'hono/utils/buffer';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { once } from 'node:events';
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
 import { type WebSocket, WebSocketServer } from 'ws';
 import { newComment, openArtifacts } from './artifacts.ts';
 import { CHECK_MS, readAutomationFields } from './automations.ts';
@@ -174,18 +178,23 @@ export function createApp(deps: Deps) {
     return model ? { engine, model } : null;
   });
   const app = new Hono<{ Bindings: Bindings }>();
+  // Tailscale does not compress. Pictures, parts of files and event streams are sent as they are.
+  app.use(compress());
 
   // Only our own pages may talk to the server, so another website open in the same browser cannot drive the
-  // computer. The address must be this machine or its Tailscale name: a page on some other name could otherwise
+  // computer. The address must be this machine or a Tailscale name: a page on some other name could otherwise
   // point that name at 127.0.0.1 (DNS rebinding) and pass the origin check. A proxy in front (Tailscale, the dev
-  // server) passes the address the browser used as `x-forwarded-host`.
+  // server) passes the address the browser used as `x-forwarded-host`. A page can set that one itself, so the real
+  // host has to be ours too.
   app.use(async (c, next) => {
     if (c.req.path.startsWith('/peer/') ? !c.env?.peer : c.env?.peer && !allowed(c.req.path, c.req.method))
       return c.json({ error: 'Not a chat operation.' }, 403);
     const origin = c.req.header('origin');
-    const host = c.req.header('x-forwarded-host') ?? c.req.header('host') ?? '';
-    const ours = /^(127\.0\.0\.1|localhost|[a-z0-9-]+\.[a-z0-9-]+\.ts\.net)(:\d+)?$/i.test(host);
-    if (!ours || (origin && new URL(origin).host !== host)) return c.json({ error: 'Wrong site.' }, 403);
+    const host = c.req.header('host') ?? '';
+    const address = c.req.header('x-forwarded-host') ?? host;
+    const ours = /^(127\.0\.0\.1|localhost|[a-z0-9-]+\.[a-z0-9-]+\.ts\.net)(:\d+)?$/i;
+    if (!ours.test(host) || !ours.test(address) || (origin && new URL(origin).host !== address))
+      return c.json({ error: 'Wrong site.' }, 403);
     await next();
   });
 
@@ -208,6 +217,11 @@ export function createApp(deps: Deps) {
     await server.connect(transport);
     return transport.handleRequest(c.req.raw);
   });
+  // The browser asks for these again each time. If nothing changed, it is told so and uses the copy it has. The CSP is
+  // sent along, or a page kept from before an update would stay under the old one.
+  const kept = ['/api/shown', `${ARTIFACTS_PATH}/:id`];
+  const retainedHeaders = [...RETAINED_304_HEADERS, 'content-security-policy'];
+  app.on('GET', [...kept, ...kept.map((path) => `/api/remote/:machine${path}`)], etag({ retainedHeaders }));
   machines?.install(app);
   app.get('/peer/chats', (c) => c.json(chatList(db)));
   app.post('/peer/groups', async (c) => {
@@ -836,39 +850,39 @@ export function dropSilent(server: WebSocketServer, everyMs = 120000) {
 }
 
 // Listens on localhost only. Tailscale sits in front of it.
-export function startServer(port: number, deps: Deps) {
-  const { app, runner, automations, memory } = createApp(deps);
+export async function startServer(port: number, deps: Deps) {
+  // The chat list and long chats are large on a slow phone connection. ws only looks at the threshold when each
+  // message is compressed on its own.
+  const perMessageDeflate = { serverNoContextTakeover: true, threshold: 4096 };
+  const websocket = { server: new WebSocketServer({ noServer: true, perMessageDeflate }) };
+  // The port comes first: creating the app marks chats that were busy as interrupted, and a second copy that finds
+  // the port taken must not do that to the chats of the running one.
+  let app: ReturnType<typeof createApp>['app'];
+  const server = serve({ fetch: (...args) => app.fetch(...args), port, hostname: '127.0.0.1', websocket });
+  await once(server, 'listening');
+  const created = createApp(deps);
+  app = created.app;
+  const { runner, automations, memory } = created;
+  const closeMachines = deps.machines?.start(app);
   const check = setInterval(() => {
     const now = Date.now();
     void automations.tick(now);
     void memory.tick(now);
   }, CHECK_MS);
   const wakes = setInterval(() => void runner.refreshWakes(), 5000);
-  const websocket = { server: new WebSocketServer({ noServer: true }) };
   const pulse = dropSilent(websocket.server);
-  return new Promise<{
-    port: number;
-    runner: typeof runner;
-    automations: typeof automations;
-    memory: typeof memory;
-    close: () => void;
-  }>((resolve) => {
-    const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1', websocket }, (info) => {
-      const closeMachines = deps.machines?.start(app);
-      resolve({
-        port: info.port,
-        runner,
-        automations,
-        memory,
-        close: () => (
-          clearInterval(check),
-          clearInterval(wakes),
-          clearInterval(pulse),
-          runner.close(),
-          closeMachines?.(),
-          server.close()
-        ),
-      });
-    });
-  });
+  return {
+    port: (server.address() as AddressInfo).port,
+    runner,
+    automations,
+    memory,
+    close: () => {
+      clearInterval(check);
+      clearInterval(wakes);
+      clearInterval(pulse);
+      runner.close();
+      closeMachines?.();
+      server.close();
+    },
+  };
 }

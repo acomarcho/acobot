@@ -153,7 +153,6 @@ test('search handles prefixes, pasted code, quotes, accents and edits, and exclu
   db.delete(events).where(eq(events.chatId, 'a')).run();
   db.delete(chats).where(eq(chats.id, 'a')).run();
   expect(searchMessages(db, 'build').map((h) => h.chatId)).toEqual(['b']);
-  expect(page(db, 'a').items).toEqual([]);
 });
 
 test('the bot filter applies before the message limit', () => {

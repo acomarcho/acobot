@@ -5,10 +5,10 @@ export default defineConfig({
   fmt: {
     singleQuote: true,
     printWidth: 120,
-    ignorePatterns: ['**/routeTree.gen.ts', '**/drizzle/**', 'pnpm-lock.yaml', 'mocks/**', '**/fixtures/*.jsonl'],
+    ignorePatterns: ['**/routeTree.gen.ts', '**/drizzle/**', 'pnpm-lock.yaml', '**/fixtures/*.jsonl'],
   },
   lint: {
-    ignorePatterns: ['**/routeTree.gen.ts', 'mocks/**'],
+    ignorePatterns: ['**/routeTree.gen.ts'],
     plugins: ['typescript', 'react'],
   },
 });

@@ -63,18 +63,9 @@ const step = (id: string, extra: Partial<Extract<Item, { kind: 'tool' }>> = {}):
 });
 
 test('a running subagent shows how many steps it took, and they stay inside its card', () => {
-  const items: Item[] = [
-    { id: 'sub', at: 1, kind: 'tool', name: 'subagent', detail: 'general', output: '', state: 'running' },
-    {
-      id: 'shell',
-      at: 2,
-      parent: 'sub',
-      kind: 'tool',
-      name: 'shell',
-      detail: 'echo hi',
-      output: '',
-      state: 'running',
-    },
+  const items = [
+    step('sub', { name: 'subagent', detail: 'general', state: 'running' }),
+    step('shell', { at: 2, parent: 'sub', detail: 'echo hi', state: 'running' }),
   ];
   const html = renderToStaticMarkup(<Messages chat={chat} items={items} />);
   expect(html).toContain('subagent');

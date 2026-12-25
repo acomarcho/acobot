@@ -86,7 +86,25 @@ function installed() {
     throw new Error('Unexpected install location.');
   return dest;
 }
-async function install() {
+// Restarting the service ends everything running inside it. An install started from a chat is one of those, so it
+// would stop halfway: nothing left to check the new version or go back to the old one. It runs as a job of its own.
+function install() {
+  if (!read('/proc/self/cgroup').includes('/' + name + '.service')) return installHere();
+  const job = 'acobot-install';
+  const pass = ['PATH', 'TMPDIR', 'ACOBOT_PORT'].filter((key) => process.env[key]).map((key) => '--setenv=' + key);
+  try {
+    run(
+      'systemd-run',
+      ...['--user', '--collect', '--quiet', '--wait', '--unit=' + job, '--property=EnvironmentFile=-' + envFile],
+      ...pass,
+      ...[process.execPath, process.argv[1], 'install'],
+    );
+  } catch {
+    throw new Error('Install failed. See journalctl --user -u ' + job);
+  }
+  return lifecycle.status();
+}
+async function installHere() {
   const old = read(unit);
   if (old && !old.startsWith(marker) && !/^ExecStart=.+ apps\/server\/src\/main\.ts$/m.test(old))
     throw new Error('Unexpected service file: ' + unit);
