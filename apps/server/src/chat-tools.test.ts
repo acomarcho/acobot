@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
@@ -287,3 +287,31 @@ test('chats from before search came in are searchable, by the newest copy of eac
   // What the card said before it finished is not found any more.
   expect(await fake.useTool('search_chats', { query: 'pending' })).toEqual([]);
 });
+
+test('headless waits handle background work, a one-time wake, timeouts, and approval without granting it', async ({
+  onTestFinished,
+}) => {
+  const { commands } = await import('./commands.ts');
+  const { base, home, server } = await boot(fakeOpencode('chat').oc);
+  cpSync(fileURLToPath(new URL('./fixtures/codex.mjs', import.meta.url)), join(home, 'codex'));
+  chmodSync(join(home, 'codex'), 0o700);
+  vi.stubEnv('PATH', home + ':' + process.env.PATH);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const tools = commands(base, 'ask', false);
+  const run = async (name: string, args: Record<string, unknown>) => tools.find((t) => t.name === name)!.execute(args);
+  const { chat } = (await run('start_chat', { engine: 'codex', text: 'delegate' })) as { chat: string };
+  expect(await run('wait_chat', { chat })).toMatchObject({ status: 'idle', preview: 'All done' });
+  await run('wake_up', { chat, after_seconds: 5, message: 'Check' });
+  expect(server.runner.chat(chat)?.status).toBe('background');
+  await expect(run('wait_chat', { chat, timeout: 1 })).rejects.toThrow(/timeout/i);
+  await run('stop_chat', { chat });
+  await run('send_message', { chat, text: 'ask' });
+  expect(await run('wait_chat', { chat })).toMatchObject({
+    status: 'needs',
+    items: expect.arrayContaining([expect.objectContaining({ ask: expect.objectContaining({ state: 'pending' }) })]),
+  });
+  expect(server.runner.chat(chat)?.status).toBe('needs');
+  await expect(run('start_chat', { engine: 'codex', text: 'refuse', access: 'full' })).rejects.toThrow();
+}, 15000);

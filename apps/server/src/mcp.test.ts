@@ -86,9 +86,13 @@ test('an MCP client that disconnects ends its wait', async () => {
   void client.callTool({ name: 'wait_chat', arguments: { chat: chat.id, timeout: 60 } }).catch(() => {});
   await until(() => polls() > 0);
   await client.close();
-  await new Promise((r) => setTimeout(r, 600));
-  const after = polls();
-  await new Promise((r) => setTimeout(r, 1200));
-  expect(polls()).toBe(after);
+  // A wait asks every half second, so none in a longer time means it ended. One may still be under way at first.
+  let before: number;
+  let tries = 0;
+  do {
+    before = polls();
+    await new Promise((r) => setTimeout(r, 700));
+  } while (polls() !== before && ++tries < 4);
+  expect(polls()).toBe(before);
   statuses.mockRestore();
 });

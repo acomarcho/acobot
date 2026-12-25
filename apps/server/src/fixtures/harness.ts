@@ -13,6 +13,7 @@ import { openMachines, type Machines } from '../machines.ts';
 import { randomUUID } from 'node:crypto';
 import { openVoice, type Engine, type Model, type Voice } from '../voice.ts';
 import { recording } from './recording.ts';
+import { pushService } from './push-service.ts';
 import MODELS from './models.json' with { type: 'json' };
 import PROVIDERS from './providers.json' with { type: 'json' };
 import SKILLS from './skills.json' with { type: 'json' };
@@ -305,3 +306,18 @@ export const until = async (check: () => unknown) => {
   expect(await check()).toBeTruthy();
 };
 export const kinds = (items: Map<string, Item>) => [...items.values()].sort((a, b) => a.at - b.at).map((i) => i.kind);
+
+// A server with one phone that gets its notifications, past the note that says they are on.
+export async function withPhone(recording: string) {
+  const fake = fakeOpencode(recording);
+  const s = await boot(fake.oc);
+  const service = await pushService(s.home);
+  closers.push(service.close);
+  const phone = service.phone();
+  expect((await s.post('/api/push', phone.subscription)).status).toBe(200);
+  expect(phone.notes.splice(0)).toMatchObject([{ title: 'Notifications are on' }]);
+  return { ...s, fake, service, phone, file: join(s.home, '.acobot', 'push.json') };
+}
+
+// Long enough for a note that should not come to have come.
+export const settle = () => new Promise((r) => setTimeout(r, 150));

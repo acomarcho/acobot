@@ -1,9 +1,7 @@
-import { chmodSync, cpSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { join } from 'node:path';
-import { expect, test, vi } from 'vite-plus/test';
+import { expect, test } from 'vite-plus/test';
 import { loadItems } from './db.ts';
-import { fakeOpencode, boot, linked } from './fixtures/harness.ts';
+import { linked } from './fixtures/harness.ts';
 
 test('CLI, MCP, UI and internal tools share paired threads and access checks', async () => {
   const { vm, work } = await linked();
@@ -82,31 +80,3 @@ test('CLI, MCP, UI and internal tools share paired threads and access checks', a
     await client.close();
   }
 }, 30000);
-
-test('headless waits handle background work, a one-time wake, timeouts, and approval without granting it', async ({
-  onTestFinished,
-}) => {
-  const { commands } = await import('./commands.ts');
-  const { base, home, server } = await boot(fakeOpencode('chat').oc);
-  cpSync(fileURLToPath(new URL('./fixtures/codex.mjs', import.meta.url)), join(home, 'codex'));
-  chmodSync(join(home, 'codex'), 0o700);
-  vi.stubEnv('PATH', home + ':' + process.env.PATH);
-  onTestFinished(() => {
-    vi.unstubAllEnvs();
-  });
-  const tools = commands(base, 'ask', false);
-  const run = async (name: string, args: Record<string, unknown>) => tools.find((t) => t.name === name)!.execute(args);
-  const { chat } = (await run('start_chat', { engine: 'codex', text: 'delegate' })) as { chat: string };
-  expect(await run('wait_chat', { chat })).toMatchObject({ status: 'idle', preview: 'All done' });
-  await run('wake_up', { chat, after_seconds: 5, message: 'Check' });
-  expect(server.runner.chat(chat)?.status).toBe('background');
-  await expect(run('wait_chat', { chat, timeout: 1 })).rejects.toThrow(/timeout/i);
-  await run('stop_chat', { chat });
-  await run('send_message', { chat, text: 'ask' });
-  expect(await run('wait_chat', { chat })).toMatchObject({
-    status: 'needs',
-    items: expect.arrayContaining([expect.objectContaining({ ask: expect.objectContaining({ state: 'pending' }) })]),
-  });
-  expect(server.runner.chat(chat)?.status).toBe('needs');
-  await expect(run('start_chat', { engine: 'codex', text: 'refuse', access: 'full' })).rejects.toThrow();
-}, 15000);

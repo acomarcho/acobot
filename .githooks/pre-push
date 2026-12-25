@@ -9,21 +9,39 @@ cd "$(git rev-parse --show-toplevel)"
 # so they are cleared. Git still finds this repository from here.
 unset $(git rev-parse --local-env-vars)
 
-pnpm typecheck
+# Typecheck and each package's tests run at the same time. Each one's output is kept and shown whole, in order.
+logs=$(mktemp -d)
+# Also stops what still runs, when the push is cancelled with Ctrl-C.
+trap 'kill $(jobs -pr) 2>/dev/null || true; rm -rf "$logs"' EXIT
+names=(typecheck)
+pnpm typecheck >"$logs/0" 2>&1 &
+pids=($!)
 
 # Per package, not via the root `test` script: that also runs in packages with
 # no tests, and vp test exits 1 when it finds none, which would block every push.
-ran=0
 while IFS= read -r manifest; do
   pkg=${manifest%/package.json}
   [ -n "$pkg" ] || continue
   if git ls-files -- "$pkg" | grep -qE '\.(test|spec)\.[cm]?[jt]sx?$'; then
-    echo "pre-push: tests in $pkg"
-    ( cd "$pkg" && pnpm test ) || exit 1
-    ran=1
+    ( cd "$pkg" && exec pnpm test ) >"$logs/${#pids[@]}" 2>&1 &
+    pids+=($!)
+    names+=("tests in $pkg")
   fi
 done < <(git ls-files -- '*package.json')
 
-if [ "$ran" -eq 0 ]; then
+failed=0
+for i in "${!pids[@]}"; do
+  code=0
+  wait "${pids[$i]}" || code=$?
+  echo "pre-push: ${names[$i]}"
+  cat "$logs/$i"
+  if [ "$code" -ne 0 ]; then
+    echo "pre-push: ${names[$i]} failed" >&2
+    failed=1
+  fi
+done
+
+if [ "${#pids[@]}" -eq 1 ]; then
   echo "pre-push: no test files, skipping tests"
 fi
+exit "$failed"

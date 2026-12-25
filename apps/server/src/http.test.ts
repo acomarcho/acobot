@@ -1,9 +1,11 @@
+import { PING, PONG } from '@acobot/shared';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { openDb } from './db.ts';
-import { startServer } from './server.ts';
-import { MODEL, WORK, boot, closers, fakeOpencode } from './fixtures/harness.ts';
+import { WebSocket, WebSocketServer } from 'ws';
+import { dropSilent, startServer } from './server.ts';
+import { MODEL, WORK, boot, closers, fakeOpencode, until } from './fixtures/harness.ts';
 
 test('the built app is checked with the server on each open, except build-named files in assets/', async () => {
   const web = mkdtempSync(join(WORK + '-web-'));
@@ -57,4 +59,30 @@ test('a page reaching the server under some other name is refused, even with a m
   expect((await fetch(base + '/api/chats', { method: 'POST', body: '{}', headers })).status).toBe(403);
   const tailscale = { 'x-forwarded-host': 'box.tail123.ts.net', origin: 'https://box.tail123.ts.net' };
   expect((await fetch(base + '/api/health', { headers: tailscale })).status).toBe(200);
+});
+
+test('a page can ask for a sign of life, and one that gives none is let go', async () => {
+  const { base } = await boot(fakeOpencode('chat').oc);
+  const page = new WebSocket(base.replace('http', 'ws') + '/ws?ping=1');
+  closers.push(() => page.close());
+  const heard: string[] = [];
+  page.on('message', (data) => heard.push(String(data)));
+  await until(() => heard.length === 2);
+  expect(heard[0]).toBe(PONG);
+  page.send(PING);
+  await until(() => heard.length === 3);
+  expect(heard[2]).toBe(PONG);
+
+  const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise((resolve) => server.once('listening', resolve));
+  const pulse = dropSilent(server, 50);
+  closers.push(() => (clearInterval(pulse), server.close()));
+  const { port } = server.address() as { port: number };
+  const connect = (autoPong: boolean) => new WebSocket(`ws://127.0.0.1:${port}`, { autoPong });
+  const [here, gone] = [connect(true), connect(false)];
+  closers.push(() => here.close());
+  await new Promise((resolve) => gone.once('close', resolve));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(here.readyState).toBe(WebSocket.OPEN);
+  expect(server.clients.size).toBe(1);
 });
