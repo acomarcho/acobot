@@ -57,7 +57,7 @@ const nextAtOf = (automation: NewAutomation, now: number) => (automation.on ? ne
 export function openAutomations(
   db: Db,
   hub: Hub,
-  create: (body: Required<NewChat>, automationId: string) => Promise<Chat>,
+  create: (body: Required<Omit<NewChat, 'group'>>, automationId: string) => Promise<Chat>,
   notify: (note: Note) => void,
 ) {
   const find = (id: string) => db.select(cols).from(automations).where(eq(automations.id, id)).get();

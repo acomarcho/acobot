@@ -4,6 +4,7 @@ import type { Chat, ClientEvent, ServerEvent } from '@acobot/shared';
 // Keep old links and drafts local. Only the browser sees qualified chat IDs.
 export const ownerOf = (id: string) => (id.includes(':') ? id.split(':')[0] : '');
 export const scoped = (owner: string, id: string) => (owner ? `${owner}:${id}` : id);
+export const localId = (id: string) => id.slice(id.indexOf(':') + 1);
 export const endpoint = (owner: string, path: string) => (owner ? `/api/remote/${owner}${path}` : path);
 export const Owner = createContext('');
 export const useOwner = () => useContext(Owner);

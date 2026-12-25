@@ -16,6 +16,8 @@ export type Draft = {
   reasoning?: string;
   speed?: string;
   newChat?: boolean;
+  // The group it will start in.
+  group?: string;
 };
 
 const EMPTY: Draft = { text: '', uploads: [] };

@@ -516,6 +516,21 @@ test('thread groups: a paired agent controls remote groups without mixing machin
   expect(vm.server.runner.chat(local.id)).toBeDefined();
 });
 
+test('thread groups: a person starts a chat in a group here and on a paired machine', async () => {
+  const { vm, work } = await linked();
+  for (const [server, path] of [
+    [vm, ''],
+    [work, vm.remote],
+  ] as const) {
+    const { group } = (await server.post('/api/groups/create_group', { name: 'Cortex', access: 'ask' })).body;
+    const start = (group: string) => vm.post(`${path}/api/chats`, { text: 'Hi', model: MODEL, group });
+    const { body: chat } = await start(group);
+    expect(chat.groupId).toBe(group);
+    expect(server.server.runner.chat(chat.id)?.groupId).toBe(group);
+    expect((await start('gone')).body.error).toMatch(/group not found/i);
+  }
+});
+
 test('paired agents delete a remote chat only with matching access', async () => {
   const { vm, work } = await linked();
   const b = await browser(vm.base + vm.remote);
