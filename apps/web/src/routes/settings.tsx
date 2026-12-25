@@ -407,7 +407,7 @@ function FindProvider({
 // OpenCode's providers in use, each shown in the model picker or not, and a way to add one from its catalog. A
 // provider without a key gets one here too.
 function Providers({ onChange }: { onChange: () => void }) {
-  const { providers, connect, hide, remove } = useProviders(onChange);
+  const { providers, error, reload, connect, hide, remove } = useProviders(onChange);
   // The search, or the provider a key is being typed for.
   const [open, setOpen] = useState<'find' | Named>();
   const [removing, setRemoving] = useState<Named>();
@@ -428,7 +428,13 @@ function Providers({ onChange }: { onChange: () => void }) {
       {typing && !providers?.connected.some((p) => p.id === typing.id) && (
         <KeyForm provider={typing} onConnect={connect} onClose={close} />
       )}
-      {!providers && <Rest />}
+      {error ? (
+        <Notice>
+          <Alert retry={reload}>{error}</Alert>
+        </Notice>
+      ) : (
+        !providers && <Rest />
+      )}
       {providers?.connected.map((p) =>
         typing?.id === p.id ? (
           <KeyForm key={p.id} provider={p} onConnect={connect} onClose={close} />

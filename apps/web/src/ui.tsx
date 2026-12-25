@@ -78,7 +78,7 @@ import { Streamdown } from 'streamdown';
 import { CommandMenu, naming, primeCommands, refreshCommands, suggest, useCommands } from './commands';
 import { Batch, InMessage } from './artifacts';
 import { byDay, clock, dayLabel, dayOf, elapsed, shortDate, when } from './days';
-import { clearSentDraft, type Draft, draftOf, dropDraft, editDraft, hasContent, useDraft } from './drafts';
+import { clearSentDraft, type Draft, draftOf, dropDraft, editDraft, endUpload, hasContent, useDraft } from './drafts';
 import { hoverText } from './hover';
 import {
   Alert,
@@ -750,8 +750,11 @@ function FieldInput({
   onChange: (v: string | string[]) => void;
   onPick?: (v: string) => void;
 }) {
-  const picked = (v: string) => (Array.isArray(value) ? value.includes(v) : value === v);
+  // Kept apart from the answer: on the way to a longer answer, the words can be the same as an option.
+  const [typed, setTyped] = useState('');
+  const picked = (v: string) => (Array.isArray(value) ? value.includes(v) : !typed && value === v);
   const toggle = (v: string) => {
+    setTyped('');
     if (!asked.multiple) return onPick ? onPick(v) : onChange(v);
     const list = Array.isArray(value) ? value : [];
     onChange(list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
@@ -780,8 +783,11 @@ function FieldInput({
       )}
       {(asked.custom || !asked.options.length) && (
         <input
-          value={typeof value === 'string' && !asked.options.some((o) => o.value === value) ? value : ''}
-          onChange={(e) => onChange(e.target.value)}
+          value={typed}
+          onChange={(e) => {
+            setTyped(e.target.value);
+            onChange(e.target.value);
+          }}
           aria-label={asked.title || asked.description}
           placeholder={asked.options.length ? 'Or type your own' : 'Type your answer'}
           className={`mt-2 w-full ${input}`}
@@ -1621,10 +1627,10 @@ export function Composer({
       const key = crypto.randomUUID();
       edit({ uploads: [...draftOf(draftId).uploads, { key, name: file.name }] });
       uploadFile(file, owner)
-        .then((ref) => edit({ uploads: draftOf(draftId).uploads.map((x) => (x.key === key ? { ...x, ref } : x)) }))
+        .then((ref) => endUpload(key, ref))
         .catch((err) => {
           notify(err);
-          edit({ uploads: draftOf(draftId).uploads.filter((x) => x.key !== key) });
+          endUpload(key);
         });
     }
   };

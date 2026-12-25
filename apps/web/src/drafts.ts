@@ -67,22 +67,29 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
-// Another tab may have saved since this one last read. Its drafts are taken over, and what only this tab has
-// (a file still uploading, a draft with only a pick) stays.
-const latest = () => {
+// Another tab saved, so its drafts replace the ones here: a draft it changed is changed, and one it sent or threw away
+// is gone. What was never saved (a file still uploading, a draft with only a pick) is only in this tab, and stays.
+globalThis.addEventListener?.('storage', (event) => {
+  if (event.key !== KEY) return;
   const saved = load();
-  return { ...drafts, ...Object.fromEntries(Object.entries(saved).filter(([id]) => !Object.hasOwn(drafts, id))) };
-};
+  const own = Object.entries(drafts).flatMap(([id, draft]) => {
+    const uploads = draft.uploads.filter((u) => !u.ref);
+    if (!uploads.length && hasContent(draft)) return [];
+    const kept = saved[id] ?? EMPTY;
+    return [[id, { ...draft, ...kept, uploads: [...kept.uploads, ...uploads] }] as [string, Draft]];
+  });
+  drafts = { ...saved, ...Object.fromEntries(own) };
+  emit();
+});
 
 export const editDraft = (id: string, patch: Partial<Draft>) => {
-  const all = latest();
-  drafts = { ...all, [id]: { ...EMPTY, ...all[id], ...patch } };
+  drafts = { ...drafts, [id]: { ...EMPTY, ...drafts[id], ...patch } };
   save();
   emit();
 };
 
 export const dropDraft = (id: string) => {
-  const { [id]: _, ...rest } = latest();
+  const { [id]: _, ...rest } = drafts;
   drafts = rest;
   save();
   emit();
@@ -98,6 +105,13 @@ export const clearSentDraft = (id: string, sent: { text: string; files: string[]
   const uploads = draft.uploads.filter((u) => !u.ref || !sent.files.includes(u.ref.id));
   if (hasContent({ ...draft, text, uploads })) editDraft(id, { text, uploads });
   else dropDraft(id);
+};
+
+// An upload ended, with a `ref` when the server took the file. Its draft may have moved to the chat it started meanwhile.
+export const endUpload = (key: string, ref?: FileRef) => {
+  for (const [id, { uploads }] of Object.entries(drafts))
+    if (uploads.some((u) => u.key === key))
+      editDraft(id, { uploads: uploads.flatMap((u) => (u.key !== key ? [u] : ref ? [{ ...u, ref }] : [])) });
 };
 
 export const draftOf = (id: string) => (Object.hasOwn(drafts, id) ? drafts[id] : EMPTY);
