@@ -127,23 +127,16 @@ function configOf(model: Model, folder: string) {
 
 // The models are kept one at a time: each is a few hundred MB, and the take uses the picked one throughout.
 const loaded = new Map<string, InstanceType<typeof sherpa.OfflineRecognizer>>();
-// No sentence can be heard without the model, unlike one that fails on its own.
-class ModelError extends Error {}
 const recognizerFor = (model: Model, folder: string) => {
   const cached = loaded.get(model.id);
   if (cached) return cached;
   for (const id of loaded.keys()) loaded.delete(id);
-  try {
-    const created = new sherpa.OfflineRecognizer({
-      featConfig: { sampleRate: 16000, featureDim: model.kind === 'parakeet' ? 128 : 80 },
-      modelConfig: configOf(model, folder),
-    });
-    loaded.set(model.id, created);
-    return created;
-  } catch {
-    // The engine writes what is wrong with the files to the log, and says nothing useful here.
-    throw new ModelError(`${model.name} could not be loaded. Remove it in Settings and download it again.`);
-  }
+  const created = new sherpa.OfflineRecognizer({
+    featConfig: { sampleRate: 16000, featureDim: model.kind === 'parakeet' ? 128 : 80 },
+    modelConfig: configOf(model, folder),
+  });
+  loaded.set(model.id, created);
+  return created;
 };
 
 export const sherpaEngine: Engine = {
@@ -357,10 +350,8 @@ export function openVoice({
         try {
           const words = await engine.transcribe(take.model, take.folder, samples);
           if (words) take.text = take.text ? `${take.text} ${words}` : words;
-        } catch (err) {
-          console.error(`Dictation: ${(err as Error).message}`);
+        } catch {
           // A sentence that cannot be decoded is dropped; the ones after it still arrive.
-          if (err instanceof ModelError) throw err;
         }
       }
     });
@@ -415,11 +406,8 @@ export function openVoice({
     if (!take) throw new Error('That take has ended.');
     take.detector.flush();
     decode(take);
-    try {
-      await take.queue;
-    } finally {
-      takes.delete(id);
-    }
+    await take.queue;
+    takes.delete(id);
     return take.text;
   };
 
