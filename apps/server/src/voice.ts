@@ -126,16 +126,21 @@ function configOf(model: Model, folder: string) {
 }
 
 // The models are kept one at a time: each is a few hundred MB, and the take uses the picked one throughout.
-const loaded = new Map<string, InstanceType<typeof sherpa.OfflineRecognizer>>();
+// What is kept is the load itself, off the main thread, so takes that need the model meanwhile wait for the same one.
+const loaded = new Map<string, Promise<InstanceType<typeof sherpa.OfflineRecognizer>>>();
 const recognizerFor = (model: Model, folder: string) => {
   const cached = loaded.get(model.id);
   if (cached) return cached;
   for (const id of loaded.keys()) loaded.delete(id);
-  const created = new sherpa.OfflineRecognizer({
+  const created = sherpa.OfflineRecognizer.createAsync({
     featConfig: { sampleRate: 16000, featureDim: model.kind === 'parakeet' ? 128 : 80 },
     modelConfig: configOf(model, folder),
   });
   loaded.set(model.id, created);
+  // The next sentence tries a failed load again, unless the model was removed and is already loading anew.
+  created.catch(() => {
+    if (loaded.get(model.id) === created) loaded.delete(model.id);
+  });
   return created;
 };
 
@@ -189,7 +194,7 @@ export const sherpaEngine: Engine = {
   },
   // Each sentence is decoded on its own, so the take keeps up while the person is still talking.
   async transcribe(model, folder, samples) {
-    const recognizer = recognizerFor(model, folder);
+    const recognizer = await recognizerFor(model, folder);
     const stream = recognizer.createStream();
     stream.acceptWaveform({ sampleRate: 16000, samples });
     await recognizer.decodeAsync(stream);
