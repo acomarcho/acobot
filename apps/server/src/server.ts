@@ -26,6 +26,7 @@ import { serve, upgradeWebSocket } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { etag, RETAINED_304_HEADERS } from 'hono/etag';
 import { timingSafeEqual } from 'hono/utils/buffer';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { once } from 'node:events';
@@ -213,6 +214,11 @@ export function createApp(deps: Deps) {
     await server.connect(transport);
     return transport.handleRequest(c.req.raw);
   });
+  // The browser asks for these again each time. If nothing changed, it is told so and uses the copy it has. The CSP is
+  // sent along, or a page kept from before an update would stay under the old one.
+  const kept = ['/api/shown', `${ARTIFACTS_PATH}/:id`];
+  const retainedHeaders = [...RETAINED_304_HEADERS, 'content-security-policy'];
+  app.on('GET', [...kept, ...kept.map((path) => `/api/remote/:machine${path}`)], etag({ retainedHeaders }));
   machines?.install(app);
   app.get('/peer/chats', (c) => c.json(chatList(db)));
   app.post('/peer/groups', async (c) => {
