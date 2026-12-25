@@ -4,6 +4,7 @@ import { openDb, loadItems } from './db.ts';
 import { recording } from './fixtures/recording.ts';
 import { pushService } from './fixtures/push-service.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { opening, pendingItems } from './pages.ts';
 import { chats } from './schema.ts';
@@ -31,7 +32,7 @@ function serve(
   play: (options: Options, message: SDKUserMessage, interrupted: Promise<void>) => AsyncGenerator<unknown>,
   signedIn = true,
 ) {
-  const home = mkdtempSync(join(process.env.HOME!, 'acobot-'));
+  const home = mkdtempSync(join(tmpdir(), 'acobot-'));
   onTestFinished(() => rmSync(home, { recursive: true, force: true }));
   const db = openDb(':memory:');
   const deps = { db, home, uploads: home, artifacts: home, models: home, bots: home, push: join(home, 'push.json') };

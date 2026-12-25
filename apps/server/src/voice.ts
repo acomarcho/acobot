@@ -97,7 +97,7 @@ export const MODELS: Model[] = CATALOG.map(({ files, repo, ...model }) => ({
   bytes: files.reduce((n, [, bytes]) => n + bytes, 0),
 }));
 
-// The words a model's files say, by kind.
+// The recognizer's settings for a model: which files it loads, by kind.
 function configOf(model: Model, folder: string) {
   const path = (name: string) => join(folder, name);
   const common = { numThreads: 2, provider: 'cpu', debug: 0 };
@@ -126,16 +126,26 @@ function configOf(model: Model, folder: string) {
 }
 
 // The models are kept one at a time: each is a few hundred MB, and the take uses the picked one throughout.
-const loaded = new Map<string, InstanceType<typeof sherpa.OfflineRecognizer>>();
+// What is kept is the load itself, off the main thread, so takes that need the model meanwhile wait for the same one.
+const loaded = new Map<string, Promise<InstanceType<typeof sherpa.OfflineRecognizer>>>();
+// No sentence can be heard without the model, unlike one that fails on its own.
+class ModelError extends Error {}
 const recognizerFor = (model: Model, folder: string) => {
   const cached = loaded.get(model.id);
   if (cached) return cached;
   for (const id of loaded.keys()) loaded.delete(id);
-  const created = new sherpa.OfflineRecognizer({
+  const created = sherpa.OfflineRecognizer.createAsync({
     featConfig: { sampleRate: 16000, featureDim: model.kind === 'parakeet' ? 128 : 80 },
     modelConfig: configOf(model, folder),
+  }).catch(() => {
+    // The engine writes what is wrong with the files to the log, and says nothing useful here.
+    throw new ModelError(`${model.name} could not be loaded. Remove it in Settings and download it again.`);
   });
   loaded.set(model.id, created);
+  // The next sentence tries a failed load again, unless the model was removed and is already loading anew.
+  created.catch(() => {
+    if (loaded.get(model.id) === created) loaded.delete(model.id);
+  });
   return created;
 };
 
@@ -191,7 +201,7 @@ export const sherpaEngine: Engine = {
   },
   // Each sentence is decoded on its own, so the take keeps up while the person is still talking.
   async transcribe(model, folder, samples) {
-    const recognizer = recognizerFor(model, folder);
+    const recognizer = await recognizerFor(model, folder);
     const stream = recognizer.createStream();
     stream.acceptWaveform({ sampleRate: 16000, samples });
     await recognizer.decodeAsync(stream);
@@ -222,7 +232,7 @@ export type VoiceOptions = {
   picked: () => string;
   pick: (id: string) => void;
   engine?: Engine;
-  // Tests pass a fake one; the next download in the app is not.
+  // Tests pass a fake one.
   download?: typeof fetch;
 };
 
@@ -328,7 +338,7 @@ export function openVoice({
     const model = catalog.find((m) => m.id === id);
     if (!model || running.has(id)) return listing();
     rmSync(folderOf(model), { recursive: true, force: true });
-    for (const key of loaded.keys()) if (key === id) loaded.delete(key);
+    loaded.delete(id);
     return listing();
   };
 
@@ -352,8 +362,10 @@ export function openVoice({
         try {
           const words = await engine.transcribe(take.model, take.folder, samples);
           if (words) take.text = take.text ? `${take.text} ${words}` : words;
-        } catch {
+        } catch (err) {
+          console.error(`Dictation: ${(err as Error).message}`);
           // A sentence that cannot be decoded is dropped; the ones after it still arrive.
+          if (err instanceof ModelError) throw err;
         }
       }
     });
@@ -408,8 +420,11 @@ export function openVoice({
     if (!take) throw new Error('That take has ended.');
     take.detector.flush();
     decode(take);
-    await take.queue;
-    takes.delete(id);
+    try {
+      await take.queue;
+    } finally {
+      takes.delete(id);
+    }
     return take.text;
   };
 

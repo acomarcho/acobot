@@ -43,6 +43,10 @@ How you work:
 export function openDb(file: string) {
   if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
   const sqlite = new Database(file);
+  // Saves go to acobot.db-wal without waiting for the disk, and SQLite folds them into the main file now and then.
+  // A crash of acobot loses nothing. A power cut can lose the last saves, but does not damage the file.
+  sqlite.pragma('journal_mode = WAL');
+  sqlite.pragma('synchronous = NORMAL');
   sqlite.pragma('foreign_keys = ON');
   const db = drizzle(sqlite);
   migrate(db, { migrationsFolder: MIGRATIONS });

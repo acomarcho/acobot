@@ -1,7 +1,7 @@
 import type { ClientMcpTool } from '@opencode/client/mcp';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { imageType, type Decision, type Status, type Tool } from '@acobot/shared';
+import { imageType, type Answers, type Decision, type Status, type Tool } from '@acobot/shared';
 import { appServer, command, skills, withClient, NonSteerableTurn, type Wire } from './codex-client.ts';
 import { events, stamp } from './codex-events.ts';
 import type { chats } from './schema.ts';
@@ -357,7 +357,7 @@ export function createCodex(host: Host) {
         log.expire(owner, { requestId: p.requestId });
       } else if (method === 'turn/started') {
         if (child) {
-          if (!jobs.has(child.card.id)) worker(owner, child.card.detail, child.card.parent);
+          worker(owner, child.card.detail, child.card.parent);
           children.get(owner)!.turn = p.turn.id;
         } else {
           latestTurn++;
@@ -397,14 +397,15 @@ export function createCodex(host: Host) {
         if (card?.kind === 'tool') {
           card.output = (card.output + p.delta).slice(-64000);
           card.progress = card.output.trim().split('\n').at(-1)?.slice(-200);
-          host.emit(id, [{ type: 'item', item: card, save: false }]);
+          // Every piece sends the card again, so send only the end. The card itself keeps it all for approvals and saving.
+          host.emit(id, [{ type: 'item', item: { ...card, output: card.output.slice(-1024) }, save: false }]);
         }
         return;
       } else if (method === 'thread/tokenUsage/updated' && !child) {
-        host.emit(id, [
-          { type: 'context', used: p.tokenUsage.last.totalTokens },
-          { type: 'window', tokens: p.tokenUsage.modelContextWindow ?? null },
-        ]);
+        host.update(id, {
+          contextUsed: p.tokenUsage.last.totalTokens,
+          contextWindow: p.tokenUsage.modelContextWindow ?? null,
+        });
         return;
       } else if (method === 'turn/plan/updated' && !child) {
         log.save({
@@ -629,7 +630,7 @@ export function createCodex(host: Host) {
           void drain();
         });
       },
-      answer(key: string, value: Decision | Record<string, string | string[]>) {
+      answer(key: string, value: Decision | Answers) {
         if (stopping || closed) return false;
         const ok = log.answer(key, value);
         sync();
@@ -661,8 +662,7 @@ export function createCodex(host: Host) {
       return session.send(message);
     },
     live: (id: string) => [...(sessions.get(id)?.log.live.values() ?? [])].filter((i) => i.kind === 'message'),
-    answer: (id: string, key: string, value: Decision | Record<string, string | string[]>) =>
-      sessions.get(id)?.answer(key, value) ?? false,
+    answer: (id: string, key: string, value: Decision | Answers) => sessions.get(id)?.answer(key, value) ?? false,
     cancel: (id: string, key: string) => sessions.get(id)?.cancel(key) ?? false,
     schedule(id: string, args: Wire) {
       const session = sessions.get(id);

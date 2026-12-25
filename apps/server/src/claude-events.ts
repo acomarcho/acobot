@@ -1,8 +1,7 @@
-import type { Item, Tool, Decision } from '@acobot/shared';
+import type { Decision, Item, Message, Tool } from '@acobot/shared';
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { randomUUID } from 'node:crypto';
-import { MAX_TEXT, nextAt, target, type Out } from './translate.ts';
-type Message = Extract<Item, { kind: 'message' }>;
+import { nextAt, say, target, textOf, type Out } from './translate.ts';
 
 const saved = (item: Item): Out => ({ type: 'item', item, save: true });
 
@@ -10,14 +9,6 @@ const saved = (item: Item): Out => ({ type: 'item', item, save: true });
 function targetOf(input: unknown) {
   const first = Object.values(input ?? {}).find((value) => typeof value === 'string');
   return target(first ?? '');
-}
-
-// A tool result is either plain text or a list of blocks. Only the text blocks are kept.
-function textOf(content: unknown): string {
-  if (typeof content === 'string') return content.slice(0, MAX_TEXT);
-  if (!Array.isArray(content)) return '';
-  const texts = content.map((block) => (block?.type === 'text' ? String(block.text) : ''));
-  return texts.join('\n').slice(0, MAX_TEXT);
 }
 
 // True for a turn that ended because someone stopped it, not because something broke.
@@ -73,7 +64,7 @@ export function createClaudeTranslator() {
     if (msg.type === 'stream_event') {
       const event = msg.event;
       if (event.type === 'content_block_start' && event.content_block.type === 'text') {
-        const bubble: Message = { id: randomUUID(), kind: 'message', by: 'bot', text: '', at: nextAt(), parent };
+        const bubble: Message = { id: randomUUID(), kind: 'message', by: 'bot', text: '', at: nextAt() };
         live = bubble;
         return [{ type: 'item', item: bubble, save: false }];
       }
@@ -94,20 +85,13 @@ export function createClaudeTranslator() {
       return msg.message.content.flatMap((block): Out[] => {
         if (block.type === 'text') {
           if (parent) return [];
-          const base: Message = live ?? {
-            id: randomUUID(),
-            kind: 'message',
-            by: 'bot',
-            text: '',
-            at: nextAt(),
-            parent,
-          };
+          const base: Message = live ?? { id: randomUUID(), kind: 'message', by: 'bot', text: '', at: nextAt() };
           live = undefined;
           return [saved({ ...base, text: block.text })];
         }
         if (block.type === 'tool_use') {
-          // The permission prompt for this tool can arrive before this message. Keep what it set.
           if (block.name === 'AskUserQuestion') return [];
+          // The permission prompt for this tool can arrive before this message. Keep what it set.
           const asked = openTools.get(block.id);
           return update(newTool(block.id, block.name, block.input, parent), {
             ask: asked?.ask,
@@ -120,7 +104,7 @@ export function createClaudeTranslator() {
 
     // Tool results come back as `user` messages.
     if (msg.type === 'user' && Array.isArray(msg.message.content)) {
-      const outs = msg.message.content.flatMap((block): Out[] => {
+      return msg.message.content.flatMap((block): Out[] => {
         const tool = block.type === 'tool_result' && openTools.get(block.tool_use_id);
         if (!tool) return [];
         const output = tool.output || textOf(block.content);
@@ -128,7 +112,6 @@ export function createClaudeTranslator() {
         if (inBackground(tool.id)) return update(tool, { output });
         return update(tool, { output, state: block.is_error ? 'failed' : 'done' });
       });
-      return outs;
     }
 
     if (msg.type === 'system' && msg.subtype === 'task_started') {
@@ -157,29 +140,29 @@ export function createClaudeTranslator() {
     if (msg.type === 'system' && msg.subtype === 'compact_boundary') {
       const { pre_tokens, post_tokens } = msg.compact_metadata;
       const went = post_tokens ? ` Context went from ${pre_tokens} to ${post_tokens}.` : '';
-      return [notice(`Claude summarized the earlier conversation.${went}`)];
+      return [say('notice', `Claude summarized the earlier conversation.${went}`)];
     }
     if (msg.type === 'system' && msg.subtype === 'api_retry') {
-      return [notice(`Claude's servers did not answer. Trying again (attempt ${msg.attempt} of ${msg.max_retries}).`)];
+      return [
+        say('notice', `Claude's servers did not answer. Trying again (attempt ${msg.attempt} of ${msg.max_retries}).`),
+      ];
     }
     if (msg.type === 'rate_limit_event' && msg.rate_limit_info.status === 'rejected') {
       const resets = msg.rate_limit_info.resetsAt;
       const when = resets ? ` It resets at ${new Date(resets * 1000).toLocaleString()}.` : '';
-      return [notice(`The usage limit of this Claude account is reached.${when}`)];
+      return [say('notice', `The usage limit of this Claude account is reached.${when}`)];
     }
 
     if (msg.type === 'result') live = undefined;
-    // A turn the user cut short (Cancel on a prompt) is not a failure.
-    if (msg.type === 'result' && wasAborted(msg)) return [notice('Stopped.')];
+    // A turn that was cut short is not a failure.
+    if (wasAborted(msg)) return [say('notice', 'Stopped.')];
     if (msg.type === 'result' && msg.is_error) {
       const text = msg.subtype === 'success' ? msg.result : msg.errors.join('\n');
-      return [saved({ id: randomUUID(), kind: 'error', text, at: nextAt() })];
+      return [say('error', text)];
     }
 
     return [];
   }
-
-  const notice = (text: string) => saved({ id: randomUUID(), kind: 'notice', text, at: nextAt() });
 
   function ask(id: string, name: string, input: Record<string, unknown>, sessionId: string, canAlways: boolean): Out[] {
     const card = openTools.get(id) ?? newTool(id, name, input);

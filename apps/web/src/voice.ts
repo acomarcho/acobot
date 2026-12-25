@@ -6,9 +6,9 @@ import { request } from './store';
 
 // off: not recording. asking: waiting for the microphone. recording: sending speech. finishing: waiting for the last
 // words after a stop.
-export type VoiceState = 'off' | 'asking' | 'recording' | 'finishing';
+type VoiceState = 'off' | 'asking' | 'recording' | 'finishing';
 
-export const RATE = 16000;
+const RATE = 16000;
 // How much sound goes with one request. Small enough to arrive while the person talks, big enough to send cheaply.
 const PIECE = 4000;
 
@@ -72,7 +72,7 @@ export function audioPieces(rate: number, send: (piece: Int16Array) => void) {
   };
 }
 
-// The page's own microphone has no worklet in it, so this small one sends every block of sound as it is heard.
+// The audio worklet: it sends every block of sound to the page as it is heard.
 const CAPTURE = `
 class Capture extends AudioWorkletProcessor {
   constructor() {

@@ -50,16 +50,20 @@ let drafts: Record<string, Draft> = load();
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((listener) => listener());
 
-const save = () => {
+// What this tab changed or dropped and the browser would not save (private mode, a full disk). It is kept while the page
+// is open.
+const unsaved = new Set<string>();
+
+const save = (id: string) => {
+  unsaved.add(id);
   const kept = Object.entries(drafts)
     // What was still uploading is not a usable attachment after a reload.
     .map(([id, draft]) => [id, { ...draft, uploads: draft.uploads.filter((u) => u.ref) }] as const)
     .filter(([, draft]) => hasContent(draft));
   try {
-    store()?.setItem(KEY, JSON.stringify({ drafts: Object.fromEntries(kept) }));
-  } catch {
-    // A browser that will not save (private mode, a full disk) still keeps the drafts while the page is open.
-  }
+    store().setItem(KEY, JSON.stringify({ drafts: Object.fromEntries(kept) }));
+    unsaved.clear();
+  } catch {}
 };
 
 const subscribe = (listener: () => void) => {
@@ -67,30 +71,44 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
-// Another tab may have saved since this one last read. Its drafts are taken over, and what only this tab has
-// (a file still uploading, a draft with only a pick) stays.
-const latest = () => {
-  const saved = load();
-  return { ...drafts, ...Object.fromEntries(Object.entries(saved).filter(([id]) => !Object.hasOwn(drafts, id))) };
+// Takes over what other tabs saved, also that a draft was sent or thrown away there. What only this tab has stays: a
+// file still uploading, what was picked, and what could not be saved.
+const sync = () => {
+  const next = load();
+  for (const id of unsaved) delete next[id];
+  for (const [id, draft] of Object.entries(drafts)) {
+    const saved = next[id] ?? { ...draft, ...EMPTY };
+    next[id] = unsaved.has(id)
+      ? draft
+      : { ...saved, uploads: [...saved.uploads, ...draft.uploads.filter((u) => !u.ref)] };
+  }
+  drafts = next;
 };
+globalThis.addEventListener?.('storage', (event) => {
+  if (event.key !== KEY) return;
+  sync();
+  emit();
+});
 
 export const editDraft = (id: string, patch: Partial<Draft>) => {
-  const all = latest();
-  drafts = { ...all, [id]: { ...EMPTY, ...all[id], ...patch } };
-  save();
+  sync();
+  drafts = { ...drafts, [id]: { ...EMPTY, ...drafts[id], ...patch } };
+  save(id);
   emit();
 };
 
 export const dropDraft = (id: string) => {
-  const { [id]: _, ...rest } = latest();
+  sync();
+  const { [id]: _, ...rest } = drafts;
   drafts = rest;
-  save();
+  save(id);
   emit();
 };
 
 // The server took the message. Take its words and files out of the box, and keep whatever was typed or attached
 // while the request was in flight: that belongs to the next message.
 export const clearSentDraft = (id: string, sent: { text: string; files: string[] }) => {
+  sync();
   const draft = draftOf(id);
   const typed = draft.text;
   const at = typed.indexOf(sent.text);
@@ -98,6 +116,14 @@ export const clearSentDraft = (id: string, sent: { text: string; files: string[]
   const uploads = draft.uploads.filter((u) => !u.ref || !sent.files.includes(u.ref.id));
   if (hasContent({ ...draft, text, uploads })) editDraft(id, { text, uploads });
   else dropDraft(id);
+};
+
+// An upload ended, with a `ref` when the server took the file. Its draft may have moved to the chat it started meanwhile.
+export const endUpload = (key: string, ref?: FileRef) => {
+  sync();
+  for (const [id, { uploads }] of Object.entries(drafts))
+    if (uploads.some((u) => u.key === key))
+      editDraft(id, { uploads: uploads.flatMap((u) => (u.key !== key ? [u] : ref ? [{ ...u, ref }] : [])) });
 };
 
 export const draftOf = (id: string) => (Object.hasOwn(drafts, id) ? drafts[id] : EMPTY);

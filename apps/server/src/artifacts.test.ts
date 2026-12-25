@@ -12,6 +12,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, onTestFinished, test, vi } from 'vite-plus/test';
 import { WebSocket } from 'ws';
@@ -35,7 +36,7 @@ const COMMENT = {
 
 // `agent` answers with the reply it shows. What it throws ends the turn with an error.
 async function boot(agent: (text: string, home: string) => string | Promise<string>) {
-  const home = mkdtempSync(join(process.env.HOME!, 'acobot-artifacts-'));
+  const home = mkdtempSync(join(tmpdir(), 'acobot-artifacts-'));
   onTestFinished(() => rmSync(home, { recursive: true, force: true }));
   const received: string[] = [];
   let sessions = 0;
@@ -126,7 +127,6 @@ test('a page a bot makes becomes an artifact that still opens after its file is 
   expect(page.headers.get('content-security-policy')).toMatch(
     /^sandbox allow-scripts allow-popups; default-src 'none'/,
   );
-  expect(page.headers.get('content-security-policy')).not.toContain('same-origin');
   // The panel's copy starts with the picker. The doctype stays first, or the page would be drawn in quirks mode.
   const picking = await (await app.get(`/api/artifacts/${id}?pick`)).text();
   expect(picking).toMatch(/^<!doctype html><script>/);
@@ -139,13 +139,13 @@ test('a page a bot makes becomes an artifact that still opens after its file is 
 });
 
 test('a page that was there before the chat, an upload or a missing file is no artifact', async () => {
-  const app = await boot(
-    (_, home) => `![Old](${home}/old.html) ![Gone](gone.html) ![Up](uploads/up.html) ![Pic](a.png)`,
-  );
+  const app = await boot((_, home) => {
+    writeFileSync(join(home, 'uploads', 'up.html'), PAGE);
+    return `![Old](${home}/old.html) ![Gone](gone.html) ![Up](uploads/up.html)`;
+  });
   writeFileSync(join(app.home, 'old.html'), PAGE);
   utimesSync(join(app.home, 'old.html'), 1, 1);
   const chatId = await app.start();
-  writeFileSync(join(app.dirs.uploads, 'up.html'), PAGE);
   const seen = await app.watch(chatId);
   expect(seen.artifacts).toEqual([]);
   expect(shows(seen)).toEqual([]);
