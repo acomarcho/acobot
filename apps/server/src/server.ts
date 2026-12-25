@@ -25,6 +25,7 @@ import {
 import { serve, upgradeWebSocket } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono, type Context } from 'hono';
+import { compress } from 'hono/compress';
 import { bodyLimit } from 'hono/body-limit';
 import { etag, RETAINED_304_HEADERS } from 'hono/etag';
 import { timingSafeEqual } from 'hono/utils/buffer';
@@ -177,6 +178,8 @@ export function createApp(deps: Deps) {
     return model ? { engine, model } : null;
   });
   const app = new Hono<{ Bindings: Bindings }>();
+  // Tailscale does not compress. Pictures, parts of files and event streams are sent as they are.
+  app.use(compress());
 
   // Only our own pages may talk to the server, so another website open in the same browser cannot drive the
   // computer. The address must be this machine or a Tailscale name: a page on some other name could otherwise
