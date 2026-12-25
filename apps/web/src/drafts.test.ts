@@ -12,10 +12,13 @@ const kept = vi.hoisted(() => {
   return kept;
 });
 
-// The page as it is after a reload: the code runs from the top, with whatever the browser kept.
+// The page as it is after a reload: the code runs from the top, with whatever the browser kept. `told` is what the
+// browser does in this tab after another one saved.
 const load = async () => {
   vi.resetModules();
-  return import('./drafts');
+  let told: (event: { key: string }) => void = () => {};
+  vi.stubGlobal('addEventListener', (_: string, listener: typeof told) => (told = listener));
+  return { ...(await import('./drafts')), told: () => told({ key: 'acobot:drafts' }) };
 };
 
 const file = { id: '6f3e1c1e-2a0a-4a5e-9a1e-9b1f4a0e2c3d', name: 'cat.png', size: 3 };
@@ -159,6 +162,94 @@ test('a draft thrown away is gone for good, also after a reload', async () => {
   expect(page.draftOf('t')).toEqual({ text: '', uploads: [] });
   page = await load();
   expect(page.draftRows(page.currentDrafts())).toEqual([]);
+});
+
+test('a draft sent or changed in another tab does not come back from this one', async () => {
+  const one = await load();
+  one.editDraft('sent', { text: 'send me once' });
+  one.editDraft('longer', { text: 'half' });
+  const two = await load();
+  newDraft(two, 'only-picks', { access: 'full' });
+  two.editDraft('sent', { uploads: [{ key: 'u1', name: 'big.zip' }] });
+  one.dropDraft('sent');
+  one.editDraft('longer', { text: 'half and the rest' });
+  two.told();
+  expect(two.draftOf('longer').text).toBe('half and the rest');
+  // The words are gone, and what this tab never saved is still here.
+  expect(two.draftOf('sent')).toEqual({ text: '', uploads: [{ key: 'u1', name: 'big.zip' }] });
+  expect(two.draftOf('only-picks').access).toBe('full');
+
+  two.editDraft('other', { text: 'typed later' });
+  expect(Object.keys((await load()).currentDrafts()).sort()).toEqual(['longer', 'other']);
+});
+
+test('an upload that ends after its draft moved to the chat it started still lands there', async () => {
+  const page = await load();
+  const uploads = [
+    { key: 'u1', name: 'cat.png' },
+    { key: 'u2', name: 'big.zip' },
+  ];
+  newDraft(page, 'new-chat', { text: 'next', uploads });
+  // What the message box does once the server made the chat.
+  page.editDraft('chat-a', { text: 'next', uploads });
+  page.dropDraft('new-chat');
+  page.endUpload('u1', file);
+  page.endUpload('u2');
+  expect(page.draftOf('chat-a')).toEqual({ text: 'next', uploads: [{ key: 'u1', name: 'cat.png', ref: file }] });
+  expect(Object.keys(page.currentDrafts())).toEqual(['chat-a']);
+});
+
+test('a draft the browser refused to save stays when another tab saves, and one sent meanwhile stays gone', async () => {
+  const one = await load();
+  one.editDraft('sent', { text: 'send me once' });
+  const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+    throw Error('full');
+  });
+  one.editDraft('long', { text: 'too long to save' });
+  one.dropDraft('sent');
+  write.mockRestore();
+  const two = await load();
+  two.editDraft('other', { text: 'from the other tab' });
+  one.told();
+  expect(one.draftOf('long').text).toBe('too long to save');
+  expect(one.draftOf('sent').text).toBe('');
+  expect(one.draftOf('other').text).toBe('from the other tab');
+});
+
+test('a new chat picked again in another tab takes all of its picks', async () => {
+  const one = await load();
+  newDraft(one, 'new', { text: 'hi', engine: 'opencode', model: 'opencode-go/kimi-k3.1-pro' });
+  const two = await load();
+  one.editDraft('new', { uploads: [{ key: 'u1', name: 'big.zip' }] });
+  two.editDraft('new', { engine: 'codex', model: undefined });
+  one.told();
+  expect(one.draftOf('new')).toMatchObject({ engine: 'codex', uploads: [{ key: 'u1', name: 'big.zip' }] });
+  expect(one.draftOf('new').model).toBeUndefined();
+});
+
+test('a send or an upload that ends here first reads what another tab did to the draft', async () => {
+  const one = await load();
+  one.editDraft('sent', { text: 'hello' });
+  one.editDraft('files', { text: 'look', uploads: [{ key: 'u1', name: 'cat.png', ref: file }] });
+  const two = await load();
+  one.editDraft('files', { uploads: [...one.draftOf('files').uploads, { key: 'u2', name: 'big.zip' }] });
+  two.editDraft('sent', { text: 'hello and more' });
+  two.dropDraft('files');
+  // Both end before this tab hears of it.
+  one.clearSentDraft('sent', { text: 'hello', files: [] });
+  one.endUpload('u2', { ...file, id: 'u2' });
+  expect(one.draftOf('sent').text.trim()).toBe('and more');
+  expect(one.draftOf('files').uploads.map((u) => u.key)).toEqual(['u2']);
+});
+
+test('emptying the box in one tab keeps what was picked for the chat in the other', async () => {
+  const one = await load();
+  newDraft(one, 'new-chat', { text: 'hi', engine: 'codex', access: 'full' });
+  const two = await load();
+  one.editDraft('new-chat', { text: '' });
+  two.told();
+  two.editDraft('new-chat', { text: 'again' });
+  expect(two.draftOf('new-chat')).toMatchObject({ text: 'again', engine: 'codex', access: 'full', newChat: true });
 });
 
 test('what another tab saved is kept, so this tab does not undo it with its next save', async () => {

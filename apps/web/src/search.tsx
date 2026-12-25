@@ -68,7 +68,13 @@ export function ChatSearch({
   const [query, setQuery] = useState('');
   const [bot, setBot] = useState('');
   const [selected, setSelected] = useState(0);
-  const [found, setFound] = useState<{ url: string; hits: MessageHit[] | null }>();
+  const [found, setFound] = useState<{
+    url: string;
+    owners: string;
+    hits: MessageHit[];
+    pending: number;
+    missed: number;
+  }>();
   const q = query.trim();
   const url = '/api/search?' + new URLSearchParams({ q, bot });
   useLayoutEffect(() => {
@@ -81,20 +87,19 @@ export function ChatSearch({
       const hits: MessageHit[] = [];
       const ids = owners.split(',');
       let pending = ids.length,
-        success = false;
+        missed = 0;
       for (const owner of ids) {
         void request<MessageHit[]>(endpoint(owner, url), undefined, controller.signal)
           .then(
             (rows) => {
-              success = true;
               hits.push(...rows.map((row) => ({ ...row, chatId: scoped(owner, row.chatId) })));
             },
-            () => {},
+            () => missed++,
           )
           .finally(() => {
             pending--;
-            if (!controller.signal.aborted && (success || !pending))
-              setFound({ url, hits: success ? [...hits].sort((a, b) => b.at - a.at) : null });
+            if (!controller.signal.aborted)
+              setFound({ url, owners, hits: [...hits].sort((a, b) => b.at - a.at), pending, missed });
           });
       }
     }, 45);
@@ -103,7 +108,8 @@ export function ChatSearch({
       clearTimeout(timer);
     };
   }, [q, url, owners]);
-  const hits = found?.url === url ? found.hits : undefined;
+  const answer = found?.url === url ? found : undefined;
+  const hits = answer?.hits;
   const rows = useMemo(() => results(chats, bot, q, hits ?? []), [chats, bot, q, hits]);
   // Moving the selection should never tokenize all the snippets again.
   const labels = useMemo(
@@ -129,13 +135,19 @@ export function ChatSearch({
     modal.current?.close();
     pick(chat.id, hit ? hit.at + ':' + hit.id : undefined);
   }
-  const searching = !!q && hits === undefined;
+  // A machine that answers first, or was the only one until now, can have nothing while another one still looks.
+  const searching = !!q && (answer?.owners !== owners || answer.pending > 0);
+  const missed = answer?.missed;
   const status =
-    hits === null
-      ? 'Could not search messages. Try again.'
-      : q && !searching && !total
-        ? 'No matching chats or messages.'
-        : '';
+    !q || searching
+      ? ''
+      : missed === owners.split(',').length
+        ? 'Could not search messages. Try again.'
+        : missed
+          ? 'Could not search every machine. Some messages may be missing.'
+          : total
+            ? ''
+            : 'No matching chats or messages.';
   const option = (i: number) => ({
     role: 'option',
     id: id + '-' + i,
