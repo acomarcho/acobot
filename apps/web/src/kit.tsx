@@ -79,18 +79,17 @@ export function Segmented<T extends string>({
 }: {
   label: string;
   value?: T;
-  options: { id: T; name: string; icon?: LucideIcon; tip?: string }[];
+  options: { id: T; name: string; icon?: LucideIcon }[];
   onChange: (id: T) => void;
 }) {
   return (
     <div role="radiogroup" aria-label={label} className="flex shrink-0 rounded-md border border-border p-0.5">
-      {options.map(({ id, name, icon: Icon, tip }) => (
+      {options.map(({ id, name, icon: Icon }) => (
         <button
           key={id}
           type="button"
           role="radio"
           aria-checked={id === value}
-          data-tip={tip}
           onClick={() => id !== value && onChange(id)}
           className="flex h-[calc(var(--spacing-ctl)-6px)] flex-1 items-center justify-center gap-1.5 rounded-sm px-2.5 text-sm whitespace-nowrap text-muted-foreground hover:text-foreground aria-checked:bg-muted aria-checked:text-foreground"
         >
@@ -319,7 +318,6 @@ function Options({
 // The control a picker shows. `pill` sits in the message box, `field` in a form.
 export const pill =
   'flex h-ctl-sm min-w-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50 has-[+:popover-open]:bg-muted has-[+:popover-open]:text-foreground';
-export const select = `flex items-center gap-2 ${input} text-left disabled:opacity-50`;
 
 // A button that shows the current choice and opens the list of the others.
 export function Picker({
@@ -328,7 +326,7 @@ export function Picker({
   value,
   onChange,
   children,
-  className = select,
+  className,
   popup,
   end,
   disabled,
@@ -339,7 +337,7 @@ export function Picker({
   onChange: (id: string) => void;
   // What the button shows instead of the choice's name.
   children?: ReactNode;
-  className?: string;
+  className: string;
   popup?: string;
   end?: boolean;
   disabled?: boolean;

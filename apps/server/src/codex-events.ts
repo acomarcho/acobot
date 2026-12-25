@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import type { Decision, Field, Item, Tool } from '@acobot/shared';
+import type { Answers, Decision, Field, Item, Tool } from '@acobot/shared';
 import { nextAt, target, type Out } from './translate.ts';
 import type { Wire } from './codex-client.ts';
 
-type Answers = Record<string, string | string[]>;
 type Reply = (result: Wire) => void;
 const pretty = (value: unknown) => JSON.stringify(value, null, 2) ?? '';
 export function stamp() {

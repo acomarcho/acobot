@@ -13,8 +13,8 @@ type Node = { type: string; tagName?: string; properties?: Record<string, unknow
 
 const DefaultImage = defaultComponents.img;
 
-export const shownUrl = (path: string) => `/api/shown?path=${encodeURIComponent(path)}`;
-export const shownPrefix = () => `${location.origin}/api/shown?`;
+const shownUrl = (path: string) => `/api/shown?path=${encodeURIComponent(path)}`;
+const shownPrefix = () => `${location.origin}/api/shown?`;
 
 // An address with a scheme or a host is not a file path.
 const isPath = (src: string) => !/^([a-z][a-z\d+.-]*:|\/\/)/i.test(src) && !src.startsWith('/api/shown');
@@ -65,14 +65,11 @@ const pathOf = (src: string) => new URL(src, location.origin).searchParams.get('
 export function ShownFile({ src, alt, ...rest }: ComponentProps<'img'>) {
   const owner = useOwner();
   const { artifacts, live } = useContext(InMessage);
-  if (typeof src === 'string' && src.startsWith('streamdown:')) {
-    return DefaultImage ? <DefaultImage src={src} alt={alt} {...rest} /> : null;
-  }
   if (typeof src !== 'string') return null;
+  if (src.startsWith('streamdown:')) return <DefaultImage src={src} alt={alt} {...rest} />;
   if (owner && src.startsWith(shownPrefix())) src = endpoint(owner, src.slice(location.origin.length));
   const path = pathOf(src);
   const kind = path.split('.').at(-1)?.toLowerCase();
-  const frame = 'block w-full max-w-3xl rounded-lg border border-border';
   if (kind === 'html' || kind === 'htm') {
     // Whether it is an artifact is known once the message is complete. Until then only its card's place is held.
     if (live || artifacts?.[path]) return <ArtifactCard id={artifacts?.[path]} name={alt} />;
@@ -82,7 +79,7 @@ export function ShownFile({ src, alt, ...rest }: ComponentProps<'img'>) {
           src={src}
           title={alt || 'Page'}
           sandbox="allow-scripts allow-popups"
-          className={`${frame} h-[28rem] bg-white`}
+          className="block h-[28rem] w-full max-w-3xl rounded-lg border border-border bg-white"
         />
         <a
           href={src}

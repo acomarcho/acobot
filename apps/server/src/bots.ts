@@ -19,7 +19,7 @@ import { bots } from './schema.ts';
 // in GLOBAL.md, or in a file it points to, says the task needs them.
 export const GLOBAL = 'GLOBAL.md';
 export const MAX_LINES = 20;
-export const MEMORY_FILE = /^[^/\\]+\.md$/;
+const MEMORY_FILE = /^[^/\\]+\.md$/;
 // File name -> contents.
 export type Memory = Record<string, string>;
 

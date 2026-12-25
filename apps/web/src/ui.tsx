@@ -12,6 +12,7 @@ import {
   type Field,
   type FileRef,
   type Item,
+  type Tool,
   type ToolDetails,
   type Model,
   type Command,
@@ -119,6 +120,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
       rehypePlugins={shownPlugins()}
       components={components}
       controls={{ table: false }}
+      lineNumbers={false}
     >
       {text}
     </Streamdown>
@@ -549,11 +551,9 @@ const ASKED: Record<string, string> = {
   expired: 'Expired',
 };
 
-type Tool = Extract<Item, { kind: 'tool' }>;
-
-// The steps a subagent took, by the id of the card that started it. A card that has any opens even while running.
 const ChatIdCtx = createContext('');
 const emptySteps = new Map<string, Tool[]>();
+// The steps a subagent took, by the id of the card that started it. A card that has any opens even while running.
 const NestedCtx = createContext<Map<string, Tool[]>>(emptySteps);
 function nestedOf(items: Item[]) {
   const nested = new Map<string, Tool[]>();
@@ -723,9 +723,9 @@ function AskCard({ chatId, part }: { chatId: string; part: Tool }) {
       <pre className={`mt-3 max-h-72 ${box} ${raw} bg-background!`}>{part.input ?? part.detail}</pre>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button tone="primary" disabled={busy} onClick={() => reply('once')}>
-          {part.ask?.scope === 'turn' ? 'Allow for this turn' : 'Allow once'}
+          {part.ask!.scope === 'turn' ? 'Allow for this turn' : 'Allow once'}
         </Button>
-        {part.ask?.canAlways !== false && (
+        {part.ask!.canAlways !== false && (
           <Button disabled={busy} onClick={() => reply('always')}>
             Always allow
           </Button>
@@ -843,10 +843,10 @@ function FormCard({ chatId, form }: { chatId: string; form: Extract<Item, { kind
   );
 }
 
-export function FileChips({ files, mine }: { files: FileRef[]; mine?: boolean }) {
+export function FileChips({ files }: { files: FileRef[] }) {
   const owner = useOwner();
   return (
-    <div className={`flex w-full max-w-[85%] flex-wrap items-start gap-2 ${mine ? 'justify-end' : ''}`}>
+    <div className="flex w-full max-w-[85%] flex-wrap items-start justify-end gap-2">
       {files.map((f) =>
         isImage(f.name) ? (
           <Picture
@@ -1219,7 +1219,7 @@ const Bubble = memo(function Bubble({
       data-user-at={mine ? item.at : undefined}
       className={`min-w-0 scroll-mt-12 ${match ? '-mx-3 rounded-lg bg-accent/10 px-3 pt-3' : ''} ${mine ? 'flex flex-col items-end gap-2' : ''} ${mine && !first ? 'mt-5!' : ''}`}
     >
-      {mine && item.files && <FileChips files={item.files} mine />}
+      {mine && item.files && <FileChips files={item.files} />}
       {item.text ? (
         <Copyable text={shownText(item)} at={item.at} mine={mine}>
           {mine ? (
@@ -1342,7 +1342,7 @@ const speedOptions = (speeds: NonNullable<Model['speeds']>): Option[] => [
 const nameOf = (models: Model[], id: string) =>
   models.find((m) => m.id === id)?.name ?? (id.split('/').at(-1) || 'Model');
 
-type PickProps = { value: string; onChange: (id: string) => void; className?: string; end?: boolean };
+type PickProps = { value: string; onChange: (id: string) => void; className: string; end?: boolean };
 
 export function ModelPicker({
   models,
@@ -1383,10 +1383,8 @@ export function SpeedPicker({ model, ...rest }: PickProps & { model?: Model }) {
   );
 }
 
-const accessTip = (access: Access, codex: boolean) => {
-  const mode = ACCESS.find((a) => a.id === access)!;
-  return `${mode.name}: ${codex && access === 'ask' ? codexAskHint : mode.hint}`;
-};
+const modeOf = (access: Access) => ACCESS.find((a) => a.id === access)!;
+const accessHint = (access: Access, codex: boolean) => (codex && access === 'ask' ? codexAskHint : modeOf(access).hint);
 
 // Amber means the bot does not ask before it acts.
 const AccessIcon = ({ access, className }: { access: Access; className: string }) => {
@@ -1407,11 +1405,12 @@ function AccessButton({
   disabled: boolean;
 }) {
   const full = access === 'full';
+  const { name } = modeOf(access);
   return (
     <IconButton
       icon={full ? ShieldAlert : ShieldCheck}
-      label={ACCESS.find((a) => a.id === access)!.name}
-      data-tip={disabled ? 'Stop Codex before changing access' : accessTip(access, codex)}
+      label={name}
+      data-tip={disabled ? 'Stop Codex before changing access' : `${name}: ${accessHint(access, codex)}`}
       aria-disabled={disabled}
       onClick={() => !disabled && onChange(full ? 'ask' : 'full')}
       className={`${full ? 'text-warn hover:text-warn' : ''} aria-disabled:opacity-50`}
@@ -1520,7 +1519,7 @@ export function Composer({
   const selected = models?.models.find((m) => m.id === model);
   const speed = chat?.speed ?? draft.speed ?? '';
   const codex = engine === 'codex';
-  // The bot a new chat will talk to, once picked. Until then the first one, which is acobot.
+  // The bot a new chat will talk to, once picked. Until then the first one, the general agent.
   const { bots } = useBots();
   const botId = chat?.botId ?? draft.botId ?? bots[0]?.id ?? '';
   const sending = useFlying(draftId);
@@ -1904,7 +1903,7 @@ export function Composer({
                 <fieldset disabled={locked} className="space-y-2 px-4 py-3 disabled:opacity-50 md:px-3">
                   <Segmented label="Access" value={access} options={ACCESS} onChange={chooseAccess} />
                   <p className="text-xs text-muted-foreground">
-                    {locked ? 'Stop Codex before changing access.' : accessTip(access, codex).split(': ')[1]}
+                    {locked ? 'Stop Codex before changing access.' : accessHint(access, codex)}
                   </p>
                 </fieldset>
               </div>
@@ -1917,7 +1916,7 @@ export function Composer({
                 <Ring className="size-4" />
               </span>
             ) : (
-              <IconButton icon={Mic} label="Dictate" disabled={voice.state !== 'off'} onClick={begin} />
+              <IconButton icon={Mic} label="Dictate" onClick={begin} />
             )}
             {busy && !ready ? (
               <button
@@ -2024,7 +2023,7 @@ export function Recording({
 // Keeps the newest message in view while a reply streams in, and jumps to the bottom when a chat opens. Reading
 // further up is never interrupted (see `follows`). `lastTop` also records where our own jumps land, so a jump's
 // scroll event (which can arrive after the reader already turned the wheel up) does not count as moving down.
-export function useStickToBottom(dep: unknown, key?: string | null, follow = true) {
+export function useStickToBottom(dep: unknown, key: string, follow: boolean) {
   const ref = useRef<HTMLDivElement>(null);
   const near = useRef(follow);
   const lastTop = useRef(0);

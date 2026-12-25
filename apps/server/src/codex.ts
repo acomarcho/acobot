@@ -1,7 +1,7 @@
 import type { ClientMcpTool } from '@opencode/client/mcp';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { imageType, type Decision, type Status, type Tool } from '@acobot/shared';
+import { imageType, type Answers, type Decision, type Status, type Tool } from '@acobot/shared';
 import { appServer, command, skills, withClient, NonSteerableTurn, type Wire } from './codex-client.ts';
 import { events, stamp } from './codex-events.ts';
 import type { chats } from './schema.ts';
@@ -357,7 +357,7 @@ export function createCodex(host: Host) {
         log.expire(owner, { requestId: p.requestId });
       } else if (method === 'turn/started') {
         if (child) {
-          if (!jobs.has(child.card.id)) worker(owner, child.card.detail, child.card.parent);
+          worker(owner, child.card.detail, child.card.parent);
           children.get(owner)!.turn = p.turn.id;
         } else {
           latestTurn++;
@@ -629,7 +629,7 @@ export function createCodex(host: Host) {
           void drain();
         });
       },
-      answer(key: string, value: Decision | Record<string, string | string[]>) {
+      answer(key: string, value: Decision | Answers) {
         if (stopping || closed) return false;
         const ok = log.answer(key, value);
         sync();
@@ -661,8 +661,7 @@ export function createCodex(host: Host) {
       return session.send(message);
     },
     live: (id: string) => [...(sessions.get(id)?.log.live.values() ?? [])].filter((i) => i.kind === 'message'),
-    answer: (id: string, key: string, value: Decision | Record<string, string | string[]>) =>
-      sessions.get(id)?.answer(key, value) ?? false,
+    answer: (id: string, key: string, value: Decision | Answers) => sessions.get(id)?.answer(key, value) ?? false,
     cancel: (id: string, key: string) => sessions.get(id)?.cancel(key) ?? false,
     schedule(id: string, args: Wire) {
       const session = sessions.get(id);

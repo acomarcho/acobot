@@ -27,7 +27,7 @@ import {
   Trash2,
   type LucideIcon,
 } from 'lucide-react';
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Alert,
   Button,
@@ -52,7 +52,7 @@ const SECTIONS = [
   { id: 'bots', name: 'Bots', icon: BotIcon, view: Bots },
   { id: 'dictation', name: 'Dictation', icon: Mic, view: Dictation },
   { id: 'machines', name: 'Machines', icon: Monitor, view: Machines },
-] as const satisfies { id: string; name: string; icon: LucideIcon; view: () => ReactNode }[];
+] as const satisfies { id: string; name: string; icon: LucideIcon; view: (props: { harness: Harness }) => ReactNode }[];
 type Section = (typeof SECTIONS)[number]['id'];
 
 // `?s=` is the section on screen.
@@ -63,7 +63,7 @@ export const Route = createFileRoute('/settings')({
 
 function Settings() {
   const { s = 'general' } = Route.useSearch();
-  const engine = useDefaultEngine();
+  const harness = useDefaultEngine();
   const page = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     page.current!.scrollTop = 0;
@@ -104,9 +104,7 @@ function Settings() {
             hidden={id !== s}
             className="mx-auto max-w-2xl space-y-8 px-4 pt-6 pb-[max(3rem,env(safe-area-inset-bottom))] md:px-8 md:pt-14"
           >
-            <DefaultEngine value={engine}>
-              <View />
-            </DefaultEngine>
+            <View harness={harness} />
           </div>
         ))}
       </main>
@@ -182,7 +180,6 @@ const Switch = ({ on, label, onClick }: { on: boolean; label: string; onClick: (
 const harnessPath = '/api/settings/harness';
 
 // The engine new chats start on. Undefined while it loads. General changes it and Bots shows it.
-const DefaultEngine = createContext<ReturnType<typeof useDefaultEngine>>(null!);
 function useDefaultEngine() {
   const [engine, setEngine] = useState<Engine>();
   const [error, setError] = useState('');
@@ -199,10 +196,10 @@ function useDefaultEngine() {
     );
   return { engine, error, load, save };
 }
+type Harness = ReturnType<typeof useDefaultEngine>;
 
-function General() {
+function General({ harness }: { harness: Harness }) {
   const { dark, setDark } = useTheme();
-  const harness = useContext(DefaultEngine);
   const { models, setDefault } = useModels(harness.engine);
   const access = models?.defaultAccess;
   const mode = ACCESS.find((a) => a.id === access);
@@ -695,9 +692,8 @@ function BotForm({
   );
 }
 
-function Bots() {
+function Bots({ harness: { engine } }: { harness: Harness }) {
   const { bots, save } = useBots();
-  const { engine } = useContext(DefaultEngine);
   // The bot open for changes, `new` for one being added, or none.
   const [open, setOpen] = useState<string>();
   const close = () => setOpen(undefined);
@@ -830,9 +826,7 @@ function Dictation() {
           title="Remove speech model"
           body={`Removing ${removing.name} frees ${mb(removing.bytes)}. You can download it again later.`}
           action="Remove"
-          onConfirm={() =>
-            request<VoiceModels>(`${VOICE_PATH}/models/${removing.id}/delete`, {}).then((next) => setModels(next))
-          }
+          onConfirm={() => request<VoiceModels>(`${VOICE_PATH}/models/${removing.id}/delete`, {}).then(setModels)}
           onClose={() => setRemoving(undefined)}
         />
       )}
