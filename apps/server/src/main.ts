@@ -23,9 +23,10 @@ const web = existsSync(join(built, 'index.html')) ? built : undefined;
 const requested = Number(process.env.ACOBOT_PORT) || SERVER_PORT;
 const access = process.env.ACOBOT_MCP_ACCESS || 'ask';
 if (!isAccess(access)) throw new Error('Set ACOBOT_MCP_ACCESS to ask or full.');
+const db = openDb(dbFile);
 const { port, runner, close } = await startServer(requested, {
   machines: openMachines(join(home, '.acobot', `links-${requested}`), requested),
-  db: openDb(dbFile),
+  db,
   home,
   uploads,
   artifacts,
@@ -46,6 +47,8 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const)
     stopping = true;
     close();
     current?.stop();
+    // Last, as nothing can save after this. It folds acobot.db-wal into the main file and removes it.
+    db.$client.close();
     process.exit(0);
   });
 while (!stopping) {
