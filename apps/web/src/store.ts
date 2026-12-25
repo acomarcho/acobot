@@ -239,7 +239,7 @@ export function useAppState() {
     };
   }, [feed, machineIds]);
 
-  const createChat = async (body: NewChat, owner = '') => {
+  const createChat = async (body: NewChat, owner: string) => {
     const chat = ownedChat(owner, await request<Chat>(endpoint(owner, '/api/chats'), body));
     dispatch({ type: 'created', chat });
     return chat;
@@ -275,7 +275,6 @@ export function useAppState() {
   const saveAutomation = async (body: NewAutomation, id?: string) => {
     const automation = await request<Automation>(id ? `${AUTOMATIONS_PATH}/${id}` : AUTOMATIONS_PATH, body);
     dispatch({ type: 'automation', automation });
-    return automation;
   };
   const deleteAutomation = async (id: string) => {
     await request(`${AUTOMATIONS_PATH}/${id}/delete`, {});
@@ -444,7 +443,6 @@ export function useBots() {
     const saved = await request<Bot>(id ? `/api/bots/${id}` : '/api/bots', bot);
     const list = botsList.get();
     botsList.set(id ? list.map((b) => (b.id === id ? saved : b)) : [...list, saved]);
-    return saved;
   };
   return { bots, save };
 }

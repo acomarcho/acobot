@@ -1,5 +1,5 @@
-// Lets a bot find and work with other chats. acobot offers these tools to OpenCode (see runner.attach), and the
-// model reaches them as acobot's tools (OpenCode 2.1 has it call them from its execute tool, as tools.acobot.<name>).
+// Lets a bot find and work with other chats. Every engine gets these tools: OpenCode through runner.attach, Claude Code
+// and Codex when they are created. OpenCode 2.1 has the model call them from its execute tool, as tools.acobot.<name>.
 // The `history` table they search is kept by the triggers in drizzle/0007_history.sql.
 import type { ClientMcpTool } from '@opencode/client/mcp';
 import { eq, sql } from 'drizzle-orm';
@@ -7,6 +7,7 @@ import {
   CHAT_TITLE_MAX,
   CRON_HELP,
   ENGINES,
+  type Access,
   type Chat,
   type Engine,
   type Item,
@@ -26,7 +27,6 @@ const READ = 20;
 // read_chat cuts each text to this many characters, except the item it was asked to read around.
 const CUT = 1000;
 
-// When an item happened, as an ISO date and time.
 const when = (item: Item) => new Date(item.at).toISOString();
 const who = (item: Item) => (item.kind === 'message' ? item.by : item.kind);
 
@@ -162,6 +162,14 @@ export function chatTools(
     groups.checkChat(from);
     return from;
   }
+  // Another local chat, unless `from` may not touch it.
+  function reach(from: { access: Access }, id: unknown, verb: string) {
+    const target = typeof id === 'string' && find(id);
+    if (!target) throw new Error('Chat not found.');
+    if (from.access === 'ask' && target.access === 'full')
+      throw new Error(`Ask first chats cannot ${verb} full access chats.`);
+    return target;
+  }
   function editable(session: string | undefined, id: unknown) {
     const from = caller(session);
     const job = typeof id === 'string' && automations.find(id);
@@ -287,10 +295,7 @@ export function chatTools(
       },
       handler: (args, ctx) => {
         const from = caller(ctx.sessionID);
-        const target = args.chat === undefined ? from : typeof args.chat === 'string' && find(args.chat);
-        if (!target) throw new Error('Chat not found.');
-        if (from.access === 'ask' && target.access === 'full')
-          throw new Error('Ask first chats cannot rename full access chats.');
+        const target = args.chat === undefined ? from : reach(from, args.chat, 'rename');
         const title = readChatTitle(args.title);
         if (!title) throw new Error(`Provide a one-line title of up to ${CHAT_TITLE_MAX} characters.`);
         rename(target.id, title);
@@ -313,12 +318,9 @@ export function chatTools(
           await target.call('delete', { chat, access: from.access });
           return answer({ chat: `${target.id}:${chat}`, deleted: true });
         }
-        const target = typeof args.chat === 'string' && find(args.chat);
-        if (!target) throw new Error('Chat not found.');
+        const target = reach(from, args.chat, 'delete');
         if (from.id === target.id)
           throw new Error('A chat cannot delete itself. The user can delete it from the chat list.');
-        if (from.access === 'ask' && target.access === 'full')
-          throw new Error('Ask first chats cannot delete full access chats.');
         if (!(await remove(target.id))) throw new Error('Chat not found.');
         return answer({ chat: target.id, deleted: true });
       },
@@ -393,11 +395,8 @@ export function chatTools(
             await remote(machine).call('message', { chat, from: from.id, access: from.access, text: message.text }),
           );
         }
-        const target = typeof args.chat === 'string' && find(args.chat);
-        if (!target) throw new Error('Chat not found.');
+        const target = reach(from, args.chat, 'message');
         if (from.id === target.id) throw new Error('Cannot send to the same chat.');
-        if (from.access === 'ask' && target.access === 'full')
-          throw new Error('Ask first chats cannot message full access chats.');
         await send(target.id, message, from.id);
         return answer({ ok: true, canReply: from.access === target.access });
       },

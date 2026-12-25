@@ -10,7 +10,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { clock, dayOf, shortDate } from './days';
+import { stamp } from './days';
 import { markerPreview, markerWindow } from './scroll';
 import { request, useApp } from './store';
 import { Alert, IconButton, Ring } from './kit';
@@ -279,7 +279,7 @@ function JumpRail({
       setPosition(at);
     };
     const resize = new ResizeObserver(() => {
-      const step = matchMedia('(pointer: coarse), (max-width: 767px)').matches ? 40 : 16;
+      const step = matchMedia('(pointer: coarse)').matches ? 40 : 16;
       setCount(Math.max(0, Math.min(31, Math.floor((el.clientHeight - 48) / step))));
       measure();
     });
@@ -332,7 +332,7 @@ function JumpRail({
                 data-tip={preview}
                 aria-label={`Jump to: ${preview}`}
                 aria-current={current || undefined}
-                className="group grid h-10 w-10 place-items-center md:h-4 pointer-coarse:h-10"
+                className="group grid h-4 w-10 place-items-center pointer-coarse:h-10"
                 onClick={() => pick(marker)}
               >
                 <span
@@ -349,8 +349,6 @@ function JumpRail({
     </>
   );
 }
-
-const stamp = (at: number) => (dayOf(at) === dayOf(Date.now()) ? clock(at) : `${shortDate.format(at)}, ${clock(at)}`);
 
 // Phones have no room for the rail. A slim tab in the page's right padding opens a list of your messages instead.
 // Tap it or swipe left from it; picking a row jumps there and closes the list.

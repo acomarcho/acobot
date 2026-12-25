@@ -17,7 +17,6 @@ import {
   type Access,
   type Engine,
   type ClientEvent,
-  type Decision,
   type Model,
   type NewAutomation,
   type NewBot,
@@ -95,7 +94,7 @@ async function readAutomation(
   body: Record<string, unknown>,
   bots: Bots,
   pickable: (id: unknown, engine: Engine) => Promise<Model | undefined>,
-  kept?: { engine?: Engine; model: string; reasoning: string; speed?: string },
+  kept?: { engine: Engine; model: string; reasoning: string; speed: string },
 ): Promise<NewAutomation | null> {
   const fields = readAutomationFields(body);
   const bot = bots.get(body.botId);
@@ -108,19 +107,16 @@ async function readAutomation(
     kept.engine === engine &&
     model === kept.model &&
     body.reasoning === kept.reasoning &&
-    (body.speed ?? '') === (kept.speed ?? '');
+    (body.speed ?? '') === kept.speed;
   const picked = unchanged ? undefined : await pickable(model, engine);
   if ((engine !== kept?.engine || model !== kept?.model) && !picked) return null;
   // A model that is gone keeps the level it was given; any other must have it.
-  let reasoning: unknown;
-  if (picked) reasoning = levelOf(picked, body.reasoning);
-  else if (unchanged) reasoning = kept!.reasoning;
-  else reasoning = body.reasoning;
+  const reasoning: unknown = picked ? levelOf(picked, body.reasoning) : body.reasoning;
   if (typeof reasoning !== 'string') return null;
   const speed = picked
     ? speedOf(picked, body.speed)
     : unchanged
-      ? (kept?.speed ?? '')
+      ? kept.speed
       : body.speed === undefined
         ? ''
         : undefined;
@@ -290,7 +286,8 @@ export function createApp(deps: Deps) {
     return c.json(await runner.groups.run(name, args, access, '', c.env?.peer ? machines?.id : undefined));
   });
 
-  // Separate paths prevent an older peer that ignores tool access from accepting a mutation.
+  // The CLI and MCP tools change a chat through these paths, which check the caller's access. The web app uses
+  // /api/chats, which does not.
   app.use('/api/threads/:id/*', async (c, next) => {
     const access = c.req.header('x-acobot-access');
     if (c.req.method === 'POST') {
@@ -595,7 +592,7 @@ export function createApp(deps: Deps) {
   app.post('/api/chats/:id/asks/:requestId', async (c) => {
     const { decision } = await c.req.json().catch(() => ({}));
     if (!DECISIONS.includes(decision)) return c.json({ error: 'Not an answer.' }, 400);
-    const ok = await runner.answer(c.req.param('id'), c.req.param('requestId'), decision as Decision);
+    const ok = await runner.answer(c.req.param('id'), c.req.param('requestId'), decision);
     return ok ? c.json({ ok }) : c.json({ error: 'Nothing waits for this answer.' }, 404);
   });
 
@@ -627,7 +624,7 @@ export function createApp(deps: Deps) {
   });
 
   app.get(AUTOMATIONS_PATH, (c) => c.json(automations.list()));
-  // Use distinct methods so an older UI-only server rejects tool mutations.
+  // For the CLI and MCP tools, with an access check. The web app uses the POST routes below.
   app.on(['PATCH', 'DELETE'], `${AUTOMATIONS_PATH}/:id`, async (c) => {
     const input = c.req.method === 'PATCH' ? await c.req.json() : undefined;
     const old = automations.find(c.req.param('id'));
@@ -647,12 +644,7 @@ export function createApp(deps: Deps) {
   app.post(`${AUTOMATIONS_PATH}/:id`, async (c) => {
     const old = automations.find(c.req.param('id'));
     if (!old) return c.json({ error: 'Automation not found.' }, 404);
-    const automation = await readAutomation(await c.req.json().catch(() => ({})), bots, pickable, {
-      engine: old.engine,
-      model: old.model,
-      reasoning: old.reasoning,
-      speed: old.speed,
-    });
+    const automation = await readAutomation(await c.req.json().catch(() => ({})), bots, pickable, old);
     return automation ? c.json(automations.edit(old.id, automation)) : c.json({ error: NOT_AN_AUTOMATION }, 400);
   });
 

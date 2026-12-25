@@ -57,6 +57,3 @@ echo "acobot runs on http://127.0.0.1:$port (systemd user service: $name)"
 # The restart comes last. When this script is run from inside the copy being restarted (by OpenCode in a chat),
 # the restart ends the script too. systemd carries on with the restart by itself.
 systemctl --user restart "$name"
-# Before it was a service, it ran in a tmux session of the same name, which still holds the port. The service
-# keeps trying until the port is free. The `=` is for that exact name only.
-tmux kill-session -t "=$name" 2>/dev/null || true

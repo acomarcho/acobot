@@ -97,7 +97,7 @@ export const MODELS: Model[] = CATALOG.map(({ files, repo, ...model }) => ({
   bytes: files.reduce((n, [, bytes]) => n + bytes, 0),
 }));
 
-// The words a model's files say, by kind.
+// The recognizer's settings for a model: which files it loads, by kind.
 function configOf(model: Model, folder: string) {
   const path = (name: string) => join(folder, name);
   const common = { numThreads: 2, provider: 'cpu', debug: 0 };
@@ -130,7 +130,7 @@ const loaded = new Map<string, InstanceType<typeof sherpa.OfflineRecognizer>>();
 const recognizerFor = (model: Model, folder: string) => {
   const cached = loaded.get(model.id);
   if (cached) return cached;
-  for (const id of loaded.keys()) loaded.delete(id);
+  loaded.clear();
   const created = new sherpa.OfflineRecognizer({
     featConfig: { sampleRate: 16000, featureDim: model.kind === 'parakeet' ? 128 : 80 },
     modelConfig: configOf(model, folder),
@@ -220,7 +220,7 @@ export type VoiceOptions = {
   picked: () => string;
   pick: (id: string) => void;
   engine?: Engine;
-  // Tests pass a fake one; the next download in the app is not.
+  // Tests pass a fake one.
   download?: typeof fetch;
 };
 
@@ -326,7 +326,7 @@ export function openVoice({
     const model = catalog.find((m) => m.id === id);
     if (!model || running.has(id)) return listing();
     rmSync(folderOf(model), { recursive: true, force: true });
-    for (const key of loaded.keys()) if (key === id) loaded.delete(key);
+    loaded.delete(id);
     return listing();
   };
 

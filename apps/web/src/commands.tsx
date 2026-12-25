@@ -5,8 +5,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { request } from './store';
 import { endpoint } from './machines';
 
-// The list, kept for the whole app instead of for one thread. A thread that lost its one request used to show no
-// suggestions for as long as it stayed open; with this it shows the list that was already found, and asks again.
+// The list, kept for the whole app and not for one thread, so a thread whose request is lost still has the last one.
 export function createCommands(ask: () => Promise<Command[]>) {
   let list: Command[] = [];
   let asking: Promise<boolean> | null = null;
@@ -46,11 +45,11 @@ function list(engine: Engine, owner: string) {
     );
   return lists.get(path)!;
 }
-export const refreshCommands = (engine: Engine, owner = '') => list(engine, owner).refresh();
-export const primeCommands = (engine: Engine, owner = '') => {
+export const refreshCommands = (engine: Engine, owner: string) => list(engine, owner).refresh();
+export const primeCommands = (engine: Engine, owner: string) => {
   if (!list(engine, owner).list().length) void refreshCommands(engine, owner);
 };
-export function useCommands(engine: Engine, owner = '') {
+export function useCommands(engine: Engine, owner: string) {
   const commands = list(engine, owner);
   return useSyncExternalStore(commands.subscribe, commands.list);
 }

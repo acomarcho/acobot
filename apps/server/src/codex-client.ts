@@ -12,7 +12,7 @@ export class NonSteerableTurn extends Error {}
 
 export function appServer(
   home: string,
-  receive: Event = () => {},
+  receive: Event,
   failed: (error: Error) => void = () => {},
   settings: string[] = [],
 ) {

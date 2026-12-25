@@ -115,7 +115,7 @@ function Home() {
   const activeId = open === 'new' ? draftId : (open ?? '');
   const owner = ownerOf(activeId);
   const unavailable = !!owner && !connected.includes(owner);
-  const label = (id: string) => (id ? (machines.find((m) => m.id === id)?.host ?? 'Disconnected') : 'Local');
+  const label = (id: string) => machines.find((m) => m.id === id)?.host ?? 'Disconnected';
   const openNew = (id: string = crypto.randomUUID(), replace = false, group?: string) =>
     void nav({ search: { c: 'new', d: id, g: group, t: tab }, replace });
   // A group lives on one machine, and so does every chat in it.
