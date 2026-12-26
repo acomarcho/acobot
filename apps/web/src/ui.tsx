@@ -1993,8 +1993,10 @@ export function useStickToBottom(dep: unknown, key: string, follow: boolean) {
       follow && follows(near.current, el.scrollTop, lastTop.current, el.scrollHeight - el.scrollTop - el.clientHeight);
     lastTop.current = el.scrollTop;
   };
-  // A wheel says "up" before the page moves, so a new chunk arriving mid-scroll cannot cancel it.
+  // A wheel says "up" before the page moves, so a new chunk arriving mid-scroll cannot cancel it. A wheel
+  // in a dialog that a message opened also arrives here, but does not move the page.
   const onWheel = (e: WheelEvent<HTMLDivElement>) => {
+    if ((e.target as Element).closest('dialog')) return;
     if (e.deltaY < 0 && e.currentTarget.scrollTop > 0) near.current = false;
   };
   // Opening something is reading it, so its row stays put, also when its details arrive later. Closing it at the
