@@ -10,7 +10,6 @@ import {
   type Bot,
   type Chat,
   type Field,
-  type FileRef,
   type Item,
   type Tool,
   type ToolDetails,
@@ -30,7 +29,6 @@ import {
   CircleStop,
   Clock,
   Copy,
-  FileIcon,
   FilePen,
   FileText,
   Folder,
@@ -78,6 +76,7 @@ import {
 import { Streamdown } from 'streamdown';
 import { CommandMenu, naming, primeCommands, refreshCommands, suggest, useCommands } from './commands';
 import { Batch, InMessage } from './artifacts';
+import { FileChips, PendingUploads } from './attachments';
 import { byDay, clock, dayLabel, dayOf, elapsed, shortDate, when } from './days';
 import { clearSentDraft, type Draft, draftOf, dropDraft, editDraft, endUpload, hasContent, useDraft } from './drafts';
 import { hoverText } from './hover';
@@ -98,13 +97,12 @@ import {
   Ring,
   Segmented,
 } from './kit';
-import { Picture } from './picture';
 import { mergeItems } from './feed';
 import { Link } from './link';
 import { request, type SidebarGroup, useApp, useBots, useChatModels, useModels } from './store';
 import { follows } from './scroll';
 import { components as shownComponents, shownPlugins } from './shown';
-import { fileUrl, isImage, uploadFile } from './upload';
+import { uploadFile } from './upload';
 import { localId, scoped, useOwner } from './machines';
 import { useVoice } from './voice';
 import { tokens } from './usage';
@@ -850,33 +848,6 @@ function FormCard({ chatId, form }: { chatId: string; form: Extract<Item, { kind
   );
 }
 
-export function FileChips({ files }: { files: FileRef[] }) {
-  const owner = useOwner();
-  return (
-    <div className="flex w-full max-w-[85%] flex-wrap items-start justify-end gap-2">
-      {files.map((f) =>
-        isImage(f.name) ? (
-          <Picture
-            key={f.id}
-            src={fileUrl(f.id, owner)}
-            alt={f.name}
-            className="max-h-96 rounded-lg border border-border"
-          />
-        ) : (
-          <a
-            key={f.id}
-            href={fileUrl(f.id, owner)}
-            className="flex h-ctl max-w-60 items-center gap-2 rounded-md border border-border px-2.5 text-sm hover:border-strong"
-          >
-            <FileIcon className="size-4 shrink-0 text-muted-foreground" />
-            <span className="truncate">{f.name}</span>
-          </a>
-        ),
-      )}
-    </div>
-  );
-}
-
 // When a message was sent. Hovering shows the full date.
 const Stamp = ({ at }: { at: number }) => (
   <span data-tip={new Date(at).toLocaleString()} className="text-2xs text-muted-foreground">
@@ -1443,48 +1414,6 @@ const subscribeFlight = (listener: () => void) => {
 const tellFlight = () => flightListeners.forEach((listener) => listener());
 const useFlying = (draftId: string) => useSyncExternalStore(subscribeFlight, () => flying.has(draftId));
 
-// What is attached to the message being written: an image shows as a thumbnail, the way it will in the message,
-// and other files by name. A file still uploading keeps its name and a spinner.
-export function PendingUploads({ uploads, onRemove }: { uploads: Draft['uploads']; onRemove: (key: string) => void }) {
-  const owner = useOwner();
-  if (!uploads.length) return null;
-  const remove = (key: string, name: string, className: string) => (
-    <button
-      type="button"
-      aria-label={`Remove ${name}`}
-      onClick={() => onRemove(key)}
-      className={`grid size-5 shrink-0 place-items-center text-muted-foreground hover:text-foreground pointer-coarse:size-7 ${className}`}
-    >
-      <X className="size-3" />
-    </button>
-  );
-  return (
-    <div className="flex flex-wrap items-center gap-2 px-3 pt-3">
-      {uploads.map((u) =>
-        u.ref && isImage(u.name) ? (
-          <span key={u.key} className="relative">
-            <Picture
-              src={fileUrl(u.ref.id, owner)}
-              alt={u.name}
-              className="size-16 rounded-md border border-border object-cover"
-            />
-            {remove(u.key, u.name, 'absolute -top-1.5 -right-1.5 rounded-full border border-border bg-card')}
-          </span>
-        ) : (
-          <span
-            key={u.key}
-            className="flex h-ctl-sm max-w-52 items-center gap-1.5 rounded-md border border-border pr-1 pl-2 text-xs"
-          >
-            {u.ref ? <FileIcon className="size-3.5 shrink-0 text-muted-foreground" /> : <Ring />}
-            <span className="truncate">{u.name}</span>
-            {remove(u.key, u.name, 'rounded-sm hover:bg-muted')}
-          </span>
-        ),
-      )}
-    </div>
-  );
-}
-
 // How long to wait before asking again for the list of skills, while a `/` is being typed and the ask failed. It
 // doubles up to the second number, so a server that is away for a while is asked now and then, not once a second.
 const MENU_RETRY_MS = 1000;
@@ -1736,10 +1665,12 @@ export function Composer({
         />
       ) : (
         <>
-          <PendingUploads
-            uploads={uploads}
-            onRemove={(key) => edit({ uploads: uploads.filter((y) => y.key !== key) })}
-          />
+          {uploads.length > 0 && (
+            <PendingUploads
+              uploads={uploads}
+              onRemove={(keys) => edit({ uploads: uploads.filter((u) => !keys.includes(u.key)) })}
+            />
+          )}
           <textarea
             ref={ref}
             rows={1}
@@ -2062,8 +1993,10 @@ export function useStickToBottom(dep: unknown, key: string, follow: boolean) {
       follow && follows(near.current, el.scrollTop, lastTop.current, el.scrollHeight - el.scrollTop - el.clientHeight);
     lastTop.current = el.scrollTop;
   };
-  // A wheel says "up" before the page moves, so a new chunk arriving mid-scroll cannot cancel it.
+  // A wheel says "up" before the page moves, so a new chunk arriving mid-scroll cannot cancel it. A wheel
+  // in a dialog that a message opened also arrives here, but does not move the page.
   const onWheel = (e: WheelEvent<HTMLDivElement>) => {
+    if ((e.target as Element).closest('dialog')) return;
     if (e.deltaY < 0 && e.currentTarget.scrollTop > 0) near.current = false;
   };
   // Opening something is reading it, so its row stays put, also when its details arrive later. Closing it at the
