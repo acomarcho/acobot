@@ -1467,8 +1467,8 @@ export function Composer({
   const uploading = uploads.some((u) => !u.ref);
   const ready = !!resolved && (text.trim() || uploads.length) && !uploading && !sending;
   const commands = useCommands(engine, owner);
-  // Where in the draft the words of a take go when it ends.
-  const into = useRef(0);
+  // Where in the draft the words of a take go when it ends. Until the first take, that is after what was typed before.
+  const into = useRef(text.length);
   // The words land where the caret was, with a space before them when a word comes before them, and one after when a
   // word comes after.
   const voice = useVoice((words) => {
@@ -1537,14 +1537,19 @@ export function Composer({
     ref.current!.dispatchEvent(new Event('input', { bubbles: true }));
   };
 
+  const dictating = voice.state === 'recording' || voice.state === 'finishing';
   // The box grows with the words, up to a third of a phone's screen. A take takes the text away, so there is no box to
-  // size while it records.
-  useEffect(() => {
+  // size while it records, and a new one to size after it, before it is drawn.
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, Math.max(176, innerHeight * 0.34))}px`;
-  }, [text]);
+  }, [text, dictating]);
+  // A new box has its caret at the start. It goes where the last take was started, or the next one lands there.
+  useLayoutEffect(() => {
+    ref.current?.setSelectionRange(into.current, into.current);
+  }, [dictating]);
 
   // The upload may finish after this screen is gone (another chat was opened), so it writes to the draft, not to a
   // state of this screen.
@@ -1621,7 +1626,6 @@ export function Composer({
     if (chat) return void setReasoning(chat.id, level).catch((err) => notify(err));
     edit({ engine, reasoning: level });
   };
-  const dictating = voice.state === 'recording' || voice.state === 'finishing';
   const chooseSpeed = (value: string) => {
     if (chat) return void setSpeed(chat.id, value).catch(notify);
     edit({ engine, speed: value });
