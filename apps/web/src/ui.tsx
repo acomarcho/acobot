@@ -1537,14 +1537,15 @@ export function Composer({
     ref.current!.dispatchEvent(new Event('input', { bubbles: true }));
   };
 
+  const dictating = voice.state === 'recording' || voice.state === 'finishing';
   // The box grows with the words, up to a third of a phone's screen. A take takes the text away, so there is no box to
-  // size while it records.
-  useEffect(() => {
+  // size while it records, and a new one to size after it, before it is drawn.
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, Math.max(176, innerHeight * 0.34))}px`;
-  }, [text]);
+  }, [text, dictating]);
 
   // The upload may finish after this screen is gone (another chat was opened), so it writes to the draft, not to a
   // state of this screen.
@@ -1621,7 +1622,6 @@ export function Composer({
     if (chat) return void setReasoning(chat.id, level).catch((err) => notify(err));
     edit({ engine, reasoning: level });
   };
-  const dictating = voice.state === 'recording' || voice.state === 'finishing';
   const chooseSpeed = (value: string) => {
     if (chat) return void setSpeed(chat.id, value).catch(notify);
     edit({ engine, speed: value });
