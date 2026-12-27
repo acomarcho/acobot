@@ -856,47 +856,20 @@ const Stamp = ({ at }: { at: number }) => (
 );
 
 // A message with a line under it for its time and a button that copies the text. With a mouse the line shows while the
-// pointer is over the message; its room is always there, so nothing moves. A phone has no hover, so the time stays and
-// holding a finger on the message shows the button; a tap anywhere else hides it again. While hidden it can't be
-// tapped by accident. The phone's own select-and-copy menu is turned off, or it would open on the same hold.
+// pointer is over the message; its room is always there, so nothing moves. A phone has no hover, so the line stays, and
+// holding a finger on the text is left to the phone's own way to select a part of it.
 function Copyable({ text, at, mine, children }: { text: string; at: number; mine?: boolean; children: ReactNode }) {
-  const [held, setHeld] = useState(false);
   const [copied, setCopied] = useState(false);
-  const self = useRef<HTMLDivElement>(null);
-  const timer = useRef(0);
-  const release = () => clearTimeout(timer.current);
-  useEffect(() => {
-    if (!held) return;
-    const away = (e: PointerEvent) => self.current?.contains(e.target as Node) || setHeld(false);
-    document.addEventListener('pointerdown', away);
-    return () => document.removeEventListener('pointerdown', away);
-  }, [held]);
   useEffect(() => {
     if (!copied) return;
-    const reset = setTimeout(() => (setCopied(false), setHeld(false)), 2000);
+    const reset = setTimeout(() => setCopied(false), 2000);
     return () => clearTimeout(reset);
   }, [copied]);
-  useEffect(() => release, []);
   return (
-    // A scroll ends the hold too: the browser cancels the pointer when it takes over the finger.
-    <div
-      ref={self}
-      className={`group/copy flex min-w-0 flex-col pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] ${mine ? 'max-w-[85%] items-end' : 'w-full items-start'}`}
-      onPointerDown={(e) => {
-        if (e.pointerType === 'mouse') return;
-        release();
-        timer.current = window.setTimeout(() => setHeld(true), 500);
-      }}
-      onPointerUp={release}
-      onPointerCancel={release}
-      // Android opens its own menu on a held link or image; that hold is for Copy here.
-      onContextMenu={(e) =>
-        e.nativeEvent instanceof PointerEvent && e.nativeEvent.pointerType !== 'mouse' && e.preventDefault()
-      }
-    >
+    <div className={`group/copy flex min-w-0 flex-col ${mine ? 'max-w-[85%] items-end' : 'w-full items-start'}`}>
       {children}
       <div
-        className={`flex h-6 items-center gap-1 pointer-fine:h-5 pointer-fine:opacity-0 pointer-fine:group-hover/copy:opacity-100 pointer-fine:focus-within:opacity-100 ${mine ? 'flex-row-reverse' : ''}`}
+        className={`flex h-6 items-center gap-1 pointer-coarse:select-none pointer-fine:h-5 pointer-fine:opacity-0 pointer-fine:group-hover/copy:opacity-100 pointer-fine:focus-within:opacity-100 ${mine ? 'flex-row-reverse' : ''}`}
       >
         <Stamp at={at} />
         <button
@@ -904,7 +877,7 @@ function Copyable({ text, at, mine, children }: { text: string; at: number; mine
           aria-label={copied ? 'Copied' : 'Copy'}
           data-tip="Copy"
           onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true), notify)}
-          className={`grid h-5 w-6 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground pointer-coarse:w-11 ${held ? 'bg-muted text-foreground' : 'pointer-coarse:pointer-events-none pointer-coarse:opacity-0'}`}
+          className={`grid h-5 w-6 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground pointer-coarse:h-6 pointer-coarse:w-11 pointer-coarse:px-1 ${mine ? 'pointer-coarse:justify-items-end' : 'pointer-coarse:justify-items-start'}`}
         >
           {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
         </button>
