@@ -1,6 +1,7 @@
 # Pair two acobot installations
 
-Run acobot on both computers. Linux and WSL work. Each acobot service account needs `ssh` and
+Run acobot on both computers. Linux, WSL and macOS work. On a Mac, turn on
+**System Settings → General → Sharing → Remote Login**. Each acobot service account needs `ssh` and
 `curl`, and must already be able to SSH into the other account without prompts. Use known SSH
 hosts with Unix socket forwarding enabled. Tailscale addresses work; no extra port is exposed.
 

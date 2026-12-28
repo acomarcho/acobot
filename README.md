@@ -1,10 +1,13 @@
 # acobot
 
-Use the same chats from the web app, a terminal, an MCP client or an agent working inside acobot. The server runs under your Linux account, including when you log out.
+Use the same chats from the web app, a terminal, an MCP client or an agent working inside acobot. The server runs in the background under your own account on Linux or macOS.
 
 ## Install
 
-Use Linux or WSL with systemd, a user session, Node.js 24 and npm. Run as your own user. Your account needs permission to enable lingering, which lets user services run at boot.
+Run as your own user, with Node.js 24 or newer and npm.
+
+- **Linux or WSL**: systemd and a user session. Your account needs permission to enable lingering, which lets user services run at boot and after you log out.
+- **macOS**: be logged in at the screen. See [On macOS](#on-macos) for how it differs.
 
 ```sh
 npx acobot@latest install
@@ -27,6 +30,17 @@ acobot uninstall
 Uninstall removes the managed service, command and installed release. It keeps your data under `~/.acobot` and leaves account-wide lingering alone. Set `ACOBOT_PORT` for the first install or to direct client calls to another port. Lifecycle commands always use the stable service. To change its port, set `ACOBOT_PORT` in `~/.acobot/env` and restart. Machine links are stored per port.
 
 To back up `~/.acobot/acobot.db`, use SQLite's backup or stop acobot first. Do not copy only `acobot.db` while acobot runs, because the newest saves are in `acobot.db-wal` next to it.
+
+### On macOS
+
+The service is a launchd agent, `~/Library/LaunchAgents/acobot-stable.plist`. The commands are the same as on Linux.
+
+- It starts when you log in and stops when you log out. It does not start at boot before that. It runs in your login session because Claude Code keeps its login in your keychain.
+- While the Mac sleeps, chats and schedules wait. Keep it awake for work that has to finish.
+- The log is `~/Library/Logs/acobot-stable.log`. macOS does not trim it. `acobot uninstall` leaves it in place.
+- launchd cannot read `~/.acobot/env`, so the server reads it when it starts. Anything in it wins over the service's own settings, as on Linux. Settings that Node itself reads before it runs any code, like `NODE_OPTIONS`, have no effect there.
+- The service names one Node version. Install again after removing or upgrading it, for example with `brew upgrade node`.
+- macOS may ask whether `node` can use Desktop, Documents or Downloads when a chat first works there.
 
 ## Chats
 

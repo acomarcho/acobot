@@ -28,8 +28,8 @@ test('a new chat starts a session with the bot prompt and streams the answer to 
   expect(fake.calls.prompt[0]).toMatchObject({ sessionID: fake.sessionId(), text: 'say hi', files: [] });
   expect(chat.title).toBe('say hi');
   expect(kinds(b.items)).toEqual(['message', 'message']);
-  // It was on screen the whole time, so nothing is unread.
-  expect(b.chats.get(chat.id)?.unread).toBe(false);
+  // It is on screen, so nothing stays unread, also when the answer was there before the chat was opened.
+  await until(() => b.chats.get(chat.id)?.unread === false);
 });
 
 test('a preview leaves unread and subscriptions alone and a cached open still streams the next turn', async () => {
