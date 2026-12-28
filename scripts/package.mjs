@@ -39,7 +39,7 @@ writeFileSync(
       repository: { type: 'git', url: 'git+https://github.com/acomarcho/acobot.git' },
       type: 'module',
       engines: { node: '>=24' },
-      os: ['linux'],
+      os: ['linux', 'darwin'],
       bin: { acobot: 'apps/server/src/cli.js' },
       dependencies,
     },

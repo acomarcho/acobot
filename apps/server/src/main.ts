@@ -1,3 +1,4 @@
+import './env.ts';
 import { SERVER_PORT } from '@acobot/shared';
 import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';

@@ -5,7 +5,6 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { type Artifact, type Automation, type Chat, type Item, type ServerEvent } from '@acobot/shared';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ClientMcpTool } from '@opencode/client/mcp';
 import { afterEach, expect } from 'vite-plus/test';
@@ -18,6 +17,7 @@ import { openMachines, type Machines } from '../machines.ts';
 import { randomUUID } from 'node:crypto';
 import { openVoice, type Engine, type Model, type Voice } from '../voice.ts';
 import { recording } from './recording.ts';
+import { TEMP } from './temp.ts';
 import { pushService } from './push-service.ts';
 import MODELS from './models.json' with { type: 'json' };
 import PROVIDERS from './providers.json' with { type: 'json' };
@@ -25,7 +25,7 @@ import SKILLS from './skills.json' with { type: 'json' };
 
 // In the temp folder, which is often in memory. A database file waits for the disk on every write, and on a busy disk
 // that made tests run out of time.
-export const WORK = join(tmpdir(), 'acobot-test');
+export const WORK = join(TEMP, 'acobot-test');
 // A model the recorded list has, with reasoning levels. OpenCode's recorded default is separate: it changes with the
 // account, so tests that need it take it from the recording.
 export const MODEL = 'opencode-go/kimi-k3.1-pro';
@@ -265,7 +265,8 @@ export async function browser(base: string) {
       if (item?.kind === 'message') item.text += e.text;
     }
   });
-  await new Promise((r) => ws.once('open', r));
+  // The first message says what there is.
+  await new Promise((r) => ws.once('message', r));
   // Opens a chat and waits for what is in it so far. Everything after arrives as it happens.
   const open = (chatId: string) => {
     ws.send(JSON.stringify({ type: 'open', chatId }));

@@ -12,11 +12,11 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, onTestFinished, test, vi } from 'vite-plus/test';
 import { WebSocket } from 'ws';
 import { openDb } from './db.ts';
+import { TEMP } from './fixtures/temp.ts';
 import { startServer } from './server.ts';
 
 vi.mock('@anthropic-ai/claude-agent-sdk', async (original) => ({
@@ -36,7 +36,7 @@ const COMMENT = {
 
 // `agent` answers with the reply it shows. What it throws ends the turn with an error.
 async function boot(agent: (text: string, home: string) => string | Promise<string>) {
-  const home = mkdtempSync(join(tmpdir(), 'acobot-artifacts-'));
+  const home = mkdtempSync(join(TEMP, 'acobot-artifacts-'));
   onTestFinished(() => rmSync(home, { recursive: true, force: true }));
   const received: string[] = [];
   let sessions = 0;

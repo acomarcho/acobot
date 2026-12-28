@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -47,8 +47,15 @@ test('an OpenCode that starts but does not answer is stopped again', async () =>
   chmodSync(bin, 0o755);
   await expect(startOpencode(bin, dir)).rejects.toThrow();
   const pid = Number(readFileSync(join(dir, 'pid'), 'utf8'));
+  const running = () => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
   onTestFinished(() => {
-    if (existsSync(`/proc/${pid}`)) process.kill(pid);
+    if (running()) process.kill(pid);
   });
-  await vi.waitFor(() => expect(existsSync(`/proc/${pid}`)).toBe(false));
+  await vi.waitFor(() => expect(running()).toBe(false));
 });
