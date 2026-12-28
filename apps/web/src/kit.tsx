@@ -194,7 +194,7 @@ export function Popup({
   );
 }
 
-const row =
+export const row =
   'flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm data-[current=true]:bg-muted disabled:opacity-40 md:py-1.5';
 const heading = 'px-2 pt-2 pb-1 text-xs text-muted-foreground';
 
@@ -392,19 +392,20 @@ export function Menu({
     </>
   );
 }
+// Up and down go through the buttons of a menu.
+export const menuKeys = (event: KeyboardEvent<HTMLElement>) => {
+  const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+  if (!step) return;
+  event.preventDefault();
+  const all = [...event.currentTarget.querySelectorAll('button')].filter((x) => x.offsetParent);
+  const at = all.indexOf(document.activeElement as HTMLButtonElement);
+  // From none of them, up starts at the last one.
+  all.at((at < 0 && step < 0 ? step : at + step) % all.length)?.focus();
+};
 function MenuItems({ items }: { items: Parameters<typeof Menu>[0]['items'] }) {
   const close = useClose();
-  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
-    if (!step) return;
-    event.preventDefault();
-    const all = [...event.currentTarget.querySelectorAll('button')].filter((x) => x.offsetParent);
-    const at = all.indexOf(document.activeElement as HTMLButtonElement);
-    // From none of them, up starts at the last one.
-    all.at((at < 0 && step < 0 ? step : at + step) % all.length)?.focus();
-  };
   return (
-    <div role="menu" tabIndex={-1} data-focus onKeyDown={onKeyDown} className="p-1">
+    <div role="menu" tabIndex={-1} data-focus onKeyDown={menuKeys} className="p-1">
       {items.map(({ name, icon: Icon, run, danger, className = '' }) => (
         <button
           key={name}

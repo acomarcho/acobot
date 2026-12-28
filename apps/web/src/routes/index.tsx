@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   CalendarClock,
   Ellipsis,
+  Layers,
   MessageSquare,
   Moon,
   Monitor,
@@ -27,6 +28,7 @@ import { chatSections, request, type SidebarGroup, useApp } from '../store';
 import type { Chat } from '@acobot/shared';
 import { Automations } from '../automations';
 import { draftRows, dropDraft, editDraft, useDrafts } from '../drafts';
+import { MachineFilter, useMachineFilter } from '../machine-filter';
 import { endpoint, localId, Owner, ownerOf, scoped } from '../machines';
 import {
   Blob,
@@ -116,11 +118,16 @@ function Home() {
   const owner = ownerOf(activeId);
   const unavailable = !!owner && !connected.includes(owner);
   const label = (id: string) => machines.find((m) => m.id === id)?.host ?? 'Disconnected';
-  const openNew = (id: string = crypto.randomUUID(), replace = false, group?: string) =>
+  const { picked, setPicked } = useMachineFilter(machines);
+  const shows = useCallback((id: string) => !picked.length || picked.includes(ownerOf(id)), [picked]);
+  const listed = useMemo(() => chats.filter((x) => shows(x.id)), [chats, shows]);
+  // A new chat starts on a machine the list shows, so it does not go missing there.
+  const startOn = picked.length && !picked.includes('') ? (picked.find((id) => connected.includes(id)) ?? '') : '';
+  const openNew = (id: string = scoped(startOn, crypto.randomUUID()), replace = false, group?: string) =>
     void nav({ search: { c: 'new', d: id, g: group, t: tab }, replace });
   // A group lives on one machine, and so does every chat in it.
   const startIn = (group?: string, replace?: boolean) =>
-    openNew(scoped(ownerOf(group ?? ''), crypto.randomUUID()), replace, group);
+    openNew(scoped(group ? ownerOf(group) : startOn, crypto.randomUUID()), replace, group);
   // Where the new chat on screen will start. A group deleted meanwhile leaves it at the top level.
   const newIn = open === 'new' ? groups.find((x) => x.id === g) : undefined;
   // A chat made on the new-chat screen takes its place in history, so Back goes to the thread list and not to
@@ -142,10 +149,10 @@ function Home() {
     if (open || tab || !matchMedia('(hover: none)').matches) return;
     if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
     const timer = setTimeout(() => {
-      if (!document.hidden) chats.slice(0, 3).forEach(feed.preview);
+      if (!document.hidden) listed.slice(0, 3).forEach(feed.preview);
     }, 250);
     return () => clearTimeout(timer);
-  }, [open, tab, chats, feed]);
+  }, [open, tab, listed, feed]);
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (
@@ -182,7 +189,7 @@ function Home() {
   const closeArtifact = () => void nav({ search: (now) => ({ ...now, a: undefined }), replace: true });
   const allDrafts = useDrafts();
   const offlineDraft = allDrafts[activeId];
-  const drafts = draftRows(allDrafts);
+  const drafts = draftRows(allDrafts).filter(([id]) => shows(id));
   // The files are already on the machine they were sent to.
   const pinnedByFiles = !!allDrafts[draftId]?.uploads.length;
   const changeMachine = (machine: string) => {
@@ -241,11 +248,16 @@ function Home() {
   const [collapsed, setCollapsed] = useState<{ chat: string; group: string }>();
   const activeGroup = newIn?.id ?? chat?.groupId;
   if (collapsed && (collapsed.chat !== activeId || collapsed.group !== activeGroup)) setCollapsed(undefined);
-  const { pinned, recent } = chatSections(chats, groups);
+  const { pinned, recent } = chatSections(
+    listed,
+    groups.filter((x) => shows(x.id)),
+  );
+  // With one machine picked, the filter already says which.
+  const machineOf = (id: string) => (ownerOf(id) && picked.length !== 1 ? label(ownerOf(id)) : undefined);
   const row = (x: Chat) => (
     <Row
       key={x.id}
-      machine={ownerOf(x.id) ? label(ownerOf(x.id)) : undefined}
+      machine={machineOf(x.id)}
       chat={x}
       wake={wakes[x.id]}
       active={x.id === open}
@@ -259,7 +271,7 @@ function Home() {
     <DraftRow
       key={id}
       draft={draft}
-      machine={ownerOf(id) ? label(ownerOf(id)) : undefined}
+      machine={machineOf(id)}
       active={open === 'new' && draftId === id}
       onClick={() => openNew(id, false, draft.group)}
       onDiscard={() => {
@@ -278,7 +290,7 @@ function Home() {
       <GroupRow
         key={x.id}
         group={x}
-        machine={ownerOf(x.id) ? label(ownerOf(x.id)) : undefined}
+        machine={machineOf(x.id)}
         expanded={shown}
         unsent={unsent.length > 0}
         onNew={() => startIn(x.id)}
@@ -315,22 +327,29 @@ function Home() {
           />
           <IconButton icon={SquarePen} label="New chat" onClick={() => openNew()} />
         </div>
-        <div role="tablist" className="flex h-10 shrink-0 gap-5 border-b border-border px-4 max-md:h-12">
-          {[
-            { id: undefined, name: 'Chats' },
-            { id: 'automations' as const, name: 'Automations', count: automations.filter((a) => a.on).length },
-          ].map((x) => (
-            <button
-              key={x.name}
-              role="tab"
-              aria-selected={tab === x.id}
-              onClick={() => showTab(x.id)}
-              className="-mb-px flex items-center gap-1.5 border-b border-transparent text-sm text-muted-foreground hover:text-foreground aria-selected:border-foreground aria-selected:text-foreground"
-            >
-              {x.name}
-              {!!x.count && <span className="num text-2xs text-muted-foreground">{x.count}</span>}
-            </button>
-          ))}
+        <div className="flex h-10 shrink-0 border-b border-border pr-2 pl-4 max-md:h-12">
+          <div role="tablist" className="flex shrink-0 gap-5">
+            {[
+              { id: undefined, name: 'Chats' },
+              { id: 'automations' as const, name: 'Automations', count: automations.filter((a) => a.on).length },
+            ].map((x) => (
+              <button
+                key={x.name}
+                role="tab"
+                aria-selected={tab === x.id}
+                onClick={() => showTab(x.id)}
+                className="-mb-px flex items-center gap-1.5 border-b border-transparent text-sm text-muted-foreground hover:text-foreground aria-selected:border-foreground aria-selected:text-foreground"
+              >
+                {x.name}
+                {!!x.count && <span className="num text-2xs text-muted-foreground">{x.count}</span>}
+              </button>
+            ))}
+          </div>
+          {machines.length > 0 && !tab && (
+            <div className="ml-auto flex min-w-0 items-center pl-3">
+              <MachineFilter machines={machines} connected={connected} picked={picked} onChange={setPicked} />
+            </div>
+          )}
         </div>
         {tab === 'automations' ? (
           <Automations open={open} onOpen={go} />
@@ -345,12 +364,25 @@ function Home() {
             )}
             {loose.map(draftRow)}
             {recent.map(entry)}
-            {!chats.length && !groups.length && !drafts.length && (
-              <div className="flex flex-col items-center gap-4 px-4 pt-16 text-sm text-muted-foreground">
-                No chats yet
-                <Button onClick={() => openNew()}>
-                  <SquarePen className="size-3.5" /> New chat
-                </Button>
+            {!pinned.length && !recent.length && !drafts.length && (
+              // Late, because the chats of a paired machine arrive a moment after the app opens.
+              <div
+                className={`flex flex-col items-center gap-4 px-4 pt-16 text-center text-sm text-muted-foreground ${picked.length ? 'late' : ''}`}
+              >
+                {!picked.length
+                  ? 'No chats yet'
+                  : picked.length === 1 && picked[0] && !connected.includes(picked[0])
+                    ? `${label(picked[0])} is offline`
+                    : 'No chats here'}
+                {picked.length ? (
+                  <Button onClick={() => setPicked([])}>
+                    <Layers className="size-3.5" /> All machines
+                  </Button>
+                ) : (
+                  <Button onClick={() => openNew()}>
+                    <SquarePen className="size-3.5" /> New chat
+                  </Button>
+                )}
               </div>
             )}
           </div>
