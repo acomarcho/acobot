@@ -75,6 +75,8 @@ New chats use the target's selected engine and model. Override with `--engine`, 
 
 Chats are on the left. Hover a chat to pin or delete it, or swipe it left on a phone. `Ctrl K` (`⌘ K` on a Mac) searches chats and messages, and also starts a new chat, opens Automations or Settings and switches the theme. Point at an icon to see its name.
 
+With paired machines, the filter icon next to the tabs shows the chats and groups of the machines you pick. It starts on all of them and is remembered on each device. A new chat then starts on a machine you picked, and search still covers every machine.
+
 The mark at the end of a row says how the chat is doing: a turning ring while it works, a dashed ring while only background tasks run, an amber circle when it needs an answer or approval, a red triangle when it failed and a blue dot when it has something new. A group shows the most urgent mark in it.
 
 Click a link in a reply to see where it goes, copy it or open it. `Ctrl` + click (`⌘` + click on a Mac) opens it in a new tab right away.
