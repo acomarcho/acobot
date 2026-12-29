@@ -38,8 +38,16 @@ If delivery is uncertain, check the chat before sending again.
 For agent handoffs, ask “Have work-laptop check the latest commit with Claude Code and reply here.”
 The agent uses `list_machines`, then `start_chat` with a `machine` and optional `engine`, or
 `list_chats` with a `machine` to find an existing chat. `send_message` takes the complete
-`machineUUID:chatUUID` address, including for replies. `delete_chat` takes the same address. Remote chats need matching access. Only
+`machineUUID:chatUUID` address, including for replies. `read_chat`, `rename_chat` and `delete_chat` take the same address, and `search_chats` takes a `machine`.
+Changing a remote chat needs matching access. Only
 direct pairs are listed; a third machine requires a separate link.
+
+## Automations
+
+Ask “Schedule a daily disk check on work-laptop.” `list_automations`, `create_automation`, `edit_automation` and
+`delete_automation` take a `machine`, and so do the `acobot automations` commands (`--machine work-laptop`). The
+schedule lives on that machine, follows its clock and uses its bot. If it lacks the calling chat's model, it uses its
+own default. Changing one needs matching access. Both machines need an acobot version with this feature.
 
 ## Group related chats
 

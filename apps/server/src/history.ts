@@ -14,7 +14,7 @@ import {
   type Model,
   type NewMessage,
 } from '@acobot/shared';
-import { listChats, type Db } from './db.ts';
+import { DEFAULT_BOT, listChats, type Db } from './db.ts';
 import { chats } from './schema.ts';
 import { readAutomationFields, type Automations } from './automations.ts';
 import type { Machines } from './machines.ts';
@@ -85,7 +85,7 @@ const answer = (value: unknown) => ({ content: [{ type: 'text' as const, text: J
 
 export const chatInstructions = `Use acobot's list_chats to find chats, start_chat to start a separate conversation, and send_message to continue one. Each message starts a turn there and includes your chat ID.
 For start_chat, follow the user’s engine choice. Otherwise prefer Codex (codex) for OpenAI models and Claude Code (claude) for Claude models. If the preferred engine is unavailable, use OpenCode (opencode). Check list_models for the engine on the target machine to get the model ID.
-For another machine use list_machines, then pass machine to start_chat or list_chats. Always keep the full machine:chat address when replying with send_message.
+For another machine use list_machines, then pass machine to start_chat, list_chats, search_chats or the automation tools. Always pass the full machine:chat address of a remote chat to read_chat, send_message, rename_chat and delete_chat.
 Use rename_chat when asked to rename a chat. Omit the chat ID for this conversation. Use delete_chat when asked to delete other chats.
 Organize chats only when asked. Use list_groups, create_group, rename_group, move_chat and remove_chat_from_group. Omit chats to move yourself. Pass group to start_chat to start inside it. Groups belong to one machine; pass machine for remote groups. delete_group keeps chats unless explicitly asked to delete them too (deleteChats: true, includes yourself).
 For two-way exchanges, choose a chat with the same access. When you need a reply, ask the other chat to send its result back with send_message, then end your turn. The reply resumes this chat. Don't poll. When asked to reply back, send the result to the chat ID in the message and stop.
@@ -101,6 +101,7 @@ const machineField = {
   description: 'Remote machine ID or SSH alias from list_machines. Omit for local.',
 };
 const automationId = { type: 'string', description: 'The id from list_automations.' };
+const automationPath = (id: unknown) => `automations/${encodeURIComponent(String(id))}`;
 const fields = {
   name: { type: 'string', description: 'Blank uses the first line of the message.' },
   text: { type: 'string', description: 'The message to send in a fresh chat each run.' },
@@ -151,8 +152,20 @@ export function chatTools(
   function remote(name: unknown) {
     const target = machines?.list().find((m) => m.id === name || m.host === name);
     if (!target || !machines) throw new Error('Machine not linked.');
-    const call = machines.call;
-    return { id: target.id, call: (route: string, body?: unknown) => call(target.id, route, body) };
+    const { call, api } = machines;
+    return {
+      id: target.id,
+      call: (route: string, body?: unknown) => call(target.id, route, body),
+      api: (access: Access, route: string, body?: unknown, method?: string) =>
+        api(target.id, access, route, body, method),
+    };
+  }
+  // The machine and chat of a machine:chat address, or undefined for a chat of this machine.
+  function remoteChat(value: unknown) {
+    if (typeof value !== 'string' || !value.includes(':')) return;
+    const [machine, chat] = value.split(':');
+    const target = remote(machine);
+    return { ...target, chat, address: `${target.id}:${chat}`, path: `threads/${encodeURIComponent(chat)}` };
   }
   const find = (id: string) => db.select().from(chats).where(eq(chats.id, id)).get();
   function caller(session: string | undefined) {
@@ -194,39 +207,45 @@ export function chatTools(
         properties: {
           query: { type: 'string', description: 'Key words, like "cliproxyapi port".' },
           limit: { type: 'integer', minimum: 1, description: `How many chats, at most. Default ${HITS}.` },
+          machine: machineField,
         },
         required: ['query'],
       },
-      handler: (args, ctx) =>
-        answer(
-          searchChats(
-            db,
-            String(args.query ?? ''),
-            ctx.sessionID ? chatOf(ctx.sessionID) : undefined,
-            Number(args.limit) || HITS,
-          ),
-        ),
+      handler: async (args, ctx) => {
+        const query = String(args.query ?? '');
+        const limit = Number(args.limit) || HITS;
+        if (args.machine !== undefined) {
+          const target = remote(args.machine);
+          const params = new URLSearchParams({ query, limit: String(limit) });
+          const found = await target.api(caller(ctx.sessionID).access, `history?${params}`);
+          const hits = z.array(z.looseObject({ chat: z.string() })).parse(found);
+          return answer(hits.map((hit) => ({ ...hit, chat: `${target.id}:${hit.chat}` })));
+        }
+        return answer(searchChats(db, query, ctx.sessionID ? chatOf(ctx.sessionID) : undefined, limit));
+      },
     },
     {
       name: 'read_chat',
       description: `Read part of a past chat, in order. Pass the item id from search_chats as "around" to read what happened near it; that item comes whole, other texts are cut at ${CUT} characters. Without "around" you get the end of the chat.`,
       inputSchema: {
         properties: {
-          chat: { type: 'string', description: 'The chat id.' },
+          chat: { type: 'string', description: 'A chat ID or machine:chat address.' },
           around: { type: 'string', description: 'An item id in that chat.' },
           limit: { type: 'integer', minimum: 1, description: `How many items, at most. Default ${READ}.` },
         },
         required: ['chat'],
       },
-      handler: (args) =>
-        answer(
-          readChat(
-            db,
-            String(args.chat ?? ''),
-            args.around ? String(args.around) : undefined,
-            Number(args.limit) || READ,
-          ),
-        ),
+      handler: async (args, ctx) => {
+        const around = args.around ? String(args.around) : undefined;
+        const limit = Number(args.limit) || READ;
+        const target = remoteChat(args.chat);
+        if (target) {
+          const params = new URLSearchParams({ limit: String(limit), ...(around && { around }) });
+          const chat = await target.api(caller(ctx.sessionID).access, `${target.path}?${params}`);
+          return answer(z.object({ title: z.string(), items: z.array(z.unknown()) }).parse(chat));
+        }
+        return answer(readChat(db, String(args.chat ?? ''), around, limit));
+      },
     },
     {
       name: 'save_memory',
@@ -286,19 +305,24 @@ export function chatTools(
     }),
     {
       name: 'rename_chat',
-      description: `Set a chat's title to one line of up to ${CHAT_TITLE_MAX} characters. Defaults to this chat. Ask first chats cannot rename Full access chats.`,
+      description: `Set a chat's title to one line of up to ${CHAT_TITLE_MAX} characters. Defaults to this chat. Ask first chats cannot rename Full access chats; remote chats need matching access.`,
       inputSchema: {
         properties: {
           title: { type: 'string' },
-          chat: { type: 'string', description: 'Another chat ID from list_chats.' },
+          chat: { type: 'string', description: 'Another chat ID or machine:chat address from list_chats.' },
         },
         required: ['title'],
       },
-      handler: (args, ctx) => {
+      handler: async (args, ctx) => {
         const from = caller(ctx.sessionID);
-        const target = args.chat === undefined ? from : reach(from, args.chat, 'rename');
         const title = readChatTitle(args.title);
         if (!title) throw new Error(`Provide a one-line title of up to ${CHAT_TITLE_MAX} characters.`);
+        const away = remoteChat(args.chat);
+        if (away) {
+          await away.api(from.access, `${away.path}/rename`, { title });
+          return answer({ chat: away.address, title });
+        }
+        const target = args.chat === undefined ? from : reach(from, args.chat, 'rename');
         rename(target.id, title);
         return answer({ chat: target.id, title });
       },
@@ -313,11 +337,10 @@ export function chatTools(
       },
       handler: async (args, ctx) => {
         const from = caller(ctx.sessionID);
-        if (typeof args.chat === 'string' && args.chat.includes(':')) {
-          const [machine, chat] = args.chat.split(':');
-          const target = remote(machine);
-          await target.call('delete', { chat, access: from.access });
-          return answer({ chat: `${target.id}:${chat}`, deleted: true });
+        const away = remoteChat(args.chat);
+        if (away) {
+          await away.call('delete', { chat: away.chat, access: from.access });
+          return answer({ chat: away.address, deleted: true });
         }
         const target = reach(from, args.chat, 'delete');
         if (from.id === target.id)
@@ -390,12 +413,11 @@ export function chatTools(
       inputSchema: { properties: { chat: { type: 'string' }, text: { type: 'string' } }, required: ['chat', 'text'] },
       handler: async (args, ctx) => {
         const { from, message } = outgoing(ctx.sessionID, args.text);
-        if (typeof args.chat === 'string' && args.chat.includes(':')) {
-          const [machine, chat] = args.chat.split(':');
+        const away = remoteChat(args.chat);
+        if (away)
           return answer(
-            await remote(machine).call('message', { chat, from: from.id, access: from.access, text: message.text }),
+            await away.call('message', { chat: away.chat, from: from.id, access: from.access, text: message.text }),
           );
-        }
         const target = reach(from, args.chat, 'message');
         if (from.id === target.id) throw new Error('Cannot send to the same chat.');
         await send(target.id, message, from.id);
@@ -405,35 +427,59 @@ export function chatTools(
     {
       name: 'list_automations',
       description:
-        'List acobot automations with messages and cron schedules on this computer’s clock. nextAt is Unix milliseconds or null when paused.',
-      inputSchema: { properties: {} },
-      handler: () => answer(automations.list()),
+        'List acobot automations with messages and cron schedules on their computer’s clock. nextAt is Unix milliseconds or null when paused.',
+      inputSchema: { properties: { machine: machineField } },
+      handler: async (args, ctx) =>
+        answer(
+          args.machine === undefined
+            ? automations.list()
+            : await remote(args.machine).api(caller(ctx.sessionID).access, 'automations'),
+        ),
     },
     {
       name: 'create_automation',
-      description: 'Schedule a recurring acobot chat with this bot, model, reasoning and access. Enabled by default.',
-      inputSchema: { properties: fields, required: ['text', 'cron'] },
-      handler: (args, ctx) => {
+      description:
+        'Schedule a recurring acobot chat with this bot, model, reasoning and access. Enabled by default. On another machine it uses that machine’s general bot and clock, and its defaults for a model, reasoning or speed it lacks.',
+      inputSchema: { properties: { ...fields, machine: machineField }, required: ['text', 'cron'] },
+      handler: async (args, ctx) => {
         const { engine, botId, model, reasoning, access, speed } = caller(ctx.sessionID);
-        return answer(
-          automations.add({
-            ...automationFields({ on: true, ...args }),
-            engine,
-            botId,
-            model,
-            reasoning,
-            access,
-            speed,
-          }),
-        );
+        const job = { ...automationFields({ on: true, ...args }), engine, botId, model, reasoning, access, speed };
+        if (args.machine === undefined) return answer(automations.add(job));
+        const target = remote(args.machine);
+        const catalog = z
+          .object({
+            default: z.string(),
+            models: z.array(
+              z.object({
+                id: z.string(),
+                levels: z.array(z.string()),
+                speeds: z.array(z.object({ id: z.string() })).optional(),
+              }),
+            ),
+          })
+          .parse(await target.call('models', { engine }));
+        if (!catalog.default) throw new Error(`${ENGINES[engine]} has no model to use on that machine.`);
+        const same = catalog.models.find((m) => m.id === model);
+        const picked = {
+          model: same?.id ?? catalog.default,
+          reasoning: same?.levels.find((level) => level === reasoning) ?? '',
+          speed: same?.speeds?.find(({ id }) => id === speed)?.id ?? '',
+          botId: DEFAULT_BOT.id,
+        };
+        return answer(await target.api(access, 'automations', { ...job, ...picked }));
       },
     },
     {
       name: 'edit_automation',
       description:
-        'Change only the supplied fields of an acobot automation. Ask first chats cannot change Full access automations.',
-      inputSchema: { properties: { id: automationId, ...fields }, required: ['id'] },
-      handler: (args, ctx) => {
+        'Change only the supplied fields of an acobot automation. Ask first chats cannot change Full access automations; remote ones need matching access.',
+      inputSchema: { properties: { id: automationId, ...fields, machine: machineField }, required: ['id'] },
+      handler: async ({ machine, ...args }, ctx) => {
+        if (machine !== undefined) {
+          const { id, ...changes } = args;
+          const { access } = caller(ctx.sessionID);
+          return answer(await remote(machine).api(access, automationPath(id), changes, 'PATCH'));
+        }
         const job = editable(ctx.sessionID, args.id);
         return answer(automations.edit(job.id, { ...job, ...automationFields({ ...job, ...args }) }));
       },
@@ -441,9 +487,15 @@ export function chatTools(
     {
       name: 'delete_automation',
       description:
-        'Delete an acobot automation, keeping its chats. Ask first chats cannot delete Full access automations.',
-      inputSchema: { properties: { id: automationId }, required: ['id'] },
-      handler: (args, ctx) => answer({ ok: automations.remove(editable(ctx.sessionID, args.id).id) }),
+        'Delete an acobot automation, keeping its chats. Ask first chats cannot delete Full access automations; remote ones need matching access.',
+      inputSchema: { properties: { id: automationId, machine: machineField }, required: ['id'] },
+      handler: async (args, ctx) => {
+        if (args.machine !== undefined) {
+          const { access } = caller(ctx.sessionID);
+          return answer(await remote(args.machine).api(access, automationPath(args.id), undefined, 'DELETE'));
+        }
+        return answer({ ok: automations.remove(editable(ctx.sessionID, args.id).id) });
+      },
     },
   ];
 }

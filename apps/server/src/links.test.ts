@@ -142,6 +142,68 @@ test('paired agents delete a remote chat only with matching access', async () =>
   expect(work.server.runner.chat(kept.id)).toBeDefined();
 });
 
+test('paired agents search, read and rename remote chats', async () => {
+  const { vm, work } = await linked();
+  await vm.post('/api/chats', { text: 'Local zebra', access: 'ask', model: MODEL });
+  const session = vm.engine.sessionId();
+  const call = (name: string, args = {}) => vm.engine.useTool(name, args, session);
+  const { chat } = await call('start_chat', { text: 'Remote walrus', machine: 'work' });
+  const [, id] = chat.split(':');
+
+  const hits = await call('search_chats', { query: 'walrus', machine: 'work' });
+  expect(hits).toEqual([expect.objectContaining({ chat })]);
+  expect(await call('search_chats', { query: 'zebra', machine: 'work' })).toEqual([]);
+  expect(await call('search_chats', { query: 'walrus' })).toEqual([]);
+
+  // The same answer as on the machine itself, also around a search result.
+  for (const args of [{}, { limit: 1 }, { around: hits[0].item }]) {
+    const own = await work.engine.useTool('read_chat', { chat: id, ...args }, work.engine.sessionId());
+    expect(await call('read_chat', { chat, ...args })).toEqual(own);
+    expect(await call('read_chat', { chat: `work:${id}`, ...args })).toEqual(own);
+  }
+  await expect(call('read_chat', { chat: `${work.id}:gone` })).rejects.toThrow(/not found/i);
+  await expect(call('read_chat', { chat: `unknown:${id}` })).rejects.toThrow(/not linked/);
+  await expect(call('search_chats', { query: 'walrus', machine: 'unknown' })).rejects.toThrow(/not linked/);
+
+  expect(await call('rename_chat', { chat: `work:${id}`, title: ' Walrus ' })).toEqual({ chat, title: 'Walrus' });
+  expect(work.server.runner.chat(id)?.title).toBe('Walrus');
+  await work.server.runner.setAccess(id, 'full');
+  await expect(call('rename_chat', { chat, title: 'No' })).rejects.toThrow(/matching access/);
+  expect(work.server.runner.chat(id)?.title).toBe('Walrus');
+});
+
+test('paired agents manage remote automations only with matching access', async () => {
+  const { vm, work } = await linked();
+  await vm.post('/api/chats', { text: 'Hi', access: 'ask', model: MODEL });
+  const session = vm.engine.sessionId();
+  const call = (name: string, args = {}) => vm.engine.useTool(name, { machine: 'work', ...args }, session);
+  const job = await call('create_automation', { text: 'Check disk', cron: '0 9 * * *' });
+  expect(job).toMatchObject({ name: 'Check disk', model: MODEL, access: 'ask', on: true });
+  expect(vm.server.automations.list()).toEqual([]);
+  expect(await call('list_automations')).toEqual(work.server.automations.list());
+  expect(await call('edit_automation', { id: job.id, on: false })).toMatchObject({ text: 'Check disk', on: false });
+  await expect(call('edit_automation', { id: job.id, cron: 'never' })).rejects.toThrow(/cron/);
+  await expect(call('edit_automation', { id: 'gone', on: true })).rejects.toThrow(/not found/i);
+
+  // The other machine may lack the calling chat's reasoning level, speed, model or engine.
+  vm.db.update(chats).set({ reasoning: 'only-here', speed: 'only-here' }).run();
+  const plain = await call('create_automation', { text: 'Plain', cron: '0 9 * * *', on: false });
+  expect(plain).toMatchObject({ model: MODEL, reasoning: '', speed: '' });
+  vi.spyOn(work.server.runner, 'models').mockResolvedValueOnce({ models: [], default: '', defaultAccess: 'ask' });
+  await expect(call('create_automation', { text: 'None', cron: '0 9 * * *' })).rejects.toThrow(/no model to use/);
+  vm.db.update(chats).set({ model: 'only/here' }).run();
+  const other = await call('create_automation', { text: 'Other', cron: '0 9 * * *', on: false });
+  expect(other.model).toBe(DEFAULT_MODEL);
+
+  vm.db.update(chats).set({ access: 'full' }).run();
+  await expect(call('edit_automation', { id: job.id, on: true })).rejects.toThrow(/matching access/);
+  await expect(call('delete_automation', { id: job.id })).rejects.toThrow(/matching access/);
+  expect(work.server.automations.find(job.id)?.on).toBe(false);
+  vm.db.update(chats).set({ access: 'ask' }).run();
+  expect(await call('delete_automation', { id: job.id })).toEqual({ ok: true });
+  expect(work.server.automations.find(job.id)).toBeUndefined();
+});
+
 test('paired browser streams, searches and uploads on the owner only and preserves preview isolation', async () => {
   const { vm, work } = await linked();
   const base = vm.base + vm.remote;
