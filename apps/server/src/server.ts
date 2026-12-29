@@ -645,8 +645,8 @@ export function createApp(deps: Deps) {
     const old = automations.find(c.req.param('id'));
     if (!old) return c.json({ error: 'Automation not found.' }, 404);
     const access = c.req.header('x-acobot-access');
-    if (!isAccess(access) || (access === 'ask' && old.access === 'full'))
-      return c.json({ error: 'Ask first cannot change full access automations.' }, 403);
+    if (!isAccess(access) || (access !== old.access && (c.env?.peer || access === 'ask')))
+      return c.json({ error: 'This automation requires matching access.' }, 403);
     if (c.req.method === 'DELETE') return c.json({ ok: automations.remove(old.id) });
     const fields = readAutomationFields({ ...old, ...input });
     return fields ? c.json(automations.edit(old.id, { ...old, ...fields })) : c.json({ error: NOT_AN_AUTOMATION }, 400);

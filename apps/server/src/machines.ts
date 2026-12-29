@@ -11,7 +11,7 @@ import { createAdaptorServer, upgradeWebSocket, type HttpBindings } from '@hono/
 import type { Hono } from 'hono';
 import { WebSocket, WebSocketServer } from 'ws';
 import { z } from 'zod';
-import { PING, PONG, type Machine } from '@acobot/shared';
+import { PING, PONG, type Access, type Machine } from '@acobot/shared';
 
 // SSH is both the pairing authority and the transport. No bearer tokens or extra TCP listeners.
 // Each direction uses the account's existing SSH alias and a private pair of Unix sockets.
@@ -54,13 +54,15 @@ export function allowed(path: string, method: string) {
   if (/%2f|%5c|%2e|\\|\.\./i.test(path)) return false;
   return (
     (method === 'GET' &&
-      /^\/(?:ws|api\/(?:models|bots|commands|health|search|history|chats|threads\/[^/]+|shown|(?:files|artifacts)\/[^/]+|chats\/[^/]+\/(?:items|activity|markers|tools\/[^/]+|jobs\/[^/]+\/output)))$/.test(
+      /^\/(?:ws|api\/(?:models|bots|commands|health|search|history|chats|automations|threads\/[^/]+|shown|(?:files|artifacts)\/[^/]+|chats\/[^/]+\/(?:items|activity|markers|tools\/[^/]+|jobs\/[^/]+\/output)))$/.test(
         path,
       )) ||
     (method === 'POST' &&
-      /^\/api\/(?:files|groups\/[^/]+|artifacts\/[^/]+\/(?:send|comments(?:\/[^/]+\/delete)?)|threads(?:\/[^/]+\/(?:messages|stop|rename|delete|wake))?|chats(?:\/[^/]+\/(?:messages|access|model|reasoning|stop|pin|rename|title|delete|asks\/[^/]+|forms\/[^/]+|jobs\/[^/]+\/cancel))?)$/.test(
+      /^\/api\/(?:files|automations|groups\/[^/]+|artifacts\/[^/]+\/(?:send|comments(?:\/[^/]+\/delete)?)|threads(?:\/[^/]+\/(?:messages|stop|rename|delete|wake))?|chats(?:\/[^/]+\/(?:messages|access|model|reasoning|stop|pin|rename|title|delete|asks\/[^/]+|forms\/[^/]+|jobs\/[^/]+\/cancel))?)$/.test(
         path,
-      ))
+      )) ||
+    // Not the web app's POST routes, which do not check access.
+    ((method === 'PATCH' || method === 'DELETE') && /^\/api\/automations\/[^/]+$/.test(path))
   );
 }
 
@@ -158,15 +160,17 @@ export function openMachines(dir: string, port: number, forwardSocket = tunnel) 
   }
   const list = (): Machine[] =>
     [...links.values()].filter((l) => !l.pending).map(({ peer: { id, host } }) => ({ id, host }));
-  async function call(target: string, route: string, body?: unknown) {
-    const res = await forward(
-      path(target),
-      new Request('http://localhost/peer/' + route, body ? { method: 'POST', body: JSON.stringify(body) } : {}),
-    );
+  async function ask(target: string, route: string, init: RequestInit) {
+    const res = await forward(path(target), new Request('http://localhost' + route, init));
     const data = await res.json();
     if (!res.ok) throw new Error(z.object({ error: z.string() }).parse(data).error);
     return data;
   }
+  const call = (target: string, route: string, body?: unknown) =>
+    ask(target, '/peer/' + route, body ? { method: 'POST', body: JSON.stringify(body) } : {});
+  // The routes the CLI uses. They check `access`, the calling chat's.
+  const api = (target: string, access: Access, route: string, body?: unknown, method = body ? 'POST' : 'GET') =>
+    ask(target, '/api/' + route, { method, headers: { 'x-acobot-access': access }, body: JSON.stringify(body) });
   function link(app: App, p: Peer, provisional = false) {
     if (p.id === id) throw new Error('Cannot pair a machine with itself.');
     if ([...links.values()].some(({ peer: x }) => x.host === p.host && x.id !== p.id))
@@ -331,6 +335,6 @@ export function openMachines(dir: string, port: number, forwardSocket = tunnel) 
       for (const l of links.values()) l.close();
     };
   }
-  return { id, list, call, install, start };
+  return { id, list, call, api, install, start };
 }
 export type Machines = ReturnType<typeof openMachines>;

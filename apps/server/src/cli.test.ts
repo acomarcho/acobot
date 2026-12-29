@@ -61,7 +61,16 @@ test('CLI, MCP, UI and internal tools share paired threads and access checks', a
     expect(JSON.stringify(loadItems(work.db, id))).not.toContain('forbidden');
     expect((await call('delete_group', { group, machine, deleteChats: true })).isError).toBe(true);
     expect(work.server.runner.chat(id)).toBeDefined();
-    expect((await call('list_automations', { machine })).isError).toBe(true);
+    const away = await cli('automations', 'create', 'Remote work', '--cron', '0 9 * * *', '--machine', machine);
+    expect(vm.server.automations.list()).toEqual([]);
+    expect(await cli('automations', 'list', '--machine', machine)).toEqual([away]);
+    expect((await call('edit_automation', { machine, id: away.id, on: false })).isError).toBeFalsy();
+    expect(work.server.automations.find(away.id)?.on).toBe(false);
+    await expect(cli('automations', 'delete', away.id, '--machine', machine, '--access', 'full')).rejects.toThrow(
+      /matching access/,
+    );
+    expect((await call('delete_automation', { machine, id: away.id })).isError).toBeFalsy();
+    expect(work.server.automations.list()).toEqual([]);
     const job = await cli('automations', 'create', 'Check work', '--cron', '15 */6 * * *', '--on', 'false');
     expect(await cli('automations', 'edit', job.id, '--name', 'Review')).toMatchObject({
       name: 'Review',

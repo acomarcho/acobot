@@ -64,7 +64,7 @@ export function commands(base: string, access: Access, admin: boolean) {
       return key;
     }
     const root = (peer ? '/api/remote/' + peer.id : '') + '/api/';
-    const call = <T>(path: string, body?: unknown) => request<T>(root + path, body, signal);
+    const call = <T>(path: string, body?: unknown, method?: string) => request<T>(root + path, body, signal, method);
     const key = args.chat ? local(args.chat) : '';
     const path = 'threads/' + (key ? id.parse(key) : '');
     const describe = (row: Chat) => ({ ...row, chat: address(row.id) });
@@ -217,13 +217,15 @@ export function commands(base: string, access: Access, admin: boolean) {
       (await call<{ id: string; name: string }[]>('bots')).map(({ id, name }) => ({ id, name })),
     ),
     ...groups,
-    tool('list_automations', 'automations list', 'List local automations.', {}, (_, { call }) => call('automations')),
+    tool('list_automations', 'automations list', 'List automations.', { machine }, (_, { call }) =>
+      call('automations'),
+    ),
     tool(
       'create_automation',
       'automations create text',
-      'Schedule a local recurring chat.',
-      { ...schedule, name: text.optional(), on: z.boolean().optional(), ...selection },
-      async (args, { call }) => {
+      'Schedule a recurring chat.',
+      { machine, ...schedule, name: text.optional(), on: z.boolean().optional(), ...selection },
+      async ({ machine: _, ...args }, { call }) => {
         const catalog = await call<Models & { engine?: string }>('models?engine=' + (args.engine ?? 'default'));
         return call('automations', {
           botId: 'acobot',
@@ -239,16 +241,16 @@ export function commands(base: string, access: Access, admin: boolean) {
     tool(
       'edit_automation',
       'automations edit id',
-      'Update supplied fields of a local schedule.',
-      { id, ...z.object(schedule).partial().shape },
-      ({ id, ...fields }, _, signal) => request('/api/automations/' + id, fields, signal, 'PATCH'),
+      'Update supplied fields of a schedule.',
+      { machine, id, ...z.object(schedule).partial().shape },
+      ({ id, machine: _, ...fields }, { call }) => call('automations/' + id, fields, 'PATCH'),
     ),
     tool(
       'delete_automation',
       'automations delete id',
-      'Delete a local schedule, keeping its chats.',
-      { id },
-      ({ id }, _, signal) => request('/api/automations/' + id, undefined, signal, 'DELETE'),
+      'Delete a schedule, keeping its chats.',
+      { machine, id },
+      ({ id }, { call }) => call('automations/' + id, undefined, 'DELETE'),
     ),
     tool('list_machines', 'machines list', 'List directly paired machines.', {}, (_, { call }) => call('machines')),
     tool('machine_status', 'machines status', 'Check connectivity to each direct pair.', {}, (_, { call }) =>

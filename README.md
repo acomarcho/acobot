@@ -126,7 +126,7 @@ acobot automations list
 acobot automations delete ID
 ```
 
-Keep the complete `machineUUID:chatUUID` address returned as `chat` for future calls. Groups belong to one machine. Use `--group GROUP` at creation to start inside one. Deleting a group keeps its chats unless you explicitly use `--delete-chats true`. Machine administration and schedules stay local. After an uncertain delivery, read the target before retrying.
+Keep the complete `machineUUID:chatUUID` address returned as `chat` for future calls. Groups belong to one machine. Use `--group GROUP` at creation to start inside one. Deleting a group keeps its chats unless you explicitly use `--delete-chats true`. Add `--machine` to an `automations` command for a schedule on that machine. Machine administration stays local. After an uncertain delivery, read the target before retrying.
 
 A schedule is a cron expression with five fields: minute, hour, day of month, month and day of week (Sunday is 0 or 7). The web app writes it for you, or takes one you type.
 
